@@ -160,5 +160,17 @@ class SessionViewportTest {
         assertEquals(AudioOutputRoute.BOTH, AudioOutputRoute.fromPref("both"))
         assertEquals(AudioOutputRoute.HOST, AudioOutputRoute.fromPref("host"))
         assertEquals(AudioOutputRoute.THIS_DEVICE, AudioOutputRoute.fromPref("unknown"))
+
+        for (mode in TouchMode.entries) assertEquals(mode, TouchMode.fromPref(mode.prefValue))
+        assertEquals(TouchMode.DIRECT, TouchMode.fromPref(null))
+    }
+
+    /** Only the code Oyna's own scanner read skips the question before adding. */
+    @Test
+    fun aLinkFromOutsideIsNotTakenAsScanned() {
+        assertFalse(ScannedHere.has("oyna://p#one"))
+        ScannedHere.mark("oyna://p#one")
+        assertTrue(ScannedHere.has("oyna://p#one"))
+        assertFalse(ScannedHere.has("oyna://p#two"))
     }
 }

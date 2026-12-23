@@ -19,7 +19,10 @@ bindgen = ["uniffi/cli"]
 
 [dependencies]
 oyna-core = { path = "../core" }
+oyna-drop = { path = "../drop" }
 oyna-pairing = { path = "../pairing" }
+oyna-protocol = { path = "../protocol" }
+tokio.workspace = true
 uniffi = "0.32"
 thiserror.workspace = true
 tracing.workspace = true

@@ -69,6 +69,7 @@ data class PairingComparison(
  */
 internal object CoreTls {
     private const val BUFFER = 16 * 1024
+    private const val SCAN_ANSWER_TIMEOUT_MS = 120_000
 
     fun connect(core: Core, socket: Socket, pairing: Boolean): TlsSession {
         val session = core.startClientSession(pairing)
@@ -216,35 +217,29 @@ internal object CoreTls {
     }
 
     /**
-     * Pairs this Android device with a host whose QR code the person scanned.
-     *
-     * The link carries the offer's one-time secret, so there is nothing to
-     * compare by eye: the scan itself is the proof. The host still decides how
-     * far to trust this device. Returns the stored result and the host's name.
+     * Pairs with the computer whose code this phone scanned. The code carries
+     * the proof, so nobody compares digits here; the person at the computer
+     * still says yes, and that is what the last read waits for.
      */
-    fun pairScan(
-        core: Core,
-        socket: Socket,
-        qrUrl: String,
-    ): PairOutcome {
+    fun pairScan(core: Core, socket: Socket, payload: String): PairOutcome {
         val session = connect(core, socket, pairing = true)
         val input = TlsInput(socket, session)
         val output = TlsOutput(socket, session)
-        val start = core.beginPairingScanInitiator(session.pairingBinding(), qrUrl)
+        val start = core.beginPairingScanInitiator(session.pairingBinding(), payload)
         writeFrame(output, start.message)
-        val response = readFrame(input)
-        start.session.handleMessage(response)?.let { writeFrame(output, it) }
-        val localTier = runCatching { start.session.localTier() }.getOrNull()
-        val peerTier = runCatching { start.session.peerTier() }.getOrNull()
-        val tier = start.session.tier()
+        val reveal = start.session.handleMessage(readFrame(input))
+            ?: throw IOException("the host did not send a pairing response")
+        writeFrame(output, reveal)
+        writeFrame(output, start.session.scanProofMessage() ?: throw IOException("no scan proof"))
+        socket.soTimeout = SCAN_ANSWER_TIMEOUT_MS
+        val confirm = start.session.handleMessage(readFrame(input))
+            ?: throw IOException("the host did not add this device")
+        writeFrame(output, confirm)
         val peer = start.session.pairedPeer()
-        core.finishPairing(start.session, peer?.platform ?: Platform.UNKNOWN)
-        val result = when (tier) {
-            FfiPairingChoice.ONCE -> PairResult.ONCE
-            FfiPairingChoice.SAVE -> PairResult.SAVED
-            FfiPairingChoice.MINE -> PairResult.MINE
+        if (peer == null || !peer.publicKey.contentEquals(session.peerPublicKey())) {
+            throw IOException("the scanned code belongs to another device")
         }
-        return PairOutcome(result, peer?.name, tier, localTier, peerTier)
+        return finishPairing(core, start.session)
     }
 
     /**
@@ -331,6 +326,10 @@ internal object CoreTls {
                 }
             }
         }
+        return finishPairing(core, pairingSession)
+    }
+
+    private fun finishPairing(core: Core, pairingSession: uniffi.oyna_core_ffi.PairingHandle): PairOutcome {
         val tier = pairingSession.tier()
         val localTier = pairingSession.localTier()
         val peerTier = pairingSession.peerTier()

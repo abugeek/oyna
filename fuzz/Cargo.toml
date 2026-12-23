@@ -109,3 +109,10 @@ doc = false
 bench = false
 
 [workspace]
+
+[[bin]]
+name = "drop"
+path = "fuzz_targets/drop.rs"
+test = false
+doc = false
+bench = false

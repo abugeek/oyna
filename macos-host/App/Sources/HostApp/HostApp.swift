@@ -34,7 +34,7 @@ struct MenuBarLabel: View {
 /// `Window` scene because the window must appear exactly once, on first launch,
 /// and never again after the person finishes onboarding.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject {
     let probe = PermissionProbe()
     let loginItem = LoginItem()
     let model = HostModel()
@@ -54,6 +54,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             showOnboarding()
         }
         return true
+    }
+
+    /// Oyna is in the Dock and ⌘-Tab while one of its windows is open, and only
+    /// in the menu bar the rest of the time.
+    private func followWindows() {
+        for change in [NSWindow.didBecomeMainNotification, NSWindow.willCloseNotification] {
+            NotificationCenter.default.addObserver(forName: change, object: nil, queue: .main) { _ in
+                // A window that closes still counts as open until this turn ends.
+                DispatchQueue.main.async {
+                    let open = NSApp.isHidden || NSApp.windows.contains { $0.canBecomeMain || $0.isMiniaturized }
+                    let policy: NSApplication.ActivationPolicy = open ? .regular : .accessory
+                    if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+                }
+            }
+        }
     }
 
     /// Handoff from the iPhone or iPad: open the same device here. A menu-bar
@@ -77,10 +92,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         LogFile.redirect()
+        followWindows()
 
         DevicesWindowController.shared.host = model
         DevicesWindowController.shared.probe = probe
-        DevicesWindowController.shared.onSettings = { [weak self] in self?.showSettings() }
+        DevicesWindowController.shared.settings = { [unowned self] in
+            SettingsView(
+                model: model,
+                loginItem: loginItem,
+                probe: probe,
+                onReplayOnboarding: { [weak self] in self?.showOnboarding(startAt: .welcome) },
+                onGetToKnow: { GetToKnowWindowController.shared.show() },
+                report: { [weak self] in self?.reportText() ?? "" }
+            )
+        }
         DevicesWindowController.shared.onFixPermissions = { [weak self] in
             self?.showOnboarding(startAt: .permissions)
         }
@@ -93,41 +118,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             self?.model.stop()
             DevicesWindowController.shared.model.disconnect()
         }
-        // A role change in Settings takes effect now, not at the next launch.
-        probe.onRoleChange = { [weak self] role in self?.applyRole(role) }
         // The offer is used up once the comparison is answered; leaving the
         // countdown on screen implies an offer that no longer exists.
         AppPrompter.shared.didAnswerPairing = { _ in
             PairingWindowController.shared.close()
+            let devices = DevicesWindowController.shared.model
+            devices.adding = false
+            // The engine writes the new device a moment after the answer.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { devices.refreshStoredDevices() }
         }
 
         if !probe.hasOnboarded {
             showOnboarding(startAt: .welcome)
             return
         }
+        MacDrop.center?.start()
+        DevicesWindowController.shared.model.followDrop()
+        if ProcessInfo.processInfo.environment["OYNA_OPEN_DEVICE"] != nil {
+            showDevices()
+            DevicesWindowController.shared.model.openForRig()
+        }
         // Owner decision (01-A4): after setup the host runs whenever the
-        // person is signed in and the chosen role includes hosting.
-        if probe.role.needsHostPermissions {
-            let state = PermissionState.probe()
-            if state.isReady {
-                model.start()
-            } else {
-                // Missing permissions never block finishing or launching; log it
-                // and open the Devices window so the home banner guides the fix.
-                var missing: [String] = []
-                if !state.screenRecording { missing.append("Screen Recording") }
-                if !state.accessibility { missing.append("Accessibility") }
-                log("app: not starting host yet: needs \(missing.joined(separator: " and "))")
-                showDevices()
-            }
+        // person is signed in.
+        let state = PermissionState.probe()
+        if state.isReady {
+            model.start()
+        } else {
+            // Missing permissions never block finishing or launching; log it
+            // and open the Devices window so the home banner guides the fix.
+            var missing: [String] = []
+            if !state.screenRecording { missing.append("Screen Recording") }
+            if !state.accessibility { missing.append("Accessibility") }
+            log("app: not starting host yet: needs \(missing.joined(separator: " and "))")
+            showDevices()
         }
     }
 
     func showOnboarding(startAt startStep: OnboardingStep? = nil) {
-        probe.refresh()
-        probe.startPolling()
-        loginItem.refresh()
-
         let view = OnboardingView(
             probe: probe,
             loginItem: loginItem,
@@ -148,57 +175,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.center()
         onboardingWindow = window
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func closeOnboarding() {
-        probe.stopPolling()
-        onboardingWindow?.close()
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === onboardingWindow else { return }
+        SettingsDragHelper.shared.stop()
         onboardingWindow = nil
+    }
+
+    func closeOnboarding() {
+        onboardingWindow?.close()
+        MacDrop.center?.start()
+        DevicesWindowController.shared.model.followDrop()
         // Done means "set up", not "set up and remember to relaunch". Starting
         // only from applicationDidFinishLaunching left a menu-bar app that
         // looked healthy and served nothing until the next launch (measured
         // 2026-11-02: permissions granted, window closed, port 5901 silent).
-        if probe.role.needsHostPermissions, PermissionState.probe().isReady, !model.isRunning {
+        if PermissionState.probe().isReady, !model.isRunning {
             model.start()
         }
     }
 
-    func pairDevice() {
-        model.pairDevice()
-    }
-
-    /// The viewer role: one app that can also watch another computer.
+    /// One app that can also watch another computer.
     func showDevices() {
         DevicesWindowController.shared.show()
     }
 
     func showSettings() {
-        SettingsWindowController.shared.show(SettingsView(
-            model: model,
-            loginItem: loginItem,
-            probe: probe,
-            onManageDevices: { [weak self] in self?.showTrustedDevices() },
-            onStoredData: { [weak self] in self?.showStoredData() },
-            onReplayOnboarding: { [weak self] in self?.showOnboarding(startAt: .welcome) },
-            onGetToKnow: { [weak self] in self?.showGetToKnow() },
-            report: { [weak self] in self?.reportText() ?? "" }
-        ))
-    }
-
-    func showGetToKnow() {
-        GetToKnowWindowController.shared.show()
-    }
-
-    func sendFilesToViewer() {
-        DevicesWindowController.shared.sendFiles()
-    }
-
-    func showTrustedDevices() {
-        model.showTrustedDevices()
+        DevicesWindowController.shared.model.place = .settings
+        showDevices()
     }
 
     /// Pilot diagnostics: state, permissions, log paths and the host log tail.
@@ -220,11 +230,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         )
     }
 
-    /// Plan 14 D: what is on disk, and the erase button.
-    func showStoredData() {
-        StoredDataWindowController.shared.show()
-    }
-
     /// Shows, updates or hides the trust notice to match who is watching.
     private func refreshBanner() {
         let model = self.model
@@ -232,23 +237,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                       isPaused: model.isPaused,
                       onPause: { model.togglePause() },
                       onStop: { model.stop() })
-    }
-
-    /// Hosting follows the role: a role that shares this Mac starts the host
-    /// when the permissions are there, and "View other screens" stops it.
-    func applyRole(_ role: OynaRole) {
-        guard probe.hasOnboarded else { return }
-        if role.needsHostPermissions {
-            if !model.isRunning {
-                if PermissionState.probe().isReady {
-                    model.start()
-                } else {
-                    showOnboarding(startAt: .permissions)
-                }
-            }
-        } else if model.isRunning {
-            model.stop()
-        }
     }
 }
 
@@ -283,7 +271,12 @@ final class HostModel: ObservableObject {
     /// A wake-setting change is in flight.
     @Published private(set) var energyBusy = false
     @Published var port: String = String(EngineConfiguration.defaultPort) {
-        didSet { port = port.filter(\.isNumber) }
+        didSet {
+            // Assigning a `@Published` property here runs `didSet` again, so
+            // only assign when something changes.
+            let digits = port.filter(\.isNumber)
+            if digits != port { port = digits }
+        }
     }
     @Published private(set) var deviceName: String
     /// The last "Sending to …" or "Sent 2 files to …" line, shown under the
@@ -350,14 +343,16 @@ final class HostModel: ObservableObject {
             // Plan 15 AX2: someone watching is the one change a person at this
             // Mac must hear about without looking at the menu bar.
             if arrived, let newest = newlyKnown.last {
-                Announce.say("\(newest.displayName) is now watching this Mac", urgent: true)
+                Announce.say(LF("banner.viewer_one", "%@ is watching", newest.displayName), urgent: true)
             } else if left, viewers.isEmpty {
-                Announce.say("No one is watching this Mac")
+                Announce.say(L("this_mac.nobody", "No one is watching"))
             }
         }
         engine.onFilesReceived = { [weak self] peer, saved, names in
             SessionHistoryStore.shared.filesReceived(peer: peer, saved: Int(saved))
-            self?.showFilesReceived(peer: peer, saved: saved, names: names)
+            // `peer` is the connection's address; people know the device's name.
+            let sender = self?.viewers.first { $0.peer == peer }?.displayName ?? L("viewer.guest", "A guest")
+            self?.showFilesReceived(from: sender, saved: saved, names: names)
         }
         engine.onFilesSent = { [weak self] _, sentence in
             Announce.say(sentence)
@@ -401,10 +396,9 @@ final class HostModel: ObservableObject {
     }
 
     /// Plan 06 M4: say files arrived, offer Finder, open nothing.
-    private func showFilesReceived(peer: String, saved: UInt16, names: [String]) {
-        let noun = saved == 1 ? "file" : "files"
-        Announce.say("Received \(saved) \(noun) from \(peer)")
-        FileBanner.shared.show(peer: peer, saved: saved) {
+    private func showFilesReceived(from sender: String, saved: UInt16, names: [String]) {
+        Announce.say(FileBannerContent.title(sender: sender, saved: saved))
+        FileBanner.shared.show(sender: sender, saved: saved) {
             let directory = FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Downloads/Oyna", isDirectory: true)
             let urls = names.map { directory.appendingPathComponent($0) }
@@ -454,9 +448,11 @@ final class HostModel: ObservableObject {
 
     var permissionsSummary: String {
         var missing: [String] = []
-        if !screenRecordingGranted { missing.append("Screen Recording") }
-        if !accessibilityGranted { missing.append("Accessibility") }
-        return missing.isEmpty ? "Permissions granted" : "Needs \(missing.joined(separator: " and "))"
+        if !screenRecordingGranted { missing.append(L("onboarding.screen_recording", "Screen Recording")) }
+        if !accessibilityGranted { missing.append(L("onboarding.accessibility", "Accessibility")) }
+        return missing.isEmpty
+            ? L("permissions.granted", "Permissions granted")
+            : LF("permissions.needs", "Needs: %@", missing.joined(separator: ", "))
     }
 
     func refreshPermissions() {
@@ -498,19 +494,32 @@ final class HostModel: ObservableObject {
         engine.setPaused(true)
         isPaused = true
         onViewersChanged?()
-        Announce.say("Sharing paused. Viewers keep the last picture.", urgent: true)
+        Announce.say(L("banner.paused_title", "Sharing paused"), urgent: true)
     }
 
     func resume() {
         engine.setPaused(false)
         isPaused = false
         onViewersChanged?()
-        Announce.say("Sharing resumed")
+        Announce.say(L("this_mac.on", "On · Your devices can open this Mac"))
     }
 
     func togglePause() {
         isPaused ? resume() : pause()
     }
+
+    /// Opens a two-minute offer and returns when it ends. The same offer, drawn
+    /// as a code a phone can scan: a host that cannot make one still pairs by
+    /// comparing the six digits. Close it when the code leaves the screen.
+    func openOffer() throws -> Date {
+        let expiry = try engine.openPairingOffer()
+        _ = engine.openScanOffer()
+        return expiry
+    }
+
+    func offerQr() -> QrModules? { engine.scanOfferQr() }
+
+    func closeOffer() { engine.closeScanOffer() }
 
     /// Opens a two-minute pairing offer and shows a window while it lasts, so
     /// the person knows the offer is live without opening a terminal.
@@ -523,17 +532,11 @@ final class HostModel: ObservableObject {
     /// to about ten seconds, before saying pairing could not start.
     private func pairDevice(attemptsLeft: Int) {
         do {
-            let expiry = try engine.openPairingOffer()
-            // The same offer, drawn as a code a phone can scan. A host that
-            // cannot make one still pairs by comparing the six digits. The
-            // scan offer rotates every 30 s, so the window asks for the
-            // current code while it is open, and closes the offer when it goes.
-            let engine = self.engine
+            let expiry = try openOffer()
             PairingWindowController.shared.show(
                 expiresAt: expiry,
-                qr: engine.openScanOffer(),
-                currentQr: { engine.scanOfferQr() },
-                onClose: { engine.closeScanOffer() }
+                currentQr: { [weak engine] in engine?.scanOfferQr() },
+                onClose: { [weak engine] in engine?.closeScanOffer() }
             )
             // Close by itself when the two minutes run out, so the window never
             // outlives the offer it describes.
@@ -547,10 +550,10 @@ final class HostModel: ObservableObject {
             }
         } catch {
             let alert = NSAlert()
-            alert.messageText = "Could not start pairing"
+            alert.messageText = L("alert.pairing_failed", "Could not start pairing")
             alert.informativeText = "\(error)"
             alert.alertStyle = .warning
-            alert.addButton(withTitle: "OK")
+            alert.addButton(withTitle: L("stored.ok", "OK"))
             alert.runModal()
         }
     }
@@ -592,15 +595,15 @@ final class HostModel: ObservableObject {
                 switch outcome {
                 case .success(let enabled):
                     Announce.say(enabled
-                        ? "This Mac can now be woken from the network"
-                        : "The Mac did not accept the wake setting")
+                        ? L("wake.on", "This Mac can now be woken from the network")
+                        : L("alert.wake_failed", "Could not change the wake setting"))
                 case .failure(let error):
                     log("app: wake setting failed: \(error)")
                     let alert = NSAlert()
-                    alert.messageText = "Could not change the wake setting"
+                    alert.messageText = L("alert.wake_failed", "Could not change the wake setting")
                     alert.informativeText = "\(error)"
                     alert.alertStyle = .warning
-                    alert.addButton(withTitle: "OK")
+                    alert.addButton(withTitle: L("stored.ok", "OK"))
                     alert.runModal()
                 }
             }
@@ -610,17 +613,17 @@ final class HostModel: ObservableObject {
     func setLoginWindowAccess(_ enabled: Bool) {
         guard !loginWindowBusy else { return }
         guard isRunning else {
-            loginWindowStatus = "Start sharing first"
+            loginWindowStatus = L("login_window.start_first", "Start sharing first")
             loginWindowInstalled = LoginWindowInstaller().isInstalled
             return
         }
         guard let hostKey = engine.publicKey,
               let advertisingKey = engine.advertisingKey else {
-            loginWindowStatus = "The host identity is not open yet"
+            loginWindowStatus = L("login_window.not_ready", "Sharing is still starting. Try again in a moment.")
             return
         }
         loginWindowBusy = true
-        loginWindowStatus = enabled ? "Installing…" : "Removing…"
+        loginWindowStatus = enabled ? L("login_window.installing", "Installing…") : L("login_window.removing", "Removing…")
         // The trust step asks for Touch ID; the prompt belongs to this app, so
         // bring it forward rather than leaving the dialog behind other windows.
         NSApp.activate(ignoringOtherApps: true)
@@ -688,11 +691,9 @@ final class HostModel: ObservableObject {
                 switch outcome {
                 case .success(let installed):
                     self.loginWindowStatus = installed
-                        ? "The Mac can be reached at the login window"
-                        : "Login-window access is off"
-                    Announce.say(installed
-                        ? "This Mac can now be reached at the login window"
-                        : "Login window access is off")
+                        ? L("login_window.on", "The Mac can be reached at the login window")
+                        : L("login_window.off", "Login-window access is off")
+                    Announce.say(self.loginWindowStatus ?? "")
                 case .failure(let error):
                     self.loginWindowStatus = "\(error)"
                     self.reportLoginWindowFailure(error)
@@ -704,30 +705,24 @@ final class HostModel: ObservableObject {
     private func reportLoginWindowFailure(_ error: Error) {
         log("app: login-window change failed: \(error)")
         let alert = NSAlert()
-        alert.messageText = "Could not change login-window access"
+        alert.messageText = L("alert.login_window_failed", "Could not change login-window access")
         if LoginWindowService.status == .requiresApproval {
-            alert.informativeText = """
-                Approve “Oyna” in System Settings > General > Login Items, \
-                then turn the switch on again.
-
-                \(error)
-                """
-            alert.addButton(withTitle: "Open Login Items")
-            alert.addButton(withTitle: "OK")
+            alert.informativeText = L(
+                "alert.login_items_body",
+                "Approve “Oyna” in System Settings > General > Login Items, then turn the switch on again.")
+                + "\n\n\(error)"
+            alert.addButton(withTitle: L("alert.open_login_items", "Open Login Items"))
+            alert.addButton(withTitle: L("stored.ok", "OK"))
             if alert.runModal() == .alertFirstButtonReturn {
                 LoginWindowService.openApprovalSettings()
             }
         } else {
             alert.informativeText = "\(error)"
             alert.alertStyle = .warning
-            alert.addButton(withTitle: "OK")
+            alert.addButton(withTitle: L("stored.ok", "OK"))
             alert.runModal()
         }
     }
-    func showTrustedDevices() {
-        TrustedDevicesWindowController.shared.show(directory: configuration.deviceDirectory)
-    }
-
     func openScreenRecordingSettings() {
         SettingsDragHelper.shared.start(title: L("onboarding.screen_recording", "Screen Recording")) {
             CGPreflightScreenCaptureAccess()

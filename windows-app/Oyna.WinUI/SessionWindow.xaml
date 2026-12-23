@@ -32,7 +32,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Border x:Name="TopBar" Grid.Row="0" Background="{ThemeResource OynaSessionBarBrush}" Padding="12,4" MinHeight="40" SizeChanged="TopBar_SizeChanged">
+        <Border x:Name="TopBar" Grid.Row="0" Background="{ThemeResource OynaSessionBarBrush}" Padding="12,6" MinHeight="44" SizeChanged="TopBar_SizeChanged">
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" MinWidth="0" />
@@ -41,7 +41,11 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Grid ColumnSpacing="8" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
                     <Ellipse
                         x:Name="QualityDot"
                         Width="8"
@@ -50,7 +54,7 @@
                         VerticalAlignment="Center"
                         AutomationProperties.AccessibilityView="Raw" />
                     <TextBlock
-                        x:Name="MetricsText"
+                        x:Name="MetricsText" Grid.Column="1"
                         VerticalAlignment="Center"
                         Foreground="#E6E6E6"
                         FontSize="12"
@@ -61,7 +65,7 @@
                         local:Loc.AutomationName="sessionwin.metrics_a11y"
                         AutomationProperties.LiveSetting="Off"
                         IsTextScaleFactorEnabled="True" />
-                </StackPanel>
+                </Grid>
                 <StackPanel
                     x:Name="FileStatusPanel"
                     Grid.Column="1"
@@ -95,8 +99,8 @@
                     VerticalScrollMode="Disabled"
                     VerticalScrollBarVisibility="Disabled">
                     <!-- The capsule keeps what a person reaches for during a
-                         session: files, sound, full screen. Mode, mouse lock,
-                         pause and the technical extras live in More. -->
+                         session: files and full screen. Display, sound, game
+                         mode, pause and the technical extras live in More. -->
                     <StackPanel Orientation="Horizontal" Spacing="4">
                     <!-- Phase 3 plan 08 M3: full screen is what lets a VRR
                          panel follow our frames. The note says why tearing is
@@ -119,32 +123,6 @@
                         local:Loc.AutomationName="sessionwin.send_files_a11y"
                         AutomationProperties.AutomationId="SendFilesButton" />
                     <Button
-                        x:Name="SoundButton"
-                        Padding="12,6"
-                        local:Loc.ToolTip="sessionwin.sound_tip"
-                        local:Loc.AutomationName="sessionwin.sound_tip">
-                        <FontIcon x:Name="SoundGlyph" Glyph="&#xE767;" FontSize="14" />
-                        <Button.Flyout>
-                            <Flyout Placement="Bottom">
-                                <StackPanel Spacing="8" MinWidth="200">
-                                    <ToggleButton
-                                        x:Name="MuteButton"
-                                        local:Loc.Content="sessionwin.mute"
-                                        Click="Mute_Click"
-                                        HorizontalAlignment="Stretch"
-                                        local:Loc.AutomationName="sessionwin.mute_a11y" />
-                                    <Slider
-                                        x:Name="VolumeSlider"
-                                        Minimum="0"
-                                        Maximum="100"
-                                        Value="100"
-                                        ValueChanged="Volume_ValueChanged"
-                                        local:Loc.AutomationName="sessionwin.volume_slider_a11y" />
-                                </StackPanel>
-                            </Flyout>
-                        </Button.Flyout>
-                    </Button>
-                    <Button
                         x:Name="FullScreenButton"
                         local:Loc.Content="sessionwin.full_screen"
                         Click="FullScreen_Click"
@@ -160,6 +138,25 @@
                     Padding="12,6"
                     local:Loc.ToolTip="sessionwin.top_bar_overflow_tip"
                     local:Loc.AutomationName="sessionwin.top_bar_overflow_a11y">
+                    <FlyoutBase.AttachedFlyout>
+                        <Flyout x:Name="SoundFlyout" Placement="Bottom">
+                            <StackPanel Spacing="8" MinWidth="200">
+                                <ToggleButton
+                                    x:Name="MuteButton"
+                                    local:Loc.Content="sessionwin.mute"
+                                    Click="Mute_Click"
+                                    HorizontalAlignment="Stretch"
+                                    local:Loc.AutomationName="sessionwin.mute_a11y" />
+                                <Slider
+                                    x:Name="VolumeSlider"
+                                    Minimum="0"
+                                    Maximum="100"
+                                    Value="100"
+                                    ValueChanged="Volume_ValueChanged"
+                                    local:Loc.AutomationName="sessionwin.volume_slider_a11y" />
+                            </StackPanel>
+                        </Flyout>
+                    </FlyoutBase.AttachedFlyout>
                     <FontIcon Glyph="&#xE712;" FontSize="14" />
                 </Button>
                 <Button
@@ -169,7 +166,7 @@
                     Click="Disconnect_Click"
                     Padding="14,6"
                     FontSize="12"
-                    Style="{ThemeResource AccentButtonStyle}"
+                    Margin="6,0,0,0"
                     local:Loc.AutomationName="sessionwin.disconnect_a11y" />
                 <!-- State holders for the actions that live in More. They are
                      never shown; the menu reads and drives them so the session
@@ -232,24 +229,37 @@
                     HorizontalAlignment="Left"
                     VerticalAlignment="Top" />
             </Grid>
+            <!-- Independent of the decoder and the native full-screen popup. -->
+            <Grid x:Name="OpeningCover" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border x:Name="LeftShutter" Background="{ThemeResource OynaCanvasBrush}" />
+                <Border x:Name="RightShutter" Grid.Column="1" Background="{ThemeResource OynaCanvasBrush}" />
+            </Grid>
             <Border
                 x:Name="SessionVeilCard"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
-                Padding="24,16"
-                CornerRadius="16"
+                Padding="28,22"
+                CornerRadius="20"
                 Background="#D9141414"
                 BorderBrush="#33FFFFFF"
                 BorderThickness="1"
                 IsHitTestVisible="False">
-                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                <StackPanel Spacing="12" VerticalAlignment="Center">
                     <FontIcon
                         x:Name="VeilDeviceIcon"
                         Glyph="&#xE7F4;"
-                        FontSize="20"
+                        FontSize="36"
+                        HorizontalAlignment="Center"
                         Foreground="{ThemeResource OynaAccentBrush}"
                         VerticalAlignment="Center"
                         AutomationProperties.AccessibilityView="Raw" />
+                    <TextBlock x:Name="VeilName" Style="{StaticResource SubtitleTextBlockStyle}"
+                        MaxWidth="360" TextTrimming="CharacterEllipsis" TextAlignment="Center"
+                        Foreground="#F0F0F0" />
                     <ProgressRing
                         x:Name="VeilSpinner"
                         IsActive="True"

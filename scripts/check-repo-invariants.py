@@ -54,7 +54,7 @@ FORBIDDEN_UI_DEPS = (
 )
 
 # Lower-layer crates must never depend on upper-layer engine/FFI crates.
-LOWER_LAYER_CRATES = ("protocol", "stream-policy", "core", "oyna-transport", "pairing")
+LOWER_LAYER_CRATES = ("protocol", "stream-policy", "core", "oyna-transport", "pairing", "drop")
 UPPER_LAYER_DEPS = (
     "oyna-host-engine",
     "oyna-viewer",

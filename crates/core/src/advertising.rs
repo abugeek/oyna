@@ -315,10 +315,145 @@ pub fn resolve<'a>(
     })
 }
 
+/// Length of the Bluetooth beacon that says which device is near (task 29,
+/// section 3.6): a service UUID, the one thing every platform can broadcast.
+pub const BEACON_LEN: usize = 16;
+/// How long one beacon lasts, in seconds.
+pub const BEACON_SECS: u64 = 900;
+/// The first half of every beacon, so a scan can tell ours from the rest.
+const BEACON_PREFIX: [u8; 8] = [0x6f, 0x79, 0x6e, 0x61, 0xd7, 0x0b, 0x4e, 0xa2];
+/// Keeps the beacon apart from the `rid`, which uses the same key.
+const BEACON_LABEL: &[u8] = b"oyna drop beacon";
+
+/// What a device broadcasts over Bluetooth during `now`'s quarter of an hour.
+///
+/// Only a device that holds `key` can tell whose it is. It is a hint about
+/// distance and proves nothing: anyone can repeat it.
+#[must_use]
+pub fn beacon_for_key(key: &[u8; ADVERTISING_KEY_LEN], now: SystemTime) -> [u8; BEACON_LEN] {
+    beacon_in(key, beacon_slot(now))
+}
+
+/// Whether these bytes look like a beacon at all. Cheap, for the many that don't.
+#[must_use]
+pub fn is_beacon(uuid: &[u8]) -> bool {
+    uuid.len() == BEACON_LEN && uuid.starts_with(&BEACON_PREFIX)
+}
+
+/// Seconds until [`beacon_for_key`] changes.
+#[must_use]
+pub fn beacon_time_left(now: SystemTime) -> u64 {
+    BEACON_SECS - now.duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs()) % BEACON_SECS
+}
+
+/// Whether `beacon` is `key`'s, now or a quarter of an hour either way: two
+/// clocks rarely agree.
+#[must_use]
+pub fn beacon_matches(key: &[u8; ADVERTISING_KEY_LEN], beacon: &[u8], now: SystemTime) -> bool {
+    let slot = beacon_slot(now);
+    is_beacon(beacon)
+        && [slot.saturating_sub(1), slot, slot.saturating_add(1)]
+            .iter()
+            .any(|slot| beacon_in(key, *slot) == beacon)
+}
+
+fn beacon_slot(now: SystemTime) -> u64 {
+    now.duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() / BEACON_SECS)
+}
+
+fn beacon_in(key: &[u8; ADVERTISING_KEY_LEN], slot: u64) -> [u8; BEACON_LEN] {
+    let mut message = hmac::Context::with_key(&hmac::Key::new(hmac::HMAC_SHA256, key));
+    message.update(BEACON_LABEL);
+    message.update(&slot.to_be_bytes());
+    let mut beacon = [0u8; BEACON_LEN];
+    let (prefix, id) = beacon.split_at_mut(BEACON_PREFIX.len());
+    prefix.copy_from_slice(&BEACON_PREFIX);
+    id.copy_from_slice(&message.sign().as_ref()[..id.len()]);
+    beacon
+}
+
+/// The Bonjour service of a device that takes Drops (task 29).
+///
+/// It is not `_oyna._tcp`: an older app would list a phone there as a screen it
+/// can open. Seeing this service also says the device is new enough.
+pub const DROP_SERVICE: &str = "_oyna-drop._tcp";
+
+/// The Drop version in the advertisement.
+const DROP_ADVERT_VERSION: &str = "1";
+
+/// What a device that takes Drops says about itself on the network.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DropAdvert {
+    /// Today's rotating id. Only devices that hold the key can resolve it.
+    pub rid: [u8; RID_LEN],
+    /// The device's name, **only** while it is open to everyone nearby.
+    pub open_name: Option<String>,
+}
+
+impl DropAdvert {
+    /// The instance name: the device's own while it is open, neutral otherwise.
+    #[must_use]
+    pub fn label(&self, platform_word: &str) -> String {
+        self.open_name
+            .clone()
+            .unwrap_or_else(|| neutral_label(platform_word, &self.rid))
+    }
+
+    /// The TXT record.
+    #[must_use]
+    pub fn txt(&self) -> Vec<(&'static str, String)> {
+        let mut txt = vec![
+            ("rid", rid_hex(&self.rid)),
+            ("ver", DROP_ADVERT_VERSION.to_owned()),
+        ];
+        if let Some(name) = &self.open_name {
+            txt.push(("open", "1".to_owned()));
+            txt.push(("name", name.clone()));
+        }
+        txt
+    }
+
+    /// Reads a TXT record that anyone on the network may have written. `None`
+    /// without a usable id and version; an unusable name counts as not open.
+    pub fn from_txt<'a>(get: impl Fn(&str) -> Option<&'a str>) -> Option<Self> {
+        let rid = rid_from_hex(get("rid")?)?;
+        get("ver")?.parse::<u8>().ok().filter(|ver| *ver > 0)?;
+        let open_name = get("name")
+            .filter(|_| get("open") == Some("1"))
+            .filter(|name| crate::pairing::validate_name(name).is_ok())
+            .map(str::to_owned);
+        Some(Self { rid, open_name })
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_beacon_is_known_only_with_its_key_and_only_for_a_while() {
+        let (mine, other) = ([7u8; 32], [8u8; 32]);
+        let now = UNIX_EPOCH + std::time::Duration::from_hours(500_000);
+        let after = |secs| now + std::time::Duration::from_secs(secs);
+        let beacon = beacon_for_key(&mine, now);
+        assert!(beacon_matches(&mine, &beacon, now));
+        assert!(!beacon_matches(&other, &beacon, now));
+        // A clock that is a little off still knows it; an old copy is nobody.
+        assert!(beacon_matches(&mine, &beacon, after(BEACON_SECS)));
+        assert!(!beacon_matches(&mine, &beacon, after(3 * BEACON_SECS)));
+        // The next one shares nothing but the prefix, nor does today's rid.
+        let left = beacon_time_left(now);
+        assert!((1..=BEACON_SECS).contains(&left));
+        assert_eq!(beacon_for_key(&mine, after(left - 1)), beacon);
+        assert_ne!(beacon_for_key(&mine, after(left)), beacon);
+        assert_ne!(beacon[8..], rid_for_key(&mine, utc_day(now)));
+        // Rubbish from the air.
+        for bad in [&beacon[..8], &beacon[..15], &[][..], &[0u8; 16][..]] {
+            assert!(!beacon_matches(&mine, bad, now));
+        }
+    }
     use crate::testing::MemoryKeyStore;
     use std::time::Duration;
 
@@ -513,5 +648,48 @@ mod tests {
         let b = AdvertisingKey::load_or_create(&MemoryKeyStore::new(), dir_b.path()).unwrap();
         assert_ne!(a.as_bytes(), b.as_bytes());
         assert_ne!(a.rid_on(20_000), b.rid_on(20_000));
+    }
+
+    #[test]
+    fn a_drop_advert_names_the_device_only_while_it_is_open() {
+        let read = |txt: &[(&str, String)]| {
+            DropAdvert::from_txt(|key| {
+                txt.iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| value.as_str())
+            })
+        };
+        let closed = DropAdvert {
+            rid: [0x5a; RID_LEN],
+            open_name: None,
+        };
+        assert!(
+            closed
+                .txt()
+                .iter()
+                .all(|(key, _)| ["rid", "ver"].contains(key))
+        );
+        assert_eq!(closed.label("Phone"), neutral_label("Phone", &closed.rid));
+        assert_eq!(read(&closed.txt()).as_ref(), Some(&closed));
+
+        let open = DropAdvert {
+            open_name: Some("Aziz’s iPhone".to_owned()),
+            ..closed.clone()
+        };
+        assert_eq!(open.label("Phone"), "Aziz’s iPhone");
+        assert_eq!(read(&open.txt()).as_ref(), Some(&open));
+
+        // A name without `open`, or one that is not a name, is not an opening.
+        let mut txt = open.txt();
+        txt.retain(|(key, _)| *key != "open");
+        assert_eq!(read(&txt).as_ref(), Some(&closed));
+        let mut txt = open.txt();
+        txt[3].1 = "x".repeat(65);
+        assert_eq!(read(&txt).as_ref(), Some(&closed));
+        assert_eq!(
+            read(&[("rid", "zz".to_owned()), ("ver", "1".to_owned())]),
+            None
+        );
+        assert_eq!(read(&closed.txt()[..1]), None);
     }
 }

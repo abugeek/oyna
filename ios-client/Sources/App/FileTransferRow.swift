@@ -37,8 +37,8 @@ struct FileTransferRow: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .glassEffect(.regular, in: .capsule)
+        .padding(.vertical, 4)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("fileTransferRow")
     }
@@ -46,12 +46,16 @@ struct FileTransferRow: View {
     private var cancelButton: some View {
         Button("Cancel", role: .cancel) { transfer.cancel() }
             .font(.footnote.weight(.semibold))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
             .accessibilityIdentifier("cancelFileTransfer")
     }
 
     private var dismissButton: some View {
         Button("OK") { transfer.dismiss() }
             .font(.footnote.weight(.semibold))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
     }
 }
 

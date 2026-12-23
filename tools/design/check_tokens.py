@@ -58,7 +58,7 @@ expectations = [
     ("macos-host/App/Sources/HostApp/Brand.swift", "radius.panel", rf"static let panel: CGFloat = {panel}\b"),
     ("macos-host/App/Sources/HostApp/PromptPanel.swift", "type.pairing-digits", rf"OynaFont\.digits\(size: {digits}\)"),
     ("windows-app/Oyna.WinUI/PairingSheet.xaml", "type.pairing-digits", rf'FontSize="{digits}"'),
-    ("android-client/app/src/main/java/oyna/abugeek/mobile/PairingSheet.kt", "type.pairing-digits", rf"textSize = {digits}f"),
+    ("android-client/app/src/main/java/oyna/abugeek/mobile/PairingSheet.kt", "type.pairing-digits", rf"TextAutoSize\.StepBased\(\d+\.sp, {digits}\.sp\)"),
     ("ios-client/Sources/App/DevicesHome.swift", "radius.card", rf"cornerRadius: {card}\b"),
     ("ios-client/Sources/App/OynaBrand.swift", "radius.card", rf"static let card: CGFloat = {card}\b"),
     ("ios-client/Sources/App/OynaBrand.swift", "radius.panel", rf"static let panel: CGFloat = {panel}\b"),

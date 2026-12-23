@@ -7,11 +7,11 @@ import AppKit
 /// screen, never takes focus, and goes away by itself. The only action is
 /// showing the files in Finder; nothing is opened or executed.
 struct FileBannerContent: View {
-    /// Wide enough for a full IPv4 peer plus both buttons; a measured panel
-    /// was laid out before SwiftUI sized its content and hung off the screen.
+    /// Wide enough for a device name plus both buttons; a measured panel was
+    /// laid out before SwiftUI sized its content and hung off the screen.
     static let size = NSSize(width: 560, height: 64)
 
-    let peer: String
+    let sender: String
     let saved: UInt16
     let onShow: () -> Void
     let onDismiss: () -> Void
@@ -25,6 +25,7 @@ struct FileBannerContent: View {
                 Text(title)
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
+                    .truncationMode(.middle)
                 Text(L("files_banner.saved_in", "Saved in Downloads/Oyna"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -43,18 +44,12 @@ struct FileBannerContent: View {
         .accessibilityValue(L("files_banner.saved_in", "Saved in Downloads/Oyna"))
     }
 
-    private var title: String {
-        saved == 1
-            ? LF("files_banner.title_one", "Received %d file from %@", Int(saved), peerLabel)
-            : LF("files_banner.title_many", "Received %d files from %@", Int(saved), peerLabel)
-    }
+    private var title: String { Self.title(sender: sender, saved: saved) }
 
-    /// `SocketAddr` is `ip:port`; the port adds nothing to a human notice.
-    private var peerLabel: String {
-        guard let colon = peer.lastIndex(of: ":"),
-              peer[peer.startIndex..<colon].contains(".")
-        else { return peer }
-        return String(peer[peer.startIndex..<colon])
+    static func title(sender: String, saved: UInt16) -> String {
+        saved == 1
+            ? LF("files_banner.title_one", "Received %d file from %@", Int(saved), sender)
+            : LF("files_banner.title_many", "Received %d files from %@", Int(saved), sender)
     }
 }
 
@@ -67,7 +62,7 @@ final class FileBanner {
     private var panel: NSPanel?
     private var dismissWork: DispatchWorkItem?
 
-    func show(peer: String, saved: UInt16, onShow: @escaping () -> Void) {
+    func show(sender: String, saved: UInt16, onShow: @escaping () -> Void) {
         dismissWork?.cancel()
         // A fresh panel per drop: replacing the hosting controller on a reused
         // `NSPanel` left it ordered out, so only the first drop after launch
@@ -75,7 +70,7 @@ final class FileBanner {
         hide()
 
         let content = FileBannerContent(
-            peer: peer,
+            sender: sender,
             saved: saved,
             onShow: { [weak self] in
                 onShow()

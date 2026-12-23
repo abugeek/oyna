@@ -4,11 +4,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use oyna_core::{
-    GateError, Message, ONCE_SERVER_NAME, OfferGate, PAIRING_SERVER_NAME, PUBLIC_KEY_LEN,
-    PairedPeer, PairingSession, PeerVerification, SERVER_NAME, SESSION_NONCE_LEN, ScanOfferManager,
-    ScanPayload, SessionKeys, TrustedDevice, pairing_channel_binding, peer_public_key,
-    server_config, server_config_with, session_keys, stream_session_keys, upgrade_channel_binding,
-    verify_peer,
+    DROP_NEARBY_SERVER_NAME, DROP_SERVER_NAME, GateError, Message, ONCE_SERVER_NAME, OfferGate,
+    PAIRING_SERVER_NAME, PUBLIC_KEY_LEN, PairedPeer, PairingSession, PeerVerification, SERVER_NAME,
+    SESSION_NONCE_LEN, ScanOfferManager, ScanPayload, SessionKeys, TrustedDevice,
+    pairing_channel_binding, peer_public_key, server_config, server_config_with, session_keys,
+    stream_session_keys, upgrade_channel_binding, verify_peer,
 };
 use oyna_pairing::{HostIdentity, UpgradeIdentity, authenticate_upgradable_server};
 use rustls::server::Acceptor;
@@ -86,6 +86,25 @@ impl OneOffAccepted {
     }
 }
 
+/// A Drop connection whose handshake has **not** run yet.
+///
+/// `oyna-drop` decides whether this device receives at all before it answers,
+/// so nothing is proved about the peer here. Letting go of this value closes
+/// the connection, which is what a host without Drop does.
+pub struct DropAccepted {
+    pub start: StartHandshake<TcpStream>,
+    /// The peer asked for the "everyone nearby" name.
+    pub nearby: bool,
+}
+
+impl std::fmt::Debug for DropAccepted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DropAccepted")
+            .field("nearby", &self.nearby)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What an accepted connection turned out to be.
 #[derive(Debug)]
 pub enum Accepted {
@@ -95,6 +114,8 @@ pub enum Accepted {
     /// An unknown device asked for one-off access; the host must ask its person.
     OneOff(OneOffAccepted),
     Legacy(LegacyAccepted),
+    /// Someone wants to send files; see [`DropAccepted`].
+    Drop(Box<DropAccepted>),
 }
 
 #[derive(Debug, Default)]
@@ -278,6 +299,10 @@ impl HostAcceptor {
             Some(SERVER_NAME) => self.accept_session(start).await,
             Some(PAIRING_SERVER_NAME) => self.accept_pairing(start).await,
             Some(ONCE_SERVER_NAME) => self.accept_once(start).await,
+            Some(name @ (DROP_SERVER_NAME | DROP_NEARBY_SERVER_NAME)) => {
+                let nearby = name == DROP_NEARBY_SERVER_NAME;
+                Ok(Accepted::Drop(Box::new(DropAccepted { start, nearby })))
+            }
             _ => self.accept_legacy(start).await,
         }
     }
@@ -326,11 +351,7 @@ impl HostAcceptor {
         // The key was trusted during the handshake; it may have been revoked
         // since, so look it up again.
         let peer = {
-            let mut trust = self
-                .runtime
-                .trust()
-                .lock()
-                .map_err(|_| DeviceError::Protocol("trust store lock poisoned"))?;
+            let mut trust = oyna_core::lock_trust(self.runtime.trust())?;
             let peer = trust
                 .device(&key)
                 .cloned()

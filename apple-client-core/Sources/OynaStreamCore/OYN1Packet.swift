@@ -32,6 +32,9 @@ public struct OYN1Packet: Sendable, Equatable {
     /// changing the resulting cursor state.
     public var isCoalescablePointerMove: Bool { mouseAction == 0 }
 
+    /// Hello flag: the viewer keys its UDP media with the per-session nonce.
+    public static let helloSessionKeys: UInt8 = 0x04
+
     public static func hello(codec: VideoCodec, width: UInt16, height: UInt16,
                              fps: UInt16, bitrate: UInt32, quality: UInt8 = 72,
                              udpPort: UInt16 = 0, sessionID: UInt32 = 0,

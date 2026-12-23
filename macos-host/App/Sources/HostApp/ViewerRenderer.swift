@@ -38,6 +38,7 @@ final class ViewerRenderer: @unchecked Sendable {
     private var keyframes: UInt64 = 0
     private var lastLog = Date()
     private var lastFailure = Date.distantPast
+    private var needsKeyframe: (() -> Void)?
     /// AV1: the sequence-header OBU the current format was built from, so a
     /// mid-session change reconfigures instead of feeding stale OBUs.
     private var av1SequenceHeader: Data?
@@ -58,6 +59,24 @@ final class ViewerRenderer: @unchecked Sendable {
             log("viewer: no Metal device; H.264 and HEVC will not draw")
         }
         cadence = DisplayCadence(layer: metalLayer)
+        renderer?.onUndecodable = { [weak self] error in
+            // On `queue`, like every push.
+            guard let self, Date().timeIntervalSince(self.lastFailure) >= 0.5 else { return }
+            self.lastFailure = Date()
+            log("viewer: a picture could not be decoded (\(error)); asking for a new key picture")
+            self.needsKeyframe?()
+        }
+    }
+
+    /// How to ask the other device for a picture that stands on its own.
+    func askForKeyframes(_ ask: @escaping () -> Void) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.needsKeyframe = ask
+            // The first picture can fail before the session is handed over, and
+            // a still screen sends no second one.
+            if self.lastFailure != .distantPast { ask() }
+        }
     }
 
     func attach(to view: NSView) {

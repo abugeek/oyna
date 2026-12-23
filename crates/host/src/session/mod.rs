@@ -27,7 +27,7 @@ use crate::backend::{
     FrameSink, MuteGuard, ViewerScreen,
 };
 use crate::capabilities::Capabilities;
-use crate::control::EncoderTarget;
+use crate::control::{EncoderTarget, KeyframeGate};
 use crate::display_policy::DisplayPolicy;
 use crate::engine::EngineConfig;
 use crate::files::SessionFiles;
@@ -217,8 +217,14 @@ where
     let display = backends.display.display(monitor)?;
     let width = display.width & !1;
     let height = display.height & !1;
-    let target_width = u32::from(hello.width).clamp(320, width) & !1;
-    let target_height = u32::from(hello.height).clamp(180, height) & !1;
+    // The request is a box to fit in, not a shape: clamping each side alone
+    // put black bars in the picture and moved every touch by their width.
+    let (target_width, target_height) = crate::control::fit_size(
+        width,
+        height,
+        u32::from(hello.width).max(320),
+        u32::from(hello.height).max(180),
+    );
     let fps = u32::from(hello.fps.max(1))
         .min(config.fps.max(1))
         .clamp(1, 240);
@@ -499,20 +505,26 @@ where
     let epoch_us = Arc::new(AtomicU64::new(backends.clock.now_us()));
     let audio_bitrate_bps = i32::try_from(config.audio_bitrate_kbps.saturating_mul(1_000))
         .unwrap_or(DEFAULT_AUDIO_BITRATE_BPS);
-    let audio_started = backends.audio.as_ref().map(|audio| {
-        audio.start(AudioConfig {
-            output: AudioOutput {
-                packet_tx: audio_tx.clone(),
-                sender: sender.clone(),
-            },
-            mode: Arc::clone(&audio_mode),
-            game: Arc::clone(&audio_game),
-            stop: Arc::clone(&audio_stop),
-            epoch_us: Arc::clone(&epoch_us),
-            bitrate_bps: audio_bitrate_bps,
-            redundancy: config.audio_redundancy,
-        })
-    });
+    // Keep audio ready for delayed control grants. A permanently watch-only
+    // session can never select audio, so it needs no system capture stream.
+    let audio_started = backends
+        .audio
+        .as_ref()
+        .filter(|_| access.may_eventually_allow(HostAction::AudioControl))
+        .map(|audio| {
+            audio.start(AudioConfig {
+                output: AudioOutput {
+                    packet_tx: audio_tx.clone(),
+                    sender: sender.clone(),
+                },
+                mode: Arc::clone(&audio_mode),
+                game: Arc::clone(&audio_game),
+                stop: Arc::clone(&audio_stop),
+                epoch_us: Arc::clone(&epoch_us),
+                bitrate_bps: audio_bitrate_bps,
+                redundancy: config.audio_redundancy,
+            })
+        });
     let audio_capture = match audio_started {
         Some(Ok(capture)) => Some(capture),
         Some(Err(error)) => {
@@ -586,6 +598,7 @@ where
     // 60 Hz PC is not asked for frames that never arrive.
     .with_max_fps(host_max_fps)
     .with_adv_key(trust.is_some())
+    .with_view_only(access.view_only())
     // Plan 07 M6: only a host that can read its own cursor advertises this.
     .with_cursor(
         backends
@@ -651,7 +664,7 @@ where
         EncoderTarget::new(target_width, target_height, target_bitrate_bps, fps);
     let mut audio_redundancy = AudioRedundancyTuner::new(config.audio_redundancy);
     // One injector and one input sequencer shared by the TCP loop and the UDP
-    // poll task: whichever path delivers a sequence first applies it, and the
+    // input task: whichever path delivers a sequence first applies it, and the
     // other copy is dropped (plan 10 M2).
     let input: Arc<SharedInput> = Arc::new(Mutex::new((
         backends.input.open(width, height),
@@ -679,7 +692,7 @@ where
         tracing::info!(%peer, "input diagnostics enabled for this session");
     }
     let mut mouse_events = 0u64;
-    // The UDP path has no TCP wakeup, so it is polled on its own small tick.
+    // Sleep until the UDP uplink delivers input, even during a busy stream.
     // The sender's uplink thread has already authenticated and de-duplicated
     // the datagram; this task only orders and applies what it hands over.
     let udp_input_task = sender
@@ -690,37 +703,33 @@ where
             let pads = Arc::clone(&pads);
             let input_tag = Arc::clone(&input_tag);
             tokio::spawn(async move {
-                let mut ticker = tokio::time::interval(Duration::from_millis(1));
-                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 let mut malformed = 0u64;
-                loop {
-                    ticker.tick().await;
-                    while let Some(payload) = sender.poll_input() {
-                        let now = Instant::now();
-                        if !access.allows(HostAction::UdpInput, now) {
-                            continue;
+                while let Some(payload) = sender.receive_input().await {
+                    tokio::task::consume_budget().await;
+                    let now = Instant::now();
+                    if !access.allows(HostAction::UdpInput, now) {
+                        continue;
+                    }
+                    let Ok(batch) = InputBatch::decode(&payload) else {
+                        malformed = malformed.saturating_add(1);
+                        if malformed <= 5 {
+                            tracing::warn!(%peer, "malformed UDP input batch");
                         }
-                        let Ok(batch) = InputBatch::decode(&payload) else {
-                            malformed = malformed.saturating_add(1);
-                            if malformed <= 5 {
-                                tracing::warn!(%peer, "malformed UDP input batch");
-                            }
-                            continue;
-                        };
-                        if let Some(ack) = feed_input_batch(
-                            &input,
-                            &pads,
-                            &input_tag,
-                            viewer_id,
-                            peer,
-                            log_input,
-                            access,
-                            &batch.events,
-                            now,
-                        ) && sender.input_ack(ack).is_err()
-                        {
-                            return;
-                        }
+                        continue;
+                    };
+                    if let Some(ack) = feed_input_batch(
+                        &input,
+                        &pads,
+                        &input_tag,
+                        viewer_id,
+                        peer,
+                        log_input,
+                        access,
+                        &batch.events,
+                        now,
+                    ) && sender.input_ack(ack).is_err()
+                    {
+                        return;
                     }
                 }
             })
@@ -895,6 +904,7 @@ where
     let mut cursor_tick = tokio::time::interval(CURSOR_CHECK_INTERVAL);
     cursor_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut cursor_captured = false;
+    let mut limited_keyframes = KeyframeGate::default();
     // A device removed on this host while its session runs is cut off within
     // about a second, instead of keeping the screen until it disconnects.
     let mut last_trust_check = Instant::now();
@@ -968,6 +978,11 @@ where
                 continue;
             }
             _ = cursor_tick.tick() => {
+                if limited_keyframes.take_due(Instant::now())
+                    && let Some(capture) = capture.as_mut()
+                {
+                    capture.request_keyframe();
+                }
                 // A viewer that stops sending mid-drag must not leave a button
                 // latched on the host: every later click would arrive as a drag.
                 {
@@ -1102,6 +1117,7 @@ where
             &epoch_us,
             &mut visitor_files_ok,
             &mut extras,
+            &mut limited_keyframes,
         )
         .await;
     };

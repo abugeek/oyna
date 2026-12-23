@@ -16,22 +16,25 @@ AV1 is a manual choice (`--es codec av1`, or the AV1 row in **Stream quality**):
 it is never selected by automatic quality until the reported
 bits-per-quality gap against HEVC is closed.
 
-The client is Kotlin 2.4.21 with coroutines/Flow and AndroidX. It uses classic
-Views rather than Compose because the screen is a single full-screen
-`SurfaceView` (or optional `TextureView`) plus a MediaCodec surface; Compose
-would add a composition layer without helping the video/IME path.
+The client uses Kotlin 2.4.21 with coroutines/Flow and AndroidX. Jetpack
+Compose renders navigation, onboarding, device management, settings, pairing,
+consent and session controls. MediaCodec still decodes straight to a native
+`SurfaceView` or optional `TextureView`. The transparent Compose overlay draws
+the gamepad separately. Native input targets handle multitouch, TalkBack
+virtual controls, pointer capture and the remote keyboard connection.
 
 ## App shape
 
-The app follows `docs/design/native-experience.md` §3–§4: three places and a
-Settings sheet. **Devices** (`ConnectActivity`) shows your devices and nearby
-ones as cards; tap a card to open it, tap a nearby one to add it (both screens
-compare a code). The **Session** is `MainActivity`. **This phone**
-(`ThisDevicePage`) has the share switch, Add a device and the trusted-devices
-list. **Settings** (`SettingsSheet`) is a bottom sheet. Tap the version five
-times to show technical details: Open by address (address, port, long code,
-Get help), Sharing options (`HostActivity`), and in sessions the pairing and
-Stream quality buttons plus the technical status line.
+The layout is the one every Oyna app shares (`docs/design/native-experience.md`
+§4). **Devices** (`ConnectActivity`) lists My Devices, Saved and Nearby. Tap a
+card to open it or a nearby one to add it; both screens compare a code. ⋯ on a
+card, or touch and hold, has Send files, Rename, Access and Remove. **+** holds
+every way to add a device: scan its code, Nearby, Help someone once, Open by
+address, and Show my code. The **Session** runs in `MainActivity`. **This
+phone** (`ThisDevicePage`) has the share switch, who is watching now, both
+device lists and recent sessions. **Settings** (`SettingsSheet`) is the third
+tab. Settings → About → Show technical details adds Sharing options
+(`HostActivity`), and in sessions the pairing row and the technical status line.
 
 Adding a device (F2) uses `PairingSheet`, a bottom sheet with the six digits
 and four emblems, in both directions: in the session when this phone adds a

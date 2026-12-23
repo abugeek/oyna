@@ -24,7 +24,7 @@ oyna-host-engine = { path = "../host" }
 oyna-host-macos = { path = "../host-macos" }
 oyna-device = { path = "../device" }
 oyna-viewer = { path = "../viewer" }
-oyna-bonjour-discovery = { path = "../bonjour-discovery" }
+oyna-bonjour-discovery = { path = "../bonjour-discovery", default-features = false }
 oyna-transport = { path = "../oyna-transport" }
 oyna-protocol = { path = "../protocol" }
 oyna-pairing = { path = "../pairing" }

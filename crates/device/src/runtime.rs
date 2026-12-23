@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use oyna_core::{
     DEVICE_NAME_FILE, DeviceEvent, DeviceId, DeviceKind, EMBLEM_SEED_LEN, Identity, KeyStore,
-    Message, NameUpdate, PairedPeer, PairingSession, PairingTier, PeerPolicy, PeerVerification,
-    Platform, Resumption, TrustStore, client_config_with, has_chosen_name, load_device_name,
-    save_device_name,
+    KeyStoreError, Message, NameUpdate, PairedPeer, PairingSession, PairingTier, PeerPolicy,
+    PeerVerification, Platform, Resumption, TrustError, TrustStore, client_config_with,
+    has_chosen_name, load_device_name, save_device_name,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -240,9 +240,7 @@ impl DeviceRuntime {
     }
 
     fn lock_trust(&self) -> Result<std::sync::MutexGuard<'_, TrustStore>, DeviceError> {
-        self.trust
-            .lock()
-            .map_err(|_| DeviceError::Protocol("trust store lock poisoned"))
+        Ok(oyna_core::lock_trust(&self.trust)?)
     }
 
     /// Stores a device the person just confirmed (asks for the unlock first).
@@ -446,7 +444,13 @@ impl DeviceRuntime {
             return Ok(Vec::new());
         }
         if let Err(error) = self.unlock("Introduce your devices") {
-            if let Ok(mut trust) = self.lock_trust() {
+            // Only a no is remembered. Where nobody can be asked, as on an
+            // iPhone that shares its screen, it asks another time.
+            let said_no = matches!(
+                error,
+                DeviceError::Trust(TrustError::KeyStore(KeyStoreError::Denied))
+            );
+            if said_no && let Ok(mut trust) = self.lock_trust() {
                 trust.mark_introductions_declined(peer_key);
             }
             return Err(error);

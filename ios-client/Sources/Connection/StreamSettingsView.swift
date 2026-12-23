@@ -17,6 +17,15 @@ struct StreamSettingsView: View {
         return DecodeRate.offered(Array(Set(rates)).sorted(), ceiling: session.decodeCeiling)
     }
 
+    private var profileDetail: LocalizedStringKey {
+        switch session.settings.intent {
+        case .saver: "Uses less data when your connection is limited."
+        case .balanced: "Keeps text sharp while adapting to your connection."
+        case .quality: "Uses more data to show fine detail."
+        case .latency: "Prioritizes smooth motion over resolution."
+        }
+    }
+
     var body: some View {
         Section("Stream quality") {
             Toggle("Automatic quality", isOn: $session.settings.automaticQuality)
@@ -27,7 +36,7 @@ struct StreamSettingsView: View {
                         Text(intent.name).tag(intent)
                     }
                 }
-                Text("The client and host choose resolution, frame rate, codec, and bitrate from the device and network. Saver minimizes data; Balanced keeps text sharp; Quality spends more on detail; Latency keeps frame rate over resolution.")
+                Text(profileDetail)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {

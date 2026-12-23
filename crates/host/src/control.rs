@@ -2,6 +2,7 @@
 //! conversions the session loop needs.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use oyna_protocol::{CONTROL_REQUEST_KEYFRAME, CONTROL_SET_BITRATE, CONTROL_SET_FPS, ControlEvent};
 use oyna_transport::ThreadedSender;
@@ -15,6 +16,40 @@ pub struct ControlLimits {
     pub fps: u32,
     /// Highest bitrate the host accepts (`--bitrate`).
     pub bitrate_kbps: u32,
+}
+
+/// Shortest gap between two keyframes a viewer without control can cause.
+pub const LIMITED_KEYFRAME_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Rate-limits the keyframe requests of a viewer that has no control: a
+/// watcher, a controller-only guest, or a one-off visitor still waiting.
+///
+/// A request inside the interval is held, not refused: on a still screen the
+/// viewer may never repeat it, and its picture would stay broken.
+#[derive(Debug, Default)]
+pub struct KeyframeGate {
+    pending: bool,
+    last: Option<Instant>,
+}
+
+impl KeyframeGate {
+    /// Records a request; any number of them become one keyframe.
+    pub fn request(&mut self) {
+        self.pending = true;
+    }
+
+    /// Whether to encode a keyframe at `now`. Takes the request when it does.
+    pub fn take_due(&mut self, now: Instant) -> bool {
+        let due = self.pending
+            && self.last.is_none_or(|last| {
+                now.saturating_duration_since(last) >= LIMITED_KEYFRAME_INTERVAL
+            });
+        if due {
+            self.pending = false;
+            self.last = Some(now);
+        }
+        due
+    }
 }
 
 /// The encoder target the engine believes is latched.
@@ -151,6 +186,44 @@ pub fn set_fps(
         capture.set_fps(fps);
     }
     fps
+}
+
+/// Fits a requested maximum into the display's native pixel size.
+///
+/// A zero cap means "native display size". The result is always even and at
+/// most the native size: 1440p content must come from a 1440p desktop, never
+/// from stretched 1080p pixels.
+#[must_use]
+// Both dimensions are positive and the ratio of two positive sizes is
+// positive, so the rounded result can never be negative.
+#[allow(clippy::cast_sign_loss)]
+pub fn fit_size(
+    pixel_width: u32,
+    pixel_height: u32,
+    max_width: u32,
+    max_height: u32,
+) -> (u32, u32) {
+    let pixel_width = pixel_width.max(2);
+    let pixel_height = pixel_height.max(2);
+    let cap_width = if max_width > 0 {
+        max_width.min(pixel_width)
+    } else {
+        pixel_width
+    };
+    let cap_height = if max_height > 0 {
+        max_height.min(pixel_height)
+    } else {
+        pixel_height
+    };
+    let mut width = cap_width.max(2);
+    let mut height =
+        (f64::from(width) * f64::from(pixel_height) / f64::from(pixel_width)).round() as u32;
+    if height > cap_height {
+        height = cap_height.max(2);
+        width =
+            (f64::from(height) * f64::from(pixel_width) / f64::from(pixel_height)).round() as u32;
+    }
+    (width.max(2) & !1, height.max(2) & !1)
 }
 
 /// Scales a negotiated dimension by an ABR rung while keeping it even.

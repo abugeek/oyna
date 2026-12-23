@@ -102,6 +102,18 @@ pub enum PacketType {
     TierUpgradeRequest = 43,
     /// Peer to requester: signed acceptance of promotion to My Devices (type 44, Task 27).
     TierUpgradeAccept = 44,
+    /// First message each way on a Drop connection (type 45, Task 29).
+    DropHello = 45,
+    /// Drop sender: the gesture started or was let go (type 46).
+    DropNear = 46,
+    /// Drop sender: where the photo is, for drawing only (type 47).
+    DropMotion = 47,
+    /// Drop sender: a small JPEG of the first item (type 48).
+    DropPreview = 48,
+    /// Drop sender: asks to show its own screen on the other device (type 49).
+    DropShow = 49,
+    /// Drop receiver: the person's answer to `dropShow` (type 50).
+    DropShowReply = 50,
 }
 
 impl PacketType {
@@ -158,6 +170,12 @@ impl PacketType {
             Self::NameUpdate => "nameUpdate",
             Self::TierUpgradeRequest => "tierUpgradeRequest",
             Self::TierUpgradeAccept => "tierUpgradeAccept",
+            Self::DropHello => "dropHello",
+            Self::DropNear => "dropNear",
+            Self::DropMotion => "dropMotion",
+            Self::DropPreview => "dropPreview",
+            Self::DropShow => "dropShow",
+            Self::DropShowReply => "dropShowReply",
         }
     }
 
@@ -208,6 +226,12 @@ impl PacketType {
             42 => Some(Self::NameUpdate),
             43 => Some(Self::TierUpgradeRequest),
             44 => Some(Self::TierUpgradeAccept),
+            45 => Some(Self::DropHello),
+            46 => Some(Self::DropNear),
+            47 => Some(Self::DropMotion),
+            48 => Some(Self::DropPreview),
+            49 => Some(Self::DropShow),
+            50 => Some(Self::DropShowReply),
             _ => None,
         }
     }
@@ -287,6 +311,18 @@ pub const TYPE_NAME_UPDATE: u8 = PacketType::NameUpdate.wire_id();
 pub const TYPE_TIER_UPGRADE_REQUEST: u8 = PacketType::TierUpgradeRequest.wire_id();
 /// Saved -> My Devices signed promotion acceptance (Task 27).
 pub const TYPE_TIER_UPGRADE_ACCEPT: u8 = PacketType::TierUpgradeAccept.wire_id();
+/// First message each way on a Drop connection (Task 29).
+pub const TYPE_DROP_HELLO: u8 = PacketType::DropHello.wire_id();
+/// Drop sender: the gesture started or was let go (Task 29).
+pub const TYPE_DROP_NEAR: u8 = PacketType::DropNear.wire_id();
+/// Drop sender: where the photo is, for drawing only (Task 29).
+pub const TYPE_DROP_MOTION: u8 = PacketType::DropMotion.wire_id();
+/// Drop sender: a small JPEG of the first item (Task 29).
+pub const TYPE_DROP_PREVIEW: u8 = PacketType::DropPreview.wire_id();
+/// Drop sender: asks to show its own screen on the other device (Task 29).
+pub const TYPE_DROP_SHOW: u8 = PacketType::DropShow.wire_id();
+/// Drop receiver: the person's answer to `dropShow` (Task 29).
+pub const TYPE_DROP_SHOW_REPLY: u8 = PacketType::DropShowReply.wire_id();
 
 /// Decoded OYN1 header.
 ///
@@ -689,7 +725,7 @@ mod tests {
             assert_eq!(PacketType::try_from(id).expect("known"), kind);
         }
         for id in [
-            27, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44,
+            27, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
         ] {
             let kind = PacketType::from_wire(id).expect("known type");
             assert_eq!(kind.wire_id(), id);
@@ -742,6 +778,12 @@ mod tests {
             (TYPE_NAME_UPDATE, PacketType::NameUpdate),
             (TYPE_TIER_UPGRADE_REQUEST, PacketType::TierUpgradeRequest),
             (TYPE_TIER_UPGRADE_ACCEPT, PacketType::TierUpgradeAccept),
+            (TYPE_DROP_HELLO, PacketType::DropHello),
+            (TYPE_DROP_NEAR, PacketType::DropNear),
+            (TYPE_DROP_MOTION, PacketType::DropMotion),
+            (TYPE_DROP_PREVIEW, PacketType::DropPreview),
+            (TYPE_DROP_SHOW, PacketType::DropShow),
+            (TYPE_DROP_SHOW_REPLY, PacketType::DropShowReply),
         ];
         for (value, kind) in constants {
             assert_eq!(value, kind.wire_id(), "{kind:?}");

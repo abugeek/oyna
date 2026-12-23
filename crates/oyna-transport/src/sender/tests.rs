@@ -15,6 +15,35 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 
 #[test]
+fn input_arrival_wakes_the_consumer_and_keeps_the_newest_batches_in_order() {
+    use std::task::{Context, Poll, Wake, Waker};
+
+    struct Signal(AtomicUsize);
+    impl Wake for Signal {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let inbox = InputInbox::new(2);
+    let signal = Arc::new(Signal(AtomicUsize::new(0)));
+    let waker = Waker::from(Arc::clone(&signal));
+    let mut cx = Context::from_waker(&waker);
+    let mut waiting = std::pin::pin!(inbox.receive());
+    assert_eq!(waiting.as_mut().poll(&mut cx), Poll::Pending);
+    for byte in 1..=3 {
+        inbox.push(vec![byte]);
+    }
+    assert_eq!(signal.0.load(Ordering::Relaxed), 1);
+    assert_eq!(waiting.as_mut().poll(&mut cx), Poll::Ready(Some(vec![2])));
+    assert_eq!(
+        std::pin::pin!(inbox.receive()).poll(&mut cx),
+        Poll::Ready(Some(vec![3]))
+    );
+    assert_eq!(inbox.pop(), None);
+}
+
+#[test]
 fn sends_a_frame_as_udp_datagrams() {
     let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
     sink.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
@@ -138,34 +167,43 @@ fn parity_follows_data_after_the_spread_and_keyframes_get_more() {
 }
 
 #[test]
-fn queue_evicts_the_oldest_frame() {
+fn a_full_queue_waits_for_a_keyframe_and_a_keyframe_replaces_what_waits() {
     let queue = CommandQueue::new(2);
     let stats = SenderStats::default();
-    for frame_id in 0..3 {
-        queue
-            .push_frame(
-                Command::Frame {
-                    frame_id,
-                    pts_us: frame_id,
-                    keyframe: false,
-                    data: FrameData::Owned(vec![frame_id as u8]),
-                    input_seq: None,
-                },
-                &stats,
-            )
-            .unwrap();
-    }
-    let mut ids = Vec::new();
-    queue.close();
-    loop {
-        match queue.pop_timeout(Duration::ZERO) {
-            PopTimeout::Command(Command::Frame { frame_id, .. }) => ids.push(frame_id),
-            PopTimeout::Command(_) => {}
-            PopTimeout::Timeout | PopTimeout::Closed => break,
-        }
-    }
-    assert_eq!(ids, vec![1, 2]);
-    assert_eq!(stats.snapshot().dropped_frames, 1);
+    let push = |frame_id: u32, keyframe| {
+        let frame = Command::Frame {
+            frame_id,
+            pts_us: frame_id,
+            keyframe,
+            data: FrameData::Owned(vec![frame_id as u8]),
+            input_seq: None,
+        };
+        queue.push_frame(frame, &stats)
+    };
+    let waiting = || {
+        std::iter::from_fn(|| match queue.pop_timeout(Duration::ZERO) {
+            PopTimeout::Command(Command::Frame { frame_id, .. }) => Some(frame_id),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
+    push(0, false).unwrap();
+    push(1, false).unwrap();
+    // Too slow: frames 0 to 2 go, and 3 cannot be decoded without them.
+    assert!(matches!(push(2, false), Err(SenderError::QueueFull)));
+    assert!(matches!(push(3, false), Err(SenderError::QueueFull)));
+    assert_eq!(waiting(), Vec::<u32>::new());
+    assert_eq!(stats.snapshot().dropped_frames, 4);
+
+    push(4, true).unwrap();
+    push(5, false).unwrap();
+    assert_eq!(waiting(), vec![4, 5]);
+    assert_eq!(stats.snapshot().dropped_frames, 4);
+
+    push(6, false).unwrap();
+    push(7, true).unwrap();
+    assert_eq!(waiting(), vec![7]);
+    assert_eq!(stats.snapshot().dropped_frames, 5);
 }
 
 unsafe extern "C" fn release_borrowed(context: *mut c_void) {
@@ -211,7 +249,7 @@ fn borrowed_frame_releases_once_on_eviction_and_close() {
             },
             &stats,
         )
-        .unwrap();
+        .unwrap_err();
     assert_eq!(released.load(Ordering::SeqCst), 1);
     drop(queue);
 
@@ -595,6 +633,60 @@ fn delay_gradient_stamps_departure_time_on_media_packets() {
     assert!(header.flags & crate::packet::PacketFlags::SEND_TIME != 0);
     assert!(header.send_time_us.is_some());
     assert_eq!(payload, &frame_data[..]);
+}
+
+#[test]
+fn repairs_of_old_frames_do_not_hold_up_a_new_keyframe() {
+    let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    sink.set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    let sender = ThreadedSender::new(SenderConfig {
+        session_id: 77,
+        peer: sink.local_addr().unwrap(),
+        target_bitrate_bps: 1_000_000,
+        data_shards: 10,
+        parity_shards: 2,
+        queue_frames: 4,
+        max_datagram_size: HEADER_SIZE + 512,
+        heartbeat_interval: Duration::from_mins(1),
+        delay_gradient: false,
+    })
+    .unwrap();
+    let first = sender.send_frame(&vec![1; 64 * 1024], 1, true).unwrap();
+    let mut buffer = [0u8; 2048];
+    let mut next = || {
+        let (length, _) = sink.recv_from(&mut buffer).ok()?;
+        let (header, _) = PacketHeader::parse(&buffer[..length]).unwrap();
+        Some(header)
+    };
+    while next().is_some() {}
+
+    // All of it was lost, and the receiver asks for it again.
+    let lost = |frame_id, pts_us, groups: std::ops::Range<u16>| {
+        for fec_group_id in groups {
+            let request = NackRequest {
+                frame_id,
+                fec_group_id,
+                pts_us,
+                indices: (0..10).collect(),
+            };
+            sender.nack(request).unwrap();
+        }
+    };
+    lost(first, 1, 0..13);
+    assert_eq!(next().unwrap().frame_id, first);
+    let second = sender.send_frame(&vec![2; 64 * 1024], 2, true).unwrap();
+    let old = std::iter::from_fn(&mut next)
+        .take_while(|header| header.frame_id == first)
+        .count();
+    assert!(old < 60, "{old} old packets went before the keyframe");
+
+    // Whoever has the new keyframe needs nothing older.
+    while next().is_some() {}
+    lost(first, 1, 0..13);
+    assert!(next().is_none());
+    lost(second, 2, 13..26);
+    assert_eq!(next().unwrap().frame_id, second);
 }
 
 #[test]

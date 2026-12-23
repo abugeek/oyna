@@ -88,11 +88,17 @@ const MIN_MEDIA_PACKETS_FOR_BITRATE_RECOVERY: u32 = 12;
 /// climbs back to crisp quality in seconds instead of stalling at +50 kbps/step.
 const FAST_RECOVERY_CEILING_BPS: u32 = 6_000_000;
 const FAST_RECOVERY_MIN_STEP_BPS: u32 = 300_000;
-/// Reports whose lowest RTT stands for the path's queueing delay. Clients
-/// report one unsmoothed ping per report; on iPhone Wi-Fi single pings reach
-/// 40-90 ms while the radio dozes, at any bitrate. A queue the sender built
-/// keeps every sample high, so the floor of a short window still sees it.
-const RTT_WINDOW: usize = 3;
+/// Pings whose lowest RTT stands for the path's queueing delay. Clients report
+/// their last unsmoothed ping; on Wi-Fi single pings reach 40-90 ms while the
+/// radio dozes, at any bitrate. A queue the sender built keeps every ping high,
+/// so the floor of a short window still sees it.
+const RTT_WINDOW: usize = 4;
+/// A report repeats the last ping until the next one returns: reports come
+/// every 200 ms, Android pings once a second. An unchanged value younger than
+/// this is that same ping, not new evidence. Counting it each time took one
+/// 52 ms ping for twenty and walked 7.2 Mbps down to 1 Mbps in four seconds
+/// (Mac to phone, 2026-12-22).
+const RTT_REPEAT: Duration = Duration::from_secs(1);
 /// Clean reports needed before climbing back one rung.
 const RESOLUTION_RECOVERY_REPORTS: u8 = 5;
 /// Minimum time between upward resolution changes.
@@ -171,7 +177,7 @@ pub enum AbrTrigger {
     Loss,
     /// NACK requests above the severe threshold.
     Nack,
-    /// The lowest RTT of the last few reports above the severe threshold.
+    /// The lowest RTT of the last few pings above the severe threshold.
     Rtt,
     /// p95 arrival gap above the severe threshold.
     ArrivalGap,
@@ -199,7 +205,7 @@ pub struct AbrDecision {
     pub nack_per_mille: u32,
     /// Which input made this report severe, if any.
     pub trigger: Option<AbrTrigger>,
-    /// Lowest RTT over the last few reports, the value the RTT checks use.
+    /// Lowest RTT over the last few pings, the value the RTT checks use.
     pub rtt_floor_ms: u32,
 }
 
@@ -213,6 +219,7 @@ pub struct AbrController {
     clean_reports: u8,
     previous_severe: bool,
     recent_rtt_ms: VecDeque<u32>,
+    last_ping: Option<Instant>,
     stress_reports: u8,
     clean_resolution_reports: u8,
     last_change: Option<Instant>,
@@ -234,6 +241,7 @@ impl AbrController {
             clean_reports: 0,
             previous_severe: false,
             recent_rtt_ms: VecDeque::with_capacity(RTT_WINDOW),
+            last_ping: None,
             stress_reports: 0,
             clean_resolution_reports: 0,
             last_change: None,
@@ -276,10 +284,17 @@ impl AbrController {
         let nack_per_mille = per_mille(report.nack_requests, total);
         let has_media = total >= u64::from(MIN_MEDIA_PACKETS_FOR_RESOLUTION);
         let has_recovery_media = total >= u64::from(MIN_MEDIA_PACKETS_FOR_BITRATE_RECOVERY);
-        if self.recent_rtt_ms.len() == RTT_WINDOW {
-            self.recent_rtt_ms.pop_front();
+        let new_ping = self.recent_rtt_ms.back() != Some(&report.rtt_ms)
+            || self
+                .last_ping
+                .is_none_or(|last| now.saturating_duration_since(last) >= RTT_REPEAT);
+        if new_ping {
+            if self.recent_rtt_ms.len() == RTT_WINDOW {
+                self.recent_rtt_ms.pop_front();
+            }
+            self.recent_rtt_ms.push_back(report.rtt_ms);
+            self.last_ping = Some(now);
         }
-        self.recent_rtt_ms.push_back(report.rtt_ms);
         // Until the window fills there is no floor; the first pings of a
         // session are the least representative.
         let rtt_floor_ms = if self.recent_rtt_ms.len() == RTT_WINDOW {
@@ -294,7 +309,7 @@ impl AbrController {
             Some(AbrTrigger::Loss)
         } else if nack_per_mille > 150 {
             Some(AbrTrigger::Nack)
-        } else if rtt_floor_ms > 40 {
+        } else if new_ping && rtt_floor_ms > 40 {
             Some(AbrTrigger::Rtt)
         } else if has_media && report.arrival_gap_p95_ms > ARRIVAL_GAP_STRESS_MS {
             Some(AbrTrigger::ArrivalGap)
@@ -308,7 +323,11 @@ impl AbrController {
             || (loss_per_mille >= IMMEDIATE_DECREASE_LOSS_PER_MILLE
                 && report.lost_packets >= IMMEDIATE_DECREASE_MIN_LOST_PACKETS);
         let decrease = severe
-            && (self.previous_severe || immediate_loss || report.delay_gradient_us >= 25_000);
+            && (self.previous_severe
+                || immediate_loss
+                || report.delay_gradient_us >= 25_000
+                // Already a run of slow pings, so it needs no second report.
+                || trigger == Some(AbrTrigger::Rtt));
         self.previous_severe = severe;
         // iPhone Wi-Fi pings sit at 15-25 ms while idle (radio power save), so
         // a 15 ms bound kept the controller from ever climbing back.
@@ -338,7 +357,7 @@ impl AbrController {
             && (report.delay_gradient_us > 30_000
                 || loss_per_mille >= 80
                 || nack_per_mille >= 200
-                || rtt_floor_ms > 80
+                || (new_ping && rtt_floor_ms > 80)
                 || report.arrival_gap_p95_ms > 200
                 || report.decode_queue >= DECODE_QUEUE_STRESS_MIN);
 
@@ -776,6 +795,28 @@ mod tests {
             assert_ne!(decision.reason, AbrReason::Decrease, "rtt {rtt_ms}");
         }
         assert_eq!(controller.target_bitrate_bps(), 40_000_000);
+    }
+
+    #[test]
+    fn one_ping_repeated_in_many_reports_counts_once() {
+        // Mac to phone, 2026-12-22: a report every 200 ms, a ping every second.
+        let mut controller = AbrController::new(config()).unwrap();
+        let mut now = Instant::now();
+        let mut cuts = Vec::new();
+        for rtt_ms in [20, 52, 71, 88, 61, 81, 20, 20] {
+            for _ in 0..5 {
+                let report = ReceiverReport {
+                    rtt_ms,
+                    ..wifi_report()
+                };
+                if controller.update(report, now).reason == AbrReason::Decrease {
+                    cuts.push(rtt_ms);
+                }
+                now += Duration::from_millis(200);
+            }
+        }
+        // Four slow pings in a row are a queue; each further one cuts once.
+        assert_eq!(cuts, [61, 81]);
     }
 
     #[test]

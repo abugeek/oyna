@@ -31,6 +31,7 @@ final class PlaybackClock {
     /// This is the audio jitter target: the anchor is what both pipelines are
     /// scheduled against, so it is the hold the viewer keeps.
     var startupDelayUs: UInt64 { UInt64(audioTarget.targetMs(mode: mode)) * 1_000 }
+    var startupDelay: CFTimeInterval { Double(startupDelayUs) / 1_000_000 }
 
     private(set) var anchorPtsUs: UInt64?
     private var anchorLocal: CFTimeInterval = 0
@@ -105,7 +106,7 @@ final class PlaybackClock {
 
     private func anchor(_ ptsUs: UInt64, now: CFTimeInterval) {
         anchorPtsUs = ptsUs
-        anchorLocal = now + Double(startupDelayUs) / 1_000_000
+        anchorLocal = now + startupDelay
         maxPtsUs = ptsUs
     }
 }

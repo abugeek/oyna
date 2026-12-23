@@ -14,9 +14,11 @@ members = [
     "crates/host-macos",
     "crates/host-ffi",
     "crates/viewer-ffi",
+    "crates/phone-host-ffi",
     "crates/core",
     "crates/core-ffi",
     "crates/device",
+    "crates/drop",
     "crates/windows-host",
     "crates/win-presenter",
     "crates/oyna-win-ffi",
@@ -41,7 +43,8 @@ serde_json = "1.0"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 rand = "0.8"
-mdns-sd = "0.11"
+# 0.11 panics on malformed packets from the network.
+mdns-sd = "0.23.1"
 base64 = "0.22"
 reed-solomon-erasure = "6.0"
 criterion = "0.8.2"

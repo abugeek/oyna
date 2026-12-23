@@ -4,10 +4,9 @@
 "menu.open_identity_folder" = "Abrir carpeta de identidad";
 "menu.copy_diagnostics" = "Copiar diagnóstico";
 "menu.quit" = "Salir de Oyna";
-"menu.send_files" = "Enviar archivos…";
 "menu.needs_permission" = "Compartir necesita tu permiso";
 "menu.no_devices" = "Los dispositivos que añadas aparecen aquí.";
-"menu.open_oyna" = "Todos los dispositivos…";
+"menu.open_oyna" = "Abrir Oyna";
 "menu.settings" = "Configuración…";
 "consent.view_request_title" = "%@ quiere ver tu pantalla";
 "consent.allow_control" = "Permitir también el control";
@@ -24,7 +23,7 @@
 "files.send" = "Enviar";
 "pairing.title" = "¿Añadir %@?";
 "pair_sheet.title" = "¿Añadir %@?";
-"pair_sheet.instructions" = "Comprueba que ambas pantallas muestran el mismo código.";
+"pair_sheet.instructions" = "Compara el código y las figuras en ambas pantallas. Cancela si algo no coincide.";
 "pair_sheet.code_label" = "Código %@";
 "pair_sheet.type_placeholder" = "Los seis dígitos de la otra pantalla";
 "pair_sheet.question" = "¿Coinciden los códigos?";
@@ -69,7 +68,7 @@
 "files_banner.dismiss" = "Cerrar";
 "devices.title" = "Dispositivos";
 "devices.settings" = "Configuración";
-"devices.by_address" = "Abrir por dirección…";
+"devices.by_address" = "Abrir por dirección";
 "devices.section_mine" = "Mis dispositivos";
 "devices.section_saved" = "Guardados";
 "devices.nearby" = "Cerca";
@@ -99,7 +98,7 @@
 "devices.remove_mine_message" = "Lo quita de todos tus dispositivos.";
 "devices.remove_saved_message" = "Tendrá que volver a emparejarse para ver este Mac.";
 "devices.this_device" = "este dispositivo";
-"devices.manage" = "Ajustes del dispositivo…";
+"devices.manage" = "Acceso…";
 "devices.saved_options" = "Permisos y consentimiento";
 "devices.save" = "Guardar";
 "devices.cancel" = "Cancelar";
@@ -107,14 +106,9 @@
 "devices.dismiss" = "Cerrar";
 "devices.permissions_banner_title" = "Faltan permisos para compartir este Mac";
 "devices.permissions_banner_action" = "Revisar permisos…";
-"devices_manage.title" = "Mis dispositivos y Guardados";
-"devices_manage.subtitle" = "Mis dispositivos son tuyos y comparten funciones en tu grupo. Los dispositivos guardados se conectan uno a uno.";
-"devices_manage.empty" = "Aún no hay dispositivos. Usa “Añadir un dispositivo…” o haz clic en un dispositivo cercano para emparejarlo.";
-"devices_manage.refresh" = "Actualizar";
 "errors.could_not_remove" = "No se pudo quitar %@: %@";
 "onboarding.step.welcome" = "Te damos la bienvenida a Oyna";
 "onboarding.step.name" = "Pon nombre a este dispositivo";
-"onboarding.step.role" = "¿Qué harás aquí?";
 "onboarding.step.connections" = "Tres formas de conectar";
 "onboarding.step.permissions" = "Permisos";
 "onboarding.step.pair_first" = "Empareja tu primer dispositivo";
@@ -126,13 +120,6 @@
 "onboarding.name_body" = "Otros dispositivos ven este nombre cuando te conectas o emparejas.";
 "onboarding.name_placeholder" = "Nombre del Mac";
 "onboarding.name_preview_platform" = "Mac";
-"onboarding.role_body" = "Puedes cambiarlo cuando quieras en Configuración.";
-"onboarding.role_host" = "Compartir esta pantalla";
-"onboarding.role_host_desc" = "Deja que tus otros dispositivos vean y controlen este Mac.";
-"onboarding.role_viewer" = "Ver otras pantallas";
-"onboarding.role_viewer_desc" = "Abre tus otros ordenadores desde este Mac.";
-"onboarding.role_both" = "Ambas";
-"onboarding.role_both_desc" = "Comparte este Mac y abre tus otros dispositivos.";
 "onboarding.connections_body" = "Elige cuánto comparte cada dispositivo al emparejarlo.";
 "onboarding.conn_once_title" = "Solo esta vez";
 "onboarding.conn_once_desc" = "Una visita rápida. No se guarda nada.";
@@ -141,7 +128,6 @@
 "onboarding.conn_mine_title" = "Mis dispositivos";
 "onboarding.conn_mine_desc" = "Solo tus propios dispositivos. Comparten portapapeles, archivos y más.";
 "onboarding.permissions_body" = "macOS te pide permitir dos cosas. Oyna solo las usa mientras uno de tus dispositivos tiene este Mac abierto.";
-"onboarding.permissions_viewer_body" = "Permite el acceso a la red local cuando macOS lo pida para que Oyna encuentre tus dispositivos cercanos.";
 "onboarding.permissions_later" = "Los permisos que falten no bloquean la configuración: puedes darlos después desde el aviso de la pantalla Dispositivos.";
 "onboarding.local_network" = "Red local";
 "onboarding.local_network_reason" = "Encuentra y conecta dispositivos en tu Wi-Fi.";
@@ -173,13 +159,22 @@
 "stored.title" = "Lo que Oyna guarda en este Mac";
 "stored.subtitle" = "Nada de esto sale de este Mac salvo que tú lo envíes.";
 "stored.reveal_folder" = "Mostrar carpeta";
+"stored.identity" = "Nombre y claves de este dispositivo";
+"stored.identity_detail" = "Así reconocen este dispositivo los demás.";
+"stored.devices" = "Mis dispositivos y guardados";
+"stored.devices_detail" = "Los dispositivos que añadiste y lo que puede usar cada uno.";
+"stored.sessions" = "Sesiones recientes";
+"stored.sessions_detail" = "Quién estuvo en este Mac y cuándo.";
+"stored.settings" = "Ajustes";
+"stored.settings_detail" = "Tus opciones y las direcciones de los dispositivos que abriste.";
+"stored.logs" = "Registro de conexiones";
+"stored.logs_detail" = "Detalles técnicos de conexiones recientes, para encontrar problemas.";
 "stored.forget_button" = "Olvidarlo todo…";
 "stored.forget_title" = "¿Olvidarlo todo en este Mac?";
 "stored.forget_message" = "Se eliminarán la identidad de este Mac, sus dispositivos guardados, la lista de Mis dispositivos y sus registros, y la configuración empezará de nuevo.\n\nTus otros dispositivos de Mis dispositivos conservarán una entrada antigua de este Mac hasta que la quites allí.";
 "stored.forget_confirm" = "Olvidarlo todo";
 "stored.cancel" = "Cancelar";
 "stored.forgotten_title" = "Todo olvidado";
-"stored.forgotten_message" = "Sal de Oyna y vuelve a abrirlo para configurarlo desde cero.";
 "stored.ok" = "Aceptar";
 "quality.connecting" = "Conectando…";
 "quality.sharp" = "Nítido";
@@ -192,9 +187,7 @@
 "this_mac.watching" = "Mirando ahora";
 "this_mac.can_control" = "Puede controlar";
 "this_mac.view_only" = "Solo ver";
-"this_mac.add_device" = "Añadir un dispositivo…";
 "this_mac.add_device_off" = "Activa primero “Compartir este Mac” y después añade un dispositivo.";
-"this_mac.add_device_footer" = "Para un dispositivo que no encuentra este Mac por sí solo. Normalmente tus otros dispositivos añaden este Mac desde su propia página Dispositivos.";
 "this_mac.permissions" = "Necesario para compartir";
 "this_mac.failed" = "Compartir se detuvo de forma inesperada. Vuelve a activarlo.";
 "this_mac.needs_permission" = "Desactivado · Necesita tu permiso";
@@ -204,7 +197,6 @@
 "card.menu_open" = "Abrir";
 "card.menu_add" = "Añadir";
 "card.menu_send_files" = "Enviar archivos…";
-"card.menu_close" = "Cerrar";
 "card.menu_forget" = "Quitar de esta lista";
 "card.hint_open" = "Abre este dispositivo en una ventana";
 "card.hint_add" = "Añade este dispositivo después de comparar un código";
@@ -226,20 +218,16 @@
 "card.not_reachable" = "No se pudo abrir. Puede que esté en reposo o en otra red.";
 "address.field" = "Dirección";
 "address.code" = "Código largo (solo dispositivos antiguos)";
-"address.cancel" = "Cancelar";
 "address.open" = "Abrir";
-"settings.this_mac" = "Este Mac";
 "settings.device_name" = "Nombre del dispositivo";
 "settings.device_name_saved" = "Guardado";
-"settings.role" = "Función";
 "settings.start_at_login" = "Abrir Oyna al iniciar sesión";
 "settings.login_window" = "Accesible en la ventana de inicio de sesión";
 "settings.login_window_footer" = "Para que tus dispositivos puedan acceder a este Mac tras un reinicio, antes de que alguien inicie sesión.";
-"settings.manage_devices" = "Mis dispositivos y Guardados…";
-"settings.stored_data" = "Lo que guarda Oyna…";
+"settings.stored_data" = "Qué guarda Oyna";
 "settings.help" = "Ayuda";
 "settings.replay_onboarding" = "Volver a mostrar la bienvenida";
-"settings.get_to_know" = "Conoce Oyna…";
+"settings.get_to_know" = "Conoce Oyna";
 "settings.send_report" = "Enviar un informe…";
 "settings.about" = "Acerca de";
 "settings.developer" = "Mostrar detalles técnicos";
@@ -247,7 +235,6 @@
 "settings.wake_footer" = "Este Mac entra en reposo profundo y todavía no se puede despertar desde la red.";
 "settings.turn_on" = "Activar";
 "settings.on" = "Activado";
-"settings.title" = "Configuración de Oyna";
 "help.get_to_know_title" = "Conoce Oyna";
 "help.connections_body" = "Solo esta vez conecta durante una visita sin guardar nada. Guardado recuerda una pareja concreta con ajustes de Portapapeles, Archivos y Preguntar cada vez para cada dispositivo. Mis dispositivos conecta tus propios dispositivos para que se reconozcan en todo tu grupo.";
 "help.drop_title" = "Enviar archivos (Soltar)";
@@ -255,8 +242,6 @@
 "help.privacy_title" = "Privado y entre dispositivos";
 "help.privacy_body" = "Las conexiones van directamente entre tus dispositivos con cifrado TLS de extremo a extremo. Oyna no recopila telemetría ni envía datos de pantalla o de entrada a ningún servidor.";
 "hint.first_drop" = "Consejo: suelta archivos en la ventana de cualquier dispositivo abierto para enviarlos directamente.";
-"whats_new.drop_title" = "Novedad en Oyna: Soltar";
-"whats_new.drop_body" = "Envía archivos a cualquier dispositivo conectado soltándolos en su ventana.";
 "session.sending_one" = "Enviando 1 archivo…";
 "session.sending_many" = "Enviando %d archivos…";
 "session.send_failed" = "No se pudieron enviar los archivos";
@@ -266,7 +251,7 @@
 "session.send_files" = "Enviar archivos…";
 "session.full_screen" = "Pantalla completa";
 "session.more" = "Más";
-"session.end" = "Terminar";
+"session.end" = "Terminar sesión";
 "session.end_label" = "Terminar la sesión con %@";
 "session.close_window" = "Cerrar ventana";
 "session.display" = "Pantalla";
@@ -293,7 +278,6 @@
 "handoff.not_paired_named" = "%@ aún no está emparejado con este Mac. Añádelo aquí primero.";
 
 /* MARK: - Recent sessions */
-"menu.recent_sessions" = "Sesiones recientes…";
 "history.title" = "Sesiones recientes";
 "history.empty" = "Nadie se ha conectado a este Mac todavía.";
 "history.clear" = "Borrar historial…";
@@ -307,13 +291,110 @@
 "history.files" = "%d archivos recibidos";
 "viewer.guest" = "Un invitado";
 
+"session.exit_full_screen" = "Salir de pantalla completa";
+
+"card.direct" = "Dirección guardada";
+
+"devices.show_code" = "Mostrar un código";
+"devices.share_first" = "Compartir este Mac…";
+"session.slower_connection" = "Usando una conexión más lenta";
+"pairing_window.window_title" = "Emparejar un dispositivo";
+"alert.pairing_failed" = "No se pudo iniciar el emparejamiento";
+"alert.wake_failed" = "No se pudo cambiar el ajuste de activación";
+"alert.login_window_failed" = "No se pudo cambiar el acceso en la ventana de inicio de sesión";
+"alert.login_items_body" = "Aprueba “Oyna” en Configuración del Sistema > General > Ítems de inicio y vuelve a activar el interruptor.";
+"alert.open_login_items" = "Abrir ítems de inicio";
+"permissions.granted" = "Permisos concedidos";
+"permissions.needs" = "Falta: %@";
+"login_window.start_first" = "Primero empieza a compartir";
+"login_window.not_ready" = "Compartir aún se está iniciando. Vuelve a intentarlo en un momento.";
+"login_window.installing" = "Instalando…";
+"login_window.removing" = "Quitando…";
+"login_window.on" = "Se puede acceder al Mac en la ventana de inicio de sesión";
+"login_window.off" = "El acceso en la ventana de inicio de sesión está desactivado";
+"wake.on" = "Este Mac ya se puede activar desde la red";
+"menu.diagnostics_copied" = "Diagnóstico copiado al portapapeles";
+"emblem.label" = "Emblema";
+
+/* Shared layout, 2026-12-22 */
+"add.title" = "Añadir un dispositivo";
+"add.other_ways" = "Otras formas";
+"add.help_once" = "Ayudar a alguien una vez";
+"add.help_once_detail" = "Solo ver, cuando lo permitan";
+"add.scan_caption" = "Escanea esto con Oyna en tu teléfono o tableta";
+"card.more" = "Más opciones";
+"card.options_for" = "Opciones de %@";
+"card.menu_remove" = "Quitar…";
+"card.visit_refused" = "No lo permitieron.";
+"session.sound" = "Sonido";
+"session.clipboard_send" = "Enviar el portapapeles de este Mac";
+"session.clipboard_get" = "Traer el portapapeles del otro dispositivo";
+"session.waiting_visit" = "Esperando a que %@ lo permita…";
+"settings.general" = "General";
+"settings.in_session" = "En una sesión";
+"settings.sound" = "Reproducir en este Mac el sonido del otro dispositivo";
+"settings.startup" = "Inicio";
+"settings.privacy" = "Privacidad";
+"settings.version" = "Versión";
+
+/* Drop */
+"drop.saved_downloads" = "Guardado en Descargas";
+"drop.choose_photo" = "Elige una foto para %@";
+"drop.choose" = "Elegir";
+"drop.receiving" = "Recepción";
+"drop.receiving_known" = "Mis dispositivos y guardados";
+"drop.receiving_off" = "Desactivada";
+"drop.receiving_hint" = "Los archivos van a Descargas. Mis dispositivos envían sin preguntar.";
+"drop.ready" = "Listo para recibir archivos";
+
+/* Said by OynaDrop, which the iPhone app shares: the English text is the key. */
+"Let go to send" = "Suelta para enviar";
+"Push it up to send" = "Empújala hacia arriba para enviarla";
+"To %@" = "Para %@";
+"From %@" = "De %@";
+"Send to %@" = "Enviar a %@";
+"Another device" = "Otro dispositivo";
+"Looking for your devices…" = "Buscando tus dispositivos…";
+"Open Oyna on your other device" = "Abre Oyna en tu otro dispositivo";
+"Bring your devices close together" = "Acerca tus dispositivos";
+"Or choose one below." = "O elige uno abajo.";
+"Choose a device" = "Elige un dispositivo";
+"Looking for %@…" = "Buscando %@…";
+"Open Oyna on %@" = "Abre Oyna en %@";
+"The photo is ready as soon as it's there." = "La foto estará lista en cuanto aparezca.";
+"Sending…" = "Enviando…";
+"Saved on %@" = "Guardada en %@";
+"Accept" = "Aceptar";
+"Decline" = "Rechazar";
+"%@ wants to send you a file" = "%@ quiere enviarte un archivo";
+"%1$@ wants to send you %2$lld files" = "%1$@ quiere enviarte %2$lld archivos";
+"It could run a program. Accept it only if you expect it." = "Podría ejecutar un programa. Acéptalo solo si lo esperas.";
+"It didn't arrive" = "No llegó";
+"Trying to reach %@ again…" = "Volviendo a conectar con %@…";
+"That photo can't be sent" = "Esta foto no se puede enviar";
+"%@ said no" = "%@ dijo que no";
+"%@ doesn't take files from this device" = "%@ no acepta archivos de este dispositivo";
+"%@ is busy with another file" = "%@ está ocupado con otro archivo";
+"Try again in a moment." = "Inténtalo de nuevo en un momento.";
+"That's too large for %@" = "Es demasiado grande para %@";
+"%@ is out of space" = "%@ no tiene espacio";
+"Done" = "Listo";
+"Cancel" = "Cancelar";
+"card.menu_show_here" = "Mostrar mi pantalla aquí";
+"show.asking" = "Preguntando a %@…";
+"show.asking_detail" = "Acéptalo allí para ver esta pantalla.";
+"show.failed" = "No se pudo mostrar tu pantalla en %@";
+"show.failed_detail" = "Abre Oyna allí e inténtalo de nuevo.";
+"show.said_no" = "%@ dijo que no";
+"%@ wants to show you its screen" = "%@ quiere mostrarte su pantalla";
+
 /* UI pass, Dec 2026 */
 "hint.got_it" = "Entendido";
 "devices_manage.empty_title" = "Aún no hay dispositivos";
 "devices_manage.empty_body" = "Los dispositivos que añadas aparecen aquí. Abre Dispositivos y elige Añadir un dispositivo…, o haz clic en uno que aparezca cerca.";
 "onboarding.name_failed" = "No se pudo guardar ese nombre. Prueba uno más corto con letras y números.";
 "card.opens_this_mac" = "Emparejado · Abre este Mac desde allí";
-"card.open_from_there" = "Abre Oyna en %@ para usar este Mac.";
+"card.open_from_there" = "Abre Oyna en %@ para usar este Mac o para mostrar aquí su pantalla.";
 "send_files.button" = "Enviar archivos…";
 "settings.needs_signed_build" = "Necesita una copia de Oyna firmada con un certificado de desarrollador de Apple. Esta copia no está firmada.";
 "settings.wake_manual" = "Puedes activar «Activar para acceso a la red» en Ajustes del Sistema > Batería o Energía.";
@@ -328,6 +409,3 @@
 "card.connected_now" = "Conectado ahora";
 "devices.empty_body_add" = "Los ordenadores de la misma Wi-Fi aparecen aquí solos. Para añadir un teléfono o una tableta, muéstrale un código desde este Mac.";
 "devices.local_network_off" = "La red local está desactivada para Oyna, así que aquí no puede aparecer nada cercano.";
-
-/* UI pass, Dec 2026 */
-"pairing_window.window_title" = "Emparejar un dispositivo";

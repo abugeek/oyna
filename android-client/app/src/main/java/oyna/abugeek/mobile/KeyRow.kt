@@ -1,13 +1,12 @@
 package oyna.abugeek.mobile
 
-import android.content.Context
-import android.content.res.ColorStateList
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.view.Gravity
-import android.widget.Button
-import android.widget.HorizontalScrollView
-import android.widget.LinearLayout
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.*
 
 /**
  * Ctrl, Alt and Shift as one-shot toggles, the way a phone keyboard's shift
@@ -58,103 +57,49 @@ class StickyModifiers {
  * The row of keys a phone keyboard lacks, shown above it while the keyboard
  * is up: Ctrl, Alt, Shift, Esc, Tab and the arrows.
  */
-class KeyRowView(
-    context: Context,
-    private val modifiers: StickyModifiers,
-    private val send: (down: Boolean, keysym: Int) -> Unit,
-) : HorizontalScrollView(context) {
-    private val density = context.resources.displayMetrics.density
-    private val Int.dp: Int get() = (this * density).toInt()
-    private val toggles = mutableMapOf<StickyModifiers.Modifier, Button>()
+internal class RemoteKeys(private val send: (Boolean, Int) -> Unit) {
+    private val modifiers = StickyModifiers()
+    private var held by mutableStateOf(emptySet<StickyModifiers.Modifier>())
 
-    init {
-        isHorizontalScrollBarEnabled = false
-        contentDescription = context.getString(R.string.key_row_label)
-        background = GradientDrawable().apply {
-            setColor(0xE61C1C1E.toInt())
-        }
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(6.dp, 4.dp, 6.dp, 4.dp)
-        }
-        StickyModifiers.Modifier.values().forEach { modifier ->
-            val label = context.getString(
-                when (modifier) {
-                    StickyModifiers.Modifier.CTRL -> R.string.key_row_ctrl
-                    StickyModifiers.Modifier.ALT -> R.string.key_row_alt
-                    StickyModifiers.Modifier.SHIFT -> R.string.key_row_shift
-                },
-            )
-            val button = key(label, label) {
-                modifiers.toggle(modifier)
-                refresh()
-            }
-            toggles[modifier] = button
-            row.addView(button)
-        }
-        row.addView(key(context.getString(R.string.key_row_esc), context.getString(R.string.key_row_esc)) { tap(0xFF1B) })
-        row.addView(key(context.getString(R.string.key_row_tab), context.getString(R.string.key_row_tab)) { tap(0xFF09) })
-        row.addView(key("←", context.getString(R.string.key_row_left)) { tap(0xFF51) })
-        row.addView(key("↑", context.getString(R.string.key_row_up)) { tap(0xFF52) })
-        row.addView(key("↓", context.getString(R.string.key_row_down)) { tap(0xFF54) })
-        row.addView(key("→", context.getString(R.string.key_row_right)) { tap(0xFF53) })
-        addView(row)
-        refresh()
+    fun type(keysym: Int) {
+        if (modifiers.press(keysym, send)) held = emptySet()
     }
 
-    /** One key from the phone keyboard, wrapped in the held modifiers. */
-    fun type(keysym: Int) = tap(keysym)
-
-    /** True when a modifier is waiting for the next key. */
-    fun anyHeld(): Boolean = StickyModifiers.Modifier.values().any { modifiers.isHeld(it) }
+    fun anyHeld() = held.isNotEmpty()
 
     fun reset() {
         modifiers.clear()
-        refresh()
+        held = emptySet()
     }
 
-    private fun tap(keysym: Int) {
-        if (modifiers.press(keysym, send)) {
-            refresh()
+    @Composable
+    fun Bar() {
+        val label = stringResource(R.string.key_row_label)
+        Row(Modifier.fillMaxWidth().background(Glass).horizontalScroll(rememberScrollState())
+            .semantics { paneTitle = label }) {
+            StickyModifiers.Modifier.entries.forEach { key ->
+                val title = stringResource(when (key) {
+                    StickyModifiers.Modifier.CTRL -> R.string.key_row_ctrl
+                    StickyModifiers.Modifier.ALT -> R.string.key_row_alt
+                    StickyModifiers.Modifier.SHIFT -> R.string.key_row_shift
+                })
+                val active = key in held
+                val description = if (active) stringResource(R.string.key_row_held, title) else title
+                TextButton({
+                    held = if (modifiers.toggle(key)) held + key else held - key
+                }, Modifier.semantics { contentDescription = description; selected = active }) {
+                    Text(title, color = if (active) MaterialTheme.colorScheme.primary else Ink)
+                }
+            }
+            listOf(
+                Triple(stringResource(R.string.key_row_esc), R.string.key_row_esc, 0xFF1B),
+                Triple(stringResource(R.string.key_row_tab), R.string.key_row_tab, 0xFF09),
+                Triple("←", R.string.key_row_left, 0xFF51), Triple("↑", R.string.key_row_up, 0xFF52),
+                Triple("↓", R.string.key_row_down, 0xFF54), Triple("→", R.string.key_row_right, 0xFF53),
+            ).forEach { (title, res, code) ->
+                val description = stringResource(res)
+                TextButton({ type(code) }, Modifier.semantics { contentDescription = description }) { Text(title, color = Ink) }
+            }
         }
     }
-
-    private fun refresh() {
-        toggles.forEach { (modifier, button) ->
-            val on = modifiers.isHeld(modifier)
-            button.isSelected = on
-            button.backgroundTintList = ColorStateList.valueOf(if (on) Color.WHITE else 0x33FFFFFF)
-            button.setTextColor(if (on) Color.BLACK else Color.WHITE)
-            val label = button.text.toString()
-            button.contentDescription =
-                if (on) context.getString(R.string.key_row_held, label) else label
-        }
-    }
-
-    private fun key(label: String, description: String, onClick: () -> Unit): Button =
-        com.google.android.material.button.MaterialButton(context).apply {
-            text = label
-            isAllCaps = false
-            textSize = 15f
-            setTextColor(Color.WHITE)
-            backgroundTintList = ColorStateList.valueOf(0x33FFFFFF)
-            cornerRadius = 10.dp
-            insetTop = 0
-            insetBottom = 0
-            minWidth = 48.dp
-            minimumWidth = 48.dp
-            minHeight = 44.dp
-            minimumHeight = 44.dp
-            setPadding(10.dp, 0, 10.dp, 0)
-            contentDescription = description
-            // The hidden text field keeps the phone keyboard; a key here must
-            // not take focus from it, or the keyboard would close.
-            isFocusable = false
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                44.dp,
-            ).apply { marginEnd = 6.dp }
-            setOnClickListener { onClick() }
-        }
 }

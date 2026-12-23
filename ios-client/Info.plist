@@ -6,6 +6,21 @@
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Photo</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.image</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -18,6 +33,17 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>1.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>oyna.abugeek.ios</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>oyna</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
@@ -25,6 +51,19 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_oyna._tcp</string>
+		<string>_oyna-drop._tcp</string>
+	</array>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Show this screen on your other devices.</string>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>oyna.abugeek.open-device</string>
+	</array>
+	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>screen-capture</string>
 	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>

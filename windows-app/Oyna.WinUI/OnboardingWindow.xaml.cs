@@ -1,14 +1,13 @@
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Windows.Graphics;
 using Windows.Networking.Connectivity;
 
 namespace Oyna.WinUI;
 
 /// <summary>
 /// Native onboarding flow driven by <c>docs/onboarding/steps.json</c>
-/// (<c>welcome</c>, <c>name</c>, <c>role</c>, <c>permissions</c>,
+/// (<c>welcome</c>, <c>name</c>, <c>permissions</c>,
 /// <c>pair_first</c>). The connections panel shows only if the script lists it.
 /// </summary>
 public sealed partial class OnboardingWindow : Window
@@ -16,16 +15,15 @@ public sealed partial class OnboardingWindow : Window
     private readonly OnboardingScript _script;
     private readonly IReadOnlyList<OnboardingStepDefinition> _steps;
     private readonly OnboardingState _state;
-    private readonly Action<string, bool> _onCompleted;
+    private readonly Action<bool> _onCompleted;
     private int _stepIndex;
     private bool _completed;
     private bool _updatingLanguage;
-    private bool _updatingRole;
 
     internal OnboardingWindow(
         OnboardingState state,
         bool isReplay,
-        Action<string, bool> onCompleted)
+        Action<bool> onCompleted)
     {
         _script = OnboardingScript.Load(log: message => Log.Write("onboarding", message));
         _steps = _script.StepsForWindows();
@@ -35,7 +33,7 @@ public sealed partial class OnboardingWindow : Window
         InitializeComponent();
         Title = "Oyna";
         WindowIcon.Apply(AppWindow);
-        AppWindow.Resize(new SizeInt32(720, 560));
+        WindowLayout.SetInitialSize(this, 720, 560);
 
         _updatingLanguage = true;
         var currentLang = Strings.Language;
@@ -51,10 +49,6 @@ public sealed partial class OnboardingWindow : Window
 
         NameInputBox.Text = App.BaseDeviceName;
         UpdateNamePreview(NameInputBox.Text);
-
-        _updatingRole = true;
-        SelectRoleRadio(_state.Role);
-        _updatingRole = false;
 
         StepProgress.Maximum = Math.Max(1, _steps.Count);
         ApplyLocalizedCopy();
@@ -72,20 +66,6 @@ public sealed partial class OnboardingWindow : Window
     private string CurrentStepId =>
         _stepIndex >= 0 && _stepIndex < _steps.Count ? _steps[_stepIndex].Id : "welcome";
 
-    private void SelectRoleRadio(string role)
-    {
-        var index = role switch
-        {
-            "share" => 0,
-            "view" => 1,
-            _ => 2,
-        };
-        if (index >= 0 && index < RoleRadioButtons.Items.Count)
-        {
-            RoleRadioButtons.SelectedIndex = index;
-        }
-    }
-
     private void ApplyLocalizedCopy()
     {
         WelcomeTitleText.Text = Strings.Get("onboarding.step.welcome.title");
@@ -94,15 +74,6 @@ public sealed partial class OnboardingWindow : Window
         NameTitleText.Text = Strings.Get("onboarding.step.name.title");
         NameBodyText.Text = Strings.Get("onboarding.step.name.body");
         NamePreviewCaptionText.Text = Strings.Get("onboarding.step.name.preview");
-
-        RoleTitleText.Text = Strings.Get("onboarding.step.role.title");
-        RoleBodyText.Text = Strings.Get("onboarding.step.role.body");
-        RoleShareTitle.Text = Strings.Get("onboarding.step.role.share");
-        RoleShareDesc.Text = Strings.Get("onboarding.step.role.share_desc");
-        RoleViewTitle.Text = Strings.Get("onboarding.step.role.view");
-        RoleViewDesc.Text = Strings.Get("onboarding.step.role.view_desc");
-        RoleBothTitle.Text = Strings.Get("onboarding.step.role.both");
-        RoleBothDesc.Text = Strings.Get("onboarding.step.role.both_desc");
 
         ConnectionsTitleText.Text = Strings.Get("onboarding.step.connections.title");
         ConnectionsBodyText.Text = Strings.Get("onboarding.step.connections.body");
@@ -134,21 +105,18 @@ public sealed partial class OnboardingWindow : Window
     {
         _stepIndex = Math.Clamp(index, 0, Math.Max(0, _steps.Count - 1));
         var step = _steps[_stepIndex];
+        StepScroll.ChangeView(null, 0.0, null, true);
         StepProgress.Value = _stepIndex + 1;
         StepCounterText.Text = $"{_stepIndex + 1} / {_steps.Count}";
 
         WelcomePanel.Visibility = step.Id == "welcome" ? Visibility.Visible : Visibility.Collapsed;
         NamePanel.Visibility = step.Id == "name" ? Visibility.Visible : Visibility.Collapsed;
-        RolePanel.Visibility = step.Id == "role" ? Visibility.Visible : Visibility.Collapsed;
         ConnectionsPanel.Visibility = step.Id == "connections" ? Visibility.Visible : Visibility.Collapsed;
         PermissionsPanel.Visibility = step.Id == "permissions" ? Visibility.Visible : Visibility.Collapsed;
         PairFirstPanel.Visibility = step.Id == "pair_first" ? Visibility.Visible : Visibility.Collapsed;
 
         if (step.Id == "permissions")
         {
-            PermHostCard.Visibility = _state.Role is "share" or "both"
-                ? Visibility.Visible
-                : Visibility.Collapsed;
             RefreshPermissionStatus();
         }
         if (step.Id == "name")
@@ -219,19 +187,6 @@ public sealed partial class OnboardingWindow : Window
         var trimmed = string.IsNullOrWhiteSpace(text) ? App.BaseDeviceName : text.Trim();
         NamePreviewText.Text = DeviceNameHelper.FormatDisplayName(trimmed, App.InstanceId);
         NamePreviewIcon.Glyph = DeviceNameHelper.DetectChassisType() == "Laptop" ? "\uE7F8" : "\uE7F4";
-    }
-
-    private void RoleRadioButtons_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_updatingRole)
-        {
-            return;
-        }
-        if (RoleRadioButtons.SelectedItem is RadioButton button && button.Tag is string role)
-        {
-            _state.Role = role;
-            _state.Save();
-        }
     }
 
     private void RefreshPermissionStatus()
@@ -382,7 +337,7 @@ public sealed partial class OnboardingWindow : Window
         _completed = true;
         _state.OnboardingVersionDone = Math.Max(_state.OnboardingVersionDone, _script.Version);
         _state.Save();
-        _onCompleted(_state.Role, startDiscovery);
+        _onCompleted(startDiscovery);
         Close();
     }
 }

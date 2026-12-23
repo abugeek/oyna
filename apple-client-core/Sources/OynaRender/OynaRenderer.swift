@@ -19,6 +19,10 @@ public final class OynaRenderer {
     private let lock = NSLock()
     private var state = RenderCounters()
 
+    /// A picture that couldn't be decoded. The ones after it build on it, so
+    /// nothing more shows until the sender starts a new key picture.
+    public var onUndecodable: ((Error) -> Void)?
+
     public init(device: MTLDevice? = nil) throws {
         presenter = try MetalPresenter(device: device)
     }
@@ -26,8 +30,8 @@ public final class OynaRenderer {
     /// Sets the codec and the size the layer should draw at.
     ///
     /// The decoder learns the real geometry from the parameter sets; `width` and
-    /// `height` only size the drawable, so a stream that disagrees still decodes
-    /// and is scaled to fit.
+    /// `height` only size the drawable until the first picture, which it then
+    /// follows.
     public func configure(codec: VideoCodec, width: Int, height: Int) {
         if decoder?.codec != codec {
             decoder = VideoDecoder(codec: codec)
@@ -53,12 +57,17 @@ public final class OynaRenderer {
             picture = try decoder.decode(unit)
         } catch {
             noteDropped()
+            onUndecodable?(error)
             return
         }
         let decoded = DispatchTime.now().uptimeNanoseconds
 
         var presented = decoded
         if let layer {
+            // A turned phone changes shape mid-stream, and the pass fills the
+            // whole drawable: one of the old shape would squash the picture.
+            let size = CGSize(width: CVPixelBufferGetWidth(picture), height: CVPixelBufferGetHeight(picture))
+            if layer.drawableSize != size { layer.drawableSize = size }
             let submitted = presenter.present(
                 pixelBuffer: picture,
                 on: layer,

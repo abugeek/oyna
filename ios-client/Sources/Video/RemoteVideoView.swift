@@ -3,30 +3,38 @@ import SwiftUI
 
 struct RemoteVideoView: View {
     let session: ClientSession
+    /// Where the picture sits when it is docked above the trackpad (a
+    /// screen held upright); nil fills the view. Touches count on the whole view either way.
+    var dock: CGRect?
     var onThreeFingerTap: () -> Void = {}
+    var onInput: () -> Void = {}
     @FocusState private var hasKeyboardFocus: Bool
     @State private var interaction = RemoteInteraction()
 
     var body: some View {
         GeometryReader { geometry in
+            let box = dock ?? CGRect(origin: .zero, size: geometry.size)
             VideoSurface(presenter: session.presenter)
                 .scaleEffect(interaction.viewport.scale)
                 .offset(interaction.viewport.pan)
-                .frame(width: geometry.size.width, height: geometry.size.height)
+                .frame(width: box.width, height: box.height)
                 .clipped()
+                .padding(.top, box.minY)
+                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
                 .contentShape(.rect)
                 .gesture(SpatialEventGesture()
                     .onChanged { events in
+                        onInput()
                         hasKeyboardFocus = true
-                        interaction.handle(events, session: session, bounds: geometry.size)
+                        interaction.handle(events, session: session, bounds: box.size)
                     }
-                    .onEnded { events in interaction.handle(events, session: session, bounds: geometry.size) })
+                    .onEnded { events in interaction.handle(events, session: session, bounds: box.size) })
                 .gesture(SecondaryClickGesture { location in
-                    interaction.secondaryClick(at: location, session: session, bounds: geometry.size)
+                    interaction.secondaryClick(at: CGPoint(x: location.x, y: location.y - box.minY), session: session, bounds: box.size)
                 })
                 .onContinuousHover(coordinateSpace: .local) { phase in
                     if case .active(let location) = phase {
-                        interaction.hover(at: location, session: session, bounds: geometry.size)
+                        interaction.hover(at: CGPoint(x: location.x, y: location.y - box.minY), session: session, bounds: box.size)
                     }
                 }
                 .focusable()
@@ -35,12 +43,16 @@ struct RemoteVideoView: View {
                 .onKeyPress(phases: [.down, .up, .repeat], action: keyPressed)
                 .accessibilityElement()
                 .accessibilityLabel("Remote display")
-                .accessibilityHint("Tap to click, tap with two fingers to right-click, drag to move the remote pointer. A mouse, trackpad or Apple Pencil works directly. Use Keyboard to type text.")
+                .accessibilityHint(session.watchOnly ? "You can watch this screen, but not control it." : "Tap to click, tap with two fingers to right-click, drag to move the remote pointer. A mouse, trackpad or Apple Pencil works directly. Use Keyboard to type text.")
                 .accessibilityIdentifier("remoteDisplay")
-                .accessibilityAction(named: Text("Left click")) { session.click() }
-                .accessibilityAction(named: Text("Right click")) { session.click(button: 2) }
-                .accessibilityAction(named: Text("Scroll up")) { session.scroll(CGSize(width: 0, height: 120)) }
-                .accessibilityAction(named: Text("Scroll down")) { session.scroll(CGSize(width: 0, height: -120)) }
+                .accessibilityActions {
+                    if !session.watchOnly {
+                        Button("Left click") { session.click() }
+                        Button("Right click") { session.click(button: 2) }
+                        Button("Scroll up") { session.scroll(CGSize(width: 0, height: 120)) }
+                        Button("Scroll down") { session.scroll(CGSize(width: 0, height: -120)) }
+                    }
+                }
                 .accessibilityAction(named: Text("Reset zoom"), interaction.resetZoom)
                 .overlay { pressRing }
                 .overlay(alignment: .topLeading) {
@@ -48,17 +60,19 @@ struct RemoteVideoView: View {
                         Button("Reset zoom", systemImage: "arrow.counterclockwise", action: interaction.resetZoom)
                             .buttonStyle(.borderedProminent)
                             .padding()
+                            .padding(.top, box.minY)
                     }
                 }
         }
         .background(.black)
+        .onChange(of: dock) { interaction.resetZoom() }
         .onAppear { interaction.onThreeFingerTap = onThreeFingerTap }
         .onDisappear { interaction.cancel(session: session) }
     }
 
     /// A ring that grows and fades where a tap clicked; a right-click is tinted.
     @ViewBuilder private var pressRing: some View {
-        if let ring = interaction.ring {
+        if !session.watchOnly, let ring = interaction.ring {
             PressRingView(secondary: ring.secondary)
                 .position(ring.location)
                 .id(ring.id)

@@ -12,7 +12,9 @@ public extension Color {
     static let oynaEmerald = oynaAccent
     static let oynaMint = oynaAccent
     static let oynaCyan = oynaAccent
-    static let oynaObsidian = Color(uiColor: .systemBackground)
+    /// Night (#0C141D, the brand's dark canvas) in both modes: a session is
+    /// dark from the first moment, so the picture never cuts from white to black.
+    static let oynaObsidian = Color(red: 0x0C / 255.0, green: 0x14 / 255.0, blue: 0x1D / 255.0)
     static let oynaSurface = Color(uiColor: .secondarySystemBackground)
 }
 /// Corner radii shared with every Oyna app (assets/brand/oyna/tokens/oyna-ui.tokens.json).

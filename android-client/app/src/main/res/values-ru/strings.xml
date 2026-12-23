@@ -88,15 +88,14 @@
     <string name="session_firewall_or_unreachable">Не удаётся подключиться к %1$s. Если общий доступ уже включён, разрешите Oyna в брандмауэре на %1$s или проверьте, что оба устройства в одной сети.</string>
     <string name="session_try_anyway">Всё равно попробовать</string>
     <string name="scan_qr_button">Сканировать QR</string>
-    <string name="scan_qr_code">Сканировать QR-код</string>
-    <string name="scan_qr_prompt">Наведите камеру на QR-код на вашем ПК или Mac</string>
+    <string name="scan_qr_prompt">Наведите камеру на код на другом устройстве</string>
     <string name="scan_qr_invalid">Это не QR-код для подключения Oyna</string>
     <string name="settings_language">Язык</string>
     <string name="language_system">Как в системе</string>
     <string name="session_needs_add">%1$s пока не знает этот телефон.</string>
     <string name="session_ended">Сеанс завершён.</string>
     <string name="add_title">Добавить %1$s?</string>
-    <string name="add_message">Убедитесь, что на обоих экранах один и тот же код.</string>
+    <string name="add_message">Сравните код и фигуры на обоих экранах. Если они различаются, отмените действие.</string>
     <string name="add_same">На обоих экранах одинаково?</string>
     <string name="add_yes">Да, доверять</string>
     <string name="add_no">Нет</string>
@@ -111,8 +110,6 @@
     <string name="add_waiting">Ждём %1$s…</string>
     <string name="add_cancelled">Устройство %1$s не добавлено.</string>
     <string name="add_failed">Не удалось добавить %1$s. Откройте Oyna на %1$s, выберите «Добавить устройство» и попробуйте снова.</string>
-    <string name="add_scan_failed">Не удалось добавить %1$s по QR-коду. На %1$s снова выберите «Добавить устройство» и отсканируйте новый код.</string>
-    <string name="scan_link_invalid">Этот QR-код не является кодом сопряжения Oyna. Снова покажите код на другом устройстве и отсканируйте его.</string>
     <string name="forget_everything_confirm_button">Забыть всё</string>
     <string name="host_channel_sharing">Доступ к экрану</string>
     <string name="host_channel_requests">Запросы на просмотр экрана</string>
@@ -151,7 +148,6 @@
     <string name="pair_my_devices_soft_cap">В разделе «Мои устройства» уже %1$d устройств. Все ли они ваши?</string>
     <string name="pair_downgraded_from_mine">Сохранено. Другой человек не добавил его в «Мои устройства».</string>
     <string name="consent_save_device">Сохранить это устройство</string>
-    <string name="device_name_edit">Переименовать устройство</string>
     <string name="device_name_edit_title">Имя устройства</string>
     <string name="stale_review_message">Не появлялось 90 дней: %1$s. Всё ещё ваше?</string>
     <string name="stale_keep">Оставить</string>
@@ -161,7 +157,6 @@
     <string name="my_device_remove_confirm_message">Удалит устройство со всех ваших устройств.</string>
     <string name="saved_devices_title">Сохранённые</string>
     <string name="saved_devices_empty">Здесь появятся сохранённые устройства.</string>
-    <string name="saved_devices_footer">Сохранённые устройства подключаются один на один и не попадают в «Мои устройства».</string>
     <string name="saved_ask_each_time">Спрашивать каждый раз</string>
     <string name="saved_perm_clipboard">Буфер обмена</string>
     <string name="saved_perm_files">Файлы</string>
@@ -169,11 +164,10 @@
     <string name="saved_make_mine_confirm_title">Добавить %1$s в «Мои устройства»?</string>
     <string name="saved_make_mine_error">Не удалось добавить это устройство в «Мои устройства».</string>
     <string name="saved_update_error">Не удалось обновить настройку устройства.</string>
-    <string name="device_rename_local">Псевдоним</string>
     <string name="device_rename_local_title">Переименовать %1$s на этом устройстве</string>
     <string name="device_rename_local_hint">Оставьте пустым, чтобы использовать %1$s</string>
     <string name="hint_first_session">Подсказка: касайтесь для клика, прокручивайте двумя пальцами, ⌨ — клавиатура, ✕ — выход.</string>
-    <string name="home_permissions_banner">Некоторые разрешения для выбранной роли отключены.</string>
+    <string name="home_permissions_banner">Некоторые нужные Oyna разрешения отключены.</string>
     <string name="home_permissions_review">Проверить</string>
     <string name="home_permissions_dismiss">Скрыть</string>
     <string name="settings_get_to_know">Познакомиться с Oyna</string>
@@ -194,14 +188,6 @@
     <string name="onboarding_name_preview_label">Android</string>
     <string name="onboarding_name_hint">Имя устройства</string>
     <string name="onboarding_name_error">Введите корректное имя устройства.</string>
-    <string name="onboarding_role_title">Как вы будете использовать приложение?</string>
-    <string name="onboarding_role_body">Это можно изменить в любой момент в Настройках.</string>
-    <string name="onboarding_role_both_title">И то, и другое</string>
-    <string name="onboarding_role_both_body">Показывать этот экран и подключаться к другим устройствам.</string>
-    <string name="onboarding_role_view_title">Смотреть другие экраны</string>
-    <string name="onboarding_role_view_body">Подключаться с этого устройства к вашим компьютерам или телефонам.</string>
-    <string name="onboarding_role_share_title">Показывать этот экран</string>
-    <string name="onboarding_role_share_body">Разрешить другим вашим устройствам видеть или управлять этим экраном.</string>
     <string name="onboarding_connections_title">Три способа подключения</string>
     <string name="onboarding_connections_body">Выбирайте, чем именно делится каждое устройство.</string>
     <string name="onboarding_conn_once_title">Только в этот раз</string>
@@ -228,11 +214,8 @@
     <string name="onboarding_pair_first_body">Найдите устройство рядом, чтобы добавить его. Чтобы другое устройство могло добавить этот телефон, позже включите общий доступ в разделе «Это устройство».</string>
     <string name="onboarding_pair_first_hint">Добавить устройство можно в любой момент на вкладке «Устройства».</string>
     <string name="onboarding_pair_find_nearby">Найти устройства рядом</string>
-    <string name="onboarding_pair_open_offer">Ждать добавления этого телефона</string>
     <string name="controls_more_description">Ещё настройки сеанса</string>
-    <string name="controls_hide_description">Скрыть панель</string>
     <string name="controls_show_description">Показать панель управления</string>
-    <string name="controls_sheet_title">Управление сеансом</string>
     <string name="audio_output_title">Вывод звука</string>
     <string name="audio_output_client">Это устройство</string>
     <string name="audio_output_client_detail">Это устройство (на другом без звука)</string>
@@ -242,12 +225,9 @@
     <string name="audio_output_both_detail">Оба (это устройство и другое)</string>
     <string name="display_scale_fit">По размеру экрана</string>
     <string name="display_scale_fill">На весь экран</string>
-    <string name="display_scale_row">Экран: %1$s</string>
     <string name="zoom_reset_chip">%1$s× · Сброс</string>
     <string name="zoom_reset_row">Сбросить масштаб (%1$s×)</string>
-    <string name="quality_menu_row">Качество · %1$s</string>
     <string name="quality_bitrate_max">Макс. битрейт</string>
-    <string name="audio_menu_row">Звук · %1$s</string>
     <string name="stats_toggle_show">Показать тех. статистику</string>
     <string name="stats_toggle_hide">Скрыть тех. статистику</string>
     <string name="hint_three_finger_controls">Подсказка: нажмите на верхнюю полоску или коснитесь тремя пальцами для меню, сведите/разведите два пальца для масштаба.</string>
@@ -287,7 +267,6 @@
     <string name="host_notification_viewing_watch">Может смотреть, но не управлять. Нажмите «Стоп», чтобы завершить сейчас.</string>
     <string name="host_history_guest">Гость</string>
     <string name="host_history_title">Недавние сеансы</string>
-    <string name="host_history_open">Показать недавние сеансы</string>
     <string name="host_history_empty">К этому телефону ещё никто не подключался.</string>
     <string name="host_history_control">Управлял касаниями и клавишами</string>
     <string name="host_history_watch">Только смотрел</string>
@@ -302,6 +281,62 @@
         <item quantity="many">%d мин</item>
         <item quantity="other">%d мин</item>
     </plurals>
+    <string name="watch_only">Только просмотр</string>
+    <string name="watch_only_hint">Вы можете смотреть этот экран, но не управлять им.</string>
+    <string name="session_gesture_guide_watch">Сведите или разведите два пальца для изменения масштаба.\n\nКоснитесь полоски вверху или экрана тремя пальцами для показа панели.</string>
+    <string name="session_gestures">Жесты</string>
+    <string name="session_gesture_guide">Касание — щелчок. Касание двумя пальцами — правый щелчок.\n\nПрокручивайте двумя пальцами. Сведите или разведите их для изменения масштаба.\n\nКоснитесь полоски вверху или экрана тремя пальцами для показа панели.</string>
+
+    <!-- Drop -->
+    <string name="drop_let_go">Отпустите, чтобы отправить</string>
+    <string name="drop_push">Толкните вверх, чтобы отправить</string>
+    <string name="drop_to">Кому: %1$s</string>
+    <string name="drop_from">От: %1$s</string>
+    <string name="drop_send_to">Отправить на %1$s</string>
+    <string name="drop_another">Другое устройство</string>
+    <string name="drop_looking">Ищем %1$s…</string>
+    <string name="drop_looking_any">Ищем ваши устройства…</string>
+    <string name="drop_open_any">Откройте Oyna на другом устройстве</string>
+    <string name="drop_bring_close">Поднесите устройства друг к другу</string>
+    <string name="drop_or_choose">Или выберите устройство ниже.</string>
+    <string name="drop_choose_device">Выберите устройство</string>
+    <string name="drop_open_there">Откройте Oyna на %1$s</string>
+    <string name="drop_open_there_detail">Фото будет готово, как только устройство появится.</string>
+    <string name="drop_sending">Отправка…</string>
+    <string name="drop_saved_on">Сохранено на %1$s</string>
+    <string name="drop_accept">Принять</string>
+    <string name="drop_decline">Отклонить</string>
+    <string name="drop_wants_one">%1$s хочет отправить вам файл</string>
+    <string name="drop_wants_many">%1$s хочет отправить вам файлы (%2$d)</string>
+    <string name="drop_risky">Файл может запустить программу. Примите его, только если ждёте.</string>
+    <string name="drop_not_arrived">Не дошло</string>
+    <string name="drop_again">Снова подключаемся к %1$s…</string>
+    <string name="drop_bad_photo">Это фото нельзя отправить</string>
+    <string name="drop_said_no">%1$s: отказ</string>
+    <string name="drop_not_allowed">%1$s не принимает файлы с этого устройства</string>
+    <string name="drop_busy">%1$s занят другим файлом</string>
+    <string name="drop_busy_detail">Попробуйте чуть позже.</string>
+    <string name="drop_too_large">Слишком большой файл для %1$s</string>
+    <string name="drop_no_space">На %1$s нет места</string>
+    <string name="drop_done">Готово</string>
+    <string name="drop_ready">Готово принимать файлы</string>
+    <string name="drop_receiving">Приём файлов</string>
+    <string name="drop_receiving_known">Мои устройства и сохранённые</string>
+    <string name="drop_receiving_off">Выкл.</string>
+    <string name="drop_receiving_hint">Файлы приходят, пока Oyna открыта. Мои устройства отправляют без вопросов.</string>
+    <string name="drop_saved_gallery">Сохранено в Галерею</string>
+    <string name="drop_saved_downloads">Сохранено в Загрузки</string>
+
+    <!-- Show my screen here -->
+    <string name="card_show_here">Показать мой экран здесь</string>
+    <string name="show_asking">Ждём ответа от %1$s…</string>
+    <string name="show_asking_detail">Примите запрос там, чтобы увидеть этот экран.</string>
+    <string name="show_opening">Ваш экран открывается на %1$s</string>
+    <string name="show_failed">Не удалось показать ваш экран на %1$s</string>
+    <string name="show_failed_detail">Откройте там Oyna и попробуйте ещё раз.</string>
+    <string name="show_wants">%1$s хочет показать вам свой экран</string>
+    <string name="add_scan_failed">Не удалось добавить %1$s по QR-коду. На %1$s снова выберите «Добавить устройство» и отсканируйте новый код.</string>
+    <string name="scan_link_invalid">Этот QR-код не является кодом сопряжения Oyna. Снова покажите код на другом устройстве и отсканируйте его.</string>
     <string name="approval_title">Разрешить %1$s использовать %2$s?</string>
     <string name="approval_body">Он сможет видеть %1$s и управлять им в этот раз. Разрешайте только знакомым устройствам.</string>
     <string name="approval_allow">Разрешить</string>
@@ -310,7 +345,6 @@
     <string name="link_open_pair_body">Ссылка просит Oyna выполнить сопряжение с этим устройством и подключиться. Соглашайтесь, только если вы только что отсканировали его код.</string>
     <string name="link_open_body">Ссылка просит Oyna подключиться к этому адресу. Соглашайтесь, только если вы хотели его открыть.</string>
     <string name="link_open_connect">Подключиться</string>
-    <string name="settings_copy_paste">Копирование и вставка</string>
     <string name="settings_clipboard_sync">Общий буфер обмена с моими устройствами</string>
     <string name="settings_clipboard_sync_on">Включено. Текст, скопированный здесь или на вашем компьютере, можно вставить на другом устройстве, пока вы подключены.</string>
     <string name="settings_clipboard_sync_off">Выключено. Чтобы отправить или получить текст, откройте «Буфер обмена» в меню сеанса.</string>
@@ -331,11 +365,7 @@
     <string name="onboarding_pair_scan">Отсканировать код на другом устройстве</string>
     <string name="onboarding_perm_done">Разрешено</string>
     <string name="onboarding_name_failed">Не удалось сохранить это имя. Попробуйте покороче, из букв и цифр.</string>
-    <string name="card_more_named">Ещё для %1$s</string>
     <string name="empty_help">Убедитесь, что Oyna открыта на другом устройстве и оба устройства в одной сети Wi-Fi.</string>
     <string name="add_type_hint">Шестизначный код</string>
-    <string name="add_type_six_digits">Введите все шесть цифр.</string>
-    <string name="unlock_title">Подтвердите, что это вы</string>
-    <string name="forget_everything_unlock_reason">Забыть имя, ключи, устройства и настройки Oyna на этом телефоне</string>
     <string name="quality_respect_battery_saver">Экономить заряд в режиме энергосбережения</string>
 </resources>

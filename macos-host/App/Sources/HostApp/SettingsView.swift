@@ -2,14 +2,11 @@ import AppKit
 import OynaHostKit
 import SwiftUI
 
-/// Settings: the rare choices (§4). Device name & role, startup, login window,
-/// waking from the network, My Devices & Saved, help and about.
+/// Settings: the rare choices, in the same groups on every platform (§4).
 struct SettingsView: View {
     @ObservedObject var model: HostModel
     @ObservedObject var loginItem: LoginItem
     @ObservedObject var probe: PermissionProbe
-    let onManageDevices: () -> Void
-    let onStoredData: () -> Void
     let onReplayOnboarding: () -> Void
     let onGetToKnow: () -> Void
     let report: () -> String
@@ -25,6 +22,9 @@ struct SettingsView: View {
     @State private var deviceNameDraft = ""
     @State private var nameStatus: String?
     @State private var nameIsError = false
+    @State private var showsStored = false
+    @State private var forgetProblem: String?
+    @AppStorage(SessionSound.key) private var sound = true
 
     private var trimmedDraft: String {
         deviceNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -39,9 +39,10 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section(L("settings.this_mac", "This Mac")) {
+            Section(L("settings.general", "General")) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
+                        Image(systemName: "laptopcomputer").foregroundStyle(Color.oynaAccent).accessibilityHidden(true)
                         TextField(L("settings.device_name", "Device name"), text: $deviceNameDraft)
                             .onChange(of: deviceNameDraft) { _ in nameStatus = nil }
                         Button(L("devices.save", "Save")) {
@@ -63,11 +64,6 @@ struct SettingsView: View {
                             .foregroundStyle(nameIsError ? Color.red : Color.secondary)
                     }
                 }
-                Picker(L("settings.role", "Role"), selection: $probe.role) {
-                    Text(L("onboarding.role_host", "Share this screen")).tag(OynaRole.host)
-                    Text(L("onboarding.role_viewer", "View other screens")).tag(OynaRole.viewer)
-                    Text(L("onboarding.role_both", "Both")).tag(OynaRole.both)
-                }
                 Picker(L("settings.language", "Language"), selection: Binding(
                     get: { AppLanguage.current },
                     set: { AppLanguage.current = $0 }
@@ -80,7 +76,11 @@ struct SettingsView: View {
                 }
             }
 
-            Section {
+            Section(L("settings.in_session", "In a session")) {
+                Toggle(L("settings.sound", "Play the other device's sound on this Mac"), isOn: $sound)
+            }
+
+            Section(L("settings.startup", "Startup")) {
                 Toggle(L("settings.start_at_login", "Start Oyna when I sign in"), isOn: Binding(
                     get: { loginItem.enabled },
                     set: { loginItem.setEnabled($0) }
@@ -100,28 +100,38 @@ struct SettingsView: View {
                 wakeRow
             }
 
-            Section {
-                Button(L("settings.manage_devices", "My Devices & Saved…"), action: onManageDevices)
-                Button(L("settings.stored_data", "What Oyna Stores…"), action: onStoredData)
-            }
-
-            Section(L("settings.help", "Help")) {
-                Button(L("settings.replay_onboarding", "Show the welcome tour again"), action: onReplayOnboarding)
-                Button(L("settings.get_to_know", "Get to know Oyna…"), action: onGetToKnow)
-                ShareLink(item: report()) {
-                    Text(L("settings.send_report", "Send a Report…"))
+            Section(L("settings.privacy", "Privacy")) {
+                OpensRow(title: L("settings.stored_data", "What Oyna stores")) { showsStored = true }
+                Button(L("stored.forget_button", "Forget Everything…"), role: .destructive) {
+                    forgetProblem = ForgetEverything.ask()
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.red)
+                if let forgetProblem {
+                    Text(forgetProblem).font(.caption).foregroundStyle(.red)
                 }
             }
 
+            Section(L("settings.help", "Help")) {
+                OpensRow(title: L("settings.get_to_know", "Get to know Oyna"), action: onGetToKnow)
+                OpensRow(title: L("settings.replay_onboarding", "Show the welcome tour again"), action: onReplayOnboarding)
+                ShareLink(item: report()) {
+                    Text(L("settings.send_report", "Send a Report…"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
             Section(L("settings.about", "About")) {
-                LabeledContent("Oyna", value: version)
+                LabeledContent(L("settings.version", "Version"), value: version)
                 Toggle(L("settings.developer", "Show technical details"), isOn: $developer)
                     .onChange(of: developer) { DeveloperMode.isOn = $0 }
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
+        .tint(Color.oynaAccent)
+        .sheet(isPresented: $showsStored) { StoredDataView() }
         .onAppear {
             deviceNameDraft = model.deviceName
             loginItem.refresh()
@@ -158,28 +168,5 @@ struct SettingsView: View {
         let info = Bundle.main.infoDictionary
         let short = info?["CFBundleShortVersionString"] as? String ?? "?"
         return short
-    }
-}
-
-@MainActor
-final class SettingsWindowController {
-    static let shared = SettingsWindowController()
-    private var window: NSWindow?
-
-    func show(_ view: SettingsView) {
-        if let window {
-            window.contentViewController = NSHostingController(rootView: view)
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.title = L("settings.title", "Oyna Settings")
-        window.styleMask = [.titled, .closable]
-        window.isReleasedWhenClosed = false
-        window.center()
-        self.window = window
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
     }
 }

@@ -39,7 +39,7 @@ fn onboarding_steps_spec_is_valid() {
 
     assert_eq!(spec.version, 1);
 
-    let expected_ids = ["welcome", "name", "role", "permissions", "pair_first"];
+    let expected_ids = ["welcome", "name", "permissions", "pair_first"];
     let actual_ids: Vec<&str> = spec.steps.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(actual_ids, expected_ids);
 
@@ -63,12 +63,6 @@ fn onboarding_steps_spec_is_valid() {
     let name_step = spec.steps.iter().find(|s| s.id == "name").unwrap();
     assert!(name_step.required);
     assert_eq!(name_step.platforms, vec!["*"]);
-
-    let role_step = spec.steps.iter().find(|s| s.id == "role").unwrap();
-    assert_eq!(
-        role_step.platforms,
-        vec!["windows", "macos", "linux", "android"]
-    );
 
     let perm_step = spec.steps.iter().find(|s| s.id == "permissions").unwrap();
     assert!(perm_step.per_platform);

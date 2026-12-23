@@ -44,6 +44,10 @@ pub struct ProbePayload {
     pub state: String,
     /// TCP control port for connecting to this host.
     pub port: u16,
+    /// Set when this device takes Drops on `port`: `true` while it is open to
+    /// everyone nearby. Absent from an older Oyna, which is never a target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drop: Option<bool>,
     /// Protocol version range, currently "1".
     #[serde(default = "default_version")]
     pub ver: String,
@@ -87,6 +91,8 @@ pub struct BroadcastAdvertisement {
     pub role: String,
     /// State ("ready", "busy").
     pub state: String,
+    /// See [`ProbePayload::drop`].
+    pub drop: Option<bool>,
 }
 
 /// Background responder that listens for `OYNA_PROBE_V1` and replies.
@@ -135,6 +141,7 @@ impl BroadcastResponder {
                                     role: advertisement.role.clone(),
                                     state: advertisement.state.clone(),
                                     port: advertisement.port,
+                                    drop: advertisement.drop,
                                     ver: "1".to_string(),
                                 };
                                 let response = payload.encode();
@@ -247,9 +254,6 @@ pub(crate) fn probe_broadcast_with_options<S: std::hash::BuildHasher>(
     if let Err(e) = socket.set_broadcast(true) {
         tracing::debug!(?e, "failed to enable socket broadcast");
     }
-    if let Err(e) = socket.set_read_timeout(Some(Duration::from_millis(50))) {
-        tracing::debug!(?e, "failed to set read timeout on probe socket");
-    }
 
     let mut destinations = Vec::new();
     if allow_localhost {
@@ -276,7 +280,17 @@ pub(crate) fn probe_broadcast_with_options<S: std::hash::BuildHasher>(
     let mut found = Vec::new();
     let mut buf = [0u8; 1024];
 
-    while Instant::now() < deadline {
+    // Sleep until a reply or the deadline instead of waking every 50 ms.
+    // Bound retained responses even on a noisy network.
+    while found.len() < 256 {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        if let Err(error) = socket.set_read_timeout(Some(remaining)) {
+            tracing::debug!(?error, "failed to set read timeout on probe socket");
+            break;
+        }
         match socket.recv_from(&mut buf) {
             Ok((len, peer)) => {
                 let peer_is_local = peer.ip().is_loopback() || local_ips.contains(&peer.ip());
@@ -328,6 +342,7 @@ pub(crate) fn probe_broadcast_with_options<S: std::hash::BuildHasher>(
                     rid: payload.rid,
                     state: Some(payload.state),
                     device_id: None,
+                    drop: payload.drop,
                 });
             }
             Err(ref e)
@@ -355,6 +370,7 @@ mod tests {
             rid: Some("0123456789abcdef".to_string()),
             role: "host".to_string(),
             state: "ready".to_string(),
+            drop: None,
             port: 5901,
             ver: "1".to_string(),
         };
@@ -384,6 +400,7 @@ mod tests {
             rid: Some("deadbeefcafebabe".to_string()),
             role: "host".to_string(),
             state: "ready".to_string(),
+            drop: Some(true),
         };
 
         let responder = BroadcastResponder::start(port, adv).expect("start responder");
@@ -404,6 +421,10 @@ mod tests {
         assert_eq!(reply.role, "host");
         assert_eq!(reply.state, "ready");
         assert_eq!(reply.rid.as_deref(), Some("deadbeefcafebabe"));
+        assert_eq!(reply.drop, Some(true));
+        // An older Oyna says nothing about Drop, so it is never a target.
+        let old = br#"OYNA_RESP_V1:{"role":"host","state":"ready","port":5901,"ver":"1"}"#;
+        assert_eq!(ProbePayload::decode(old).expect("old reply").drop, None);
 
         drop(responder);
     }
@@ -420,6 +441,7 @@ mod tests {
             rid: Some("0123456789abcdef".to_string()),
             role: "host".to_string(),
             state: "ready".to_string(),
+            drop: None,
         };
         let responder = BroadcastResponder::start(responder_port, adv).expect("start responder");
         let local_ips = crate::get_local_ip_set();

@@ -48,6 +48,11 @@ pub const PAIRING_SERVER_NAME: &str = "oyna-pairing";
 /// The server name for a one-off request from a device outside the group.
 /// The host accepts any well-formed key on this name and asks its person.
 pub const ONCE_SERVER_NAME: &str = "oyna-once";
+/// The server name for a Drop from a device in the trust store (task 29).
+pub const DROP_SERVER_NAME: &str = "oyna-drop";
+/// The server name for a Drop from anyone, served only while the person has
+/// opened this device to everyone nearby (task 29).
+pub const DROP_NEARBY_SERVER_NAME: &str = "oyna-drop-nearby";
 
 const MEDIA_LABEL: &str = "oyna-media-v1";
 /// Prefix for a per-stream media label; the stream id byte is appended.
@@ -193,6 +198,18 @@ pub fn pairing_server_name() -> ServerName<'static> {
 pub fn once_server_name() -> ServerName<'static> {
     ServerName::try_from(ONCE_SERVER_NAME)
         .unwrap_or_else(|_| unreachable!("constant is a valid name"))
+}
+
+/// The name to connect with for a Drop: to a trusted device, or to anyone
+/// `nearby` who opened theirs.
+#[must_use]
+pub fn drop_server_name(nearby: bool) -> ServerName<'static> {
+    let name = if nearby {
+        DROP_NEARBY_SERVER_NAME
+    } else {
+        DROP_SERVER_NAME
+    };
+    ServerName::try_from(name).unwrap_or_else(|_| unreachable!("constant is a valid name"))
 }
 
 /// The identity key the peer proved it holds, from the connection's

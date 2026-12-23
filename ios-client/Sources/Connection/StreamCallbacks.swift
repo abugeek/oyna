@@ -2,6 +2,8 @@ import Foundation
 import OynaStreamCore
 
 struct StreamCallbacks: Sendable {
+    static let recoveringVideo = "Recovering video…"
+
     let onStream: @MainActor @Sendable (StreamDescription) -> Void
     let onFrame: @MainActor @Sendable (DecodedFrame) throws -> Void
     let onFeatures: @MainActor @Sendable (HostFeatures) -> Void

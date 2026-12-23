@@ -1,0 +1,20 @@
+{
+  "repoId": "abugeek/oyna",
+  "exclude": [
+    ".agents/",
+    ".claude/",
+    ".goose/",
+    ".hermes/",
+    "graphify-out/",
+    "**/.build/",
+    "**/build/",
+    "**/DerivedData/",
+    "target/",
+    "third_party/",
+    "rig/",
+    "**/Generated/",
+    "**/uniffi/",
+    "docs/",
+    "**/obj/"
+  ]
+}

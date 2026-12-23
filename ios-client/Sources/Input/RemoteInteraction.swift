@@ -18,6 +18,8 @@ final class RemoteInteraction {
     /// A quick three-finger tap shows the session control (F7).
     @ObservationIgnored var onThreeFingerTap: (() -> Void)?
     private var mostTouches = 0
+    private var threeFingerOrigins: [SpatialEventCollection.Event.ID: CGPoint] = [:]
+    private var threeFingerCancelled = false
     private var touches: [SpatialEventCollection.Event.ID: CGPoint] = [:]
     private var origin: CGPoint?
     private var previous: CGPoint?
@@ -63,11 +65,26 @@ final class RemoteInteraction {
         }
         let points = Array(touches.values)
         mostTouches = max(mostTouches, points.count)
-        if points.isEmpty, mostTouches >= 3, ending?.phase != .cancelled,
-           let ending, ending.timestamp - started < 0.4 {
-            onThreeFingerTap?()
-            if !session.dragLock { session.pointerEnded() }
-            clearTouches()
+        // Once a third finger arrives, consume the whole gesture locally,
+        // including the interval when just two fingers remain on the glass.
+        if mostTouches >= 3 {
+            if threeFingerOrigins.isEmpty {
+                threeFingerOrigins = touches
+                if !session.dragLock { session.pointerEnded() }
+            }
+            for event in events {
+                if event.phase == .cancelled { threeFingerCancelled = true }
+                if let start = threeFingerOrigins[event.id],
+                   hypot(event.location.x - start.x, event.location.y - start.y) > 24 {
+                    threeFingerCancelled = true
+                }
+            }
+            if points.isEmpty {
+                if !threeFingerCancelled, mostTouches == 3, let ending, ending.timestamp - started < 0.4 {
+                    onThreeFingerTap?()
+                }
+                clearTouches()
+            }
             return
         }
         if points.isEmpty, mostTouches == 2, multiple, ending?.phase != .cancelled,
@@ -217,6 +234,7 @@ final class RemoteInteraction {
     private func clearTouches() {
         touches.removeAll(); origin = nil; previous = nil; centroid = nil; distance = nil
         dragging = false; multiple = false; mostTouches = 0
+        threeFingerOrigins.removeAll(); threeFingerCancelled = false
         twoFingerStart = nil; twoFingerTravel = 0
     }
 }

@@ -8,27 +8,23 @@ import OynaHostKit
 /// knows the offer is live and can see how long it lasts.
 struct PairingWindow: View {
     let expiresAt: Date
-    /// The code a phone scans, as it is now. The window starts with
-    /// `initialQr`; `nil` means the host could not make one.
+    /// The code a phone scans, as it is now, or `nil` when the host could not make one.
     ///
     /// A host that cannot draw a code still pairs: the person compares the six
     /// digits instead, which is what this window did before there was a QR.
-    let currentQr: () -> QrModules?
+    ///
+    /// Asked every second, because the code changes every 30 seconds and a
+    /// phone refuses an old one.
+    var currentQr: () -> QrModules?
 
     @State private var qr: QrModules?
     @State private var remaining: TimeInterval = 0
 
-    init(expiresAt: Date, initialQr: QrModules?, currentQr: @escaping () -> QrModules?) {
-        self.expiresAt = expiresAt
-        self.currentQr = currentQr
-        _qr = State(initialValue: initialQr)
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(spacing: 14) {
             Text(L("pairing_window.title", "Ready to pair"))
                 .font(.title3.bold())
-            if let qr {
+            if let qr, remaining > 0 {
                 QrCodeView(matrix: qr)
                     .frame(width: 220, height: 220)
                     .frame(maxWidth: .infinity)
@@ -36,10 +32,11 @@ struct PairingWindow: View {
                        "Scan this with the Oyna app on your other device, or choose this Mac and compare the code it shows."))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            } else {
+            } else if remaining > 0 {
                 Text(L("pairing_window.instructions",
                        "On your other device, choose this Mac and compare the code it shows."))
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 6) {
                 Image(systemName: "timer")
@@ -50,6 +47,7 @@ struct PairingWindow: View {
                     .monospacedDigit()
             }
         }
+        .multilineTextAlignment(.center)
         .padding(24)
         .frame(width: 420)
         .onAppear { tick() }
@@ -65,10 +63,7 @@ struct PairingWindow: View {
 
     private func tick() {
         remaining = expiresAt.timeIntervalSinceNow
-        // The offer rotates every 30 s, and a phone refuses a code that has
-        // rotated. Keep the last code on screen if the host has none now.
-        if qr != nil, remaining > 0, let next = currentQr(), next != qr {
-            qr = next
-        }
+        let latest = remaining > 0 ? currentQr() : nil
+        if latest != qr { qr = latest }
     }
 }

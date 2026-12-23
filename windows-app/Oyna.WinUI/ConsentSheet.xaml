@@ -19,7 +19,7 @@
     local:Loc.PrimaryButtonText="consent.allow_viewing_primary"
     local:Loc.CloseButtonText="consent.don_t_allow_close"
     DefaultButton="Primary">
-    <StackPanel MaxWidth="520" Spacing="16">
+    <StackPanel MaxWidth="480" Spacing="16">
         <InfoBar
             IsOpen="True"
             IsClosable="False"
@@ -28,8 +28,8 @@
             AutomationProperties.AutomationId="ConsentWarning" />
         <TextBlock
             x:Name="DetailText"
+            Style="{StaticResource BodyLargeTextBlockStyle}"
             TextWrapping="Wrap"
-            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
             local:Loc.Text="consent.detail" />
         <TextBlock
             x:Name="ControlHintText"

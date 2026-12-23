@@ -16,7 +16,7 @@
     <value>Добавить {0}?</value>
   </data>
   <data name="pairing.instruction" xml:space="preserve">
-    <value>Убедитесь, что на обоих экранах показан одинаковый код.</value>
+    <value>Сравните код и фигуры на обоих экранах. Если они различаются, отмените действие.</value>
   </data>
   <data name="pairing.question" xml:space="preserve">
     <value>На обоих экранах совпадает?</value>
@@ -32,9 +32,6 @@
   </data>
   <data name="pairing.own_device" xml:space="preserve">
     <value>Это моё собственное устройство</value>
-  </data>
-  <data name="pairing.own_device_desc" xml:space="preserve">
-    <value>Добавит в Мои устройства: ваши устройства делятся буфером обмена, файлами и узнают друг о друге.</value>
   </data>
   <data name="pairing.once_hint" xml:space="preserve">
     <value>«Только в этот раз» даёт доступ только на этот сеанс. Ничего не сохраняется.</value>
@@ -56,9 +53,6 @@
   </data>
   <data name="pairing.added_once" xml:space="preserve">
     <value>Подключение к {0} только в этот раз. Устройство не сохранено.</value>
-  </data>
-  <data name="pairing.save_this_device" xml:space="preserve">
-    <value>Сохранить это устройство</value>
   </data>
   <data name="pairing.is_yours" xml:space="preserve">
     <value>{0} — ваше собственное устройство?</value>
@@ -150,9 +144,6 @@
   <data name="settings.name_saved" xml:space="preserve">
     <value>Сохранено. Подключённые устройства увидят новое имя.</value>
   </data>
-  <data name="settings.role" xml:space="preserve">
-    <value>Режим этого ПК</value>
-  </data>
   <data name="settings.language" xml:space="preserve">
     <value>Язык</value>
   </data>
@@ -185,30 +176,6 @@
   </data>
   <data name="onboarding.step.name.preview" xml:space="preserve">
     <value>Будет отображаться как</value>
-  </data>
-  <data name="onboarding.step.role.title" xml:space="preserve">
-    <value>Что вы будете делать здесь?</value>
-  </data>
-  <data name="onboarding.step.role.body" xml:space="preserve">
-    <value>Это можно изменить позже в Настройках.</value>
-  </data>
-  <data name="onboarding.step.role.share" xml:space="preserve">
-    <value>Показывать этот экран</value>
-  </data>
-  <data name="onboarding.step.role.share_desc" xml:space="preserve">
-    <value>Позвольте другим вашим устройствам видеть этот ПК и управлять им.</value>
-  </data>
-  <data name="onboarding.step.role.view" xml:space="preserve">
-    <value>Смотреть другие экраны</value>
-  </data>
-  <data name="onboarding.step.role.view_desc" xml:space="preserve">
-    <value>Открывайте другие устройства и управляйте ими с этого ПК.</value>
-  </data>
-  <data name="onboarding.step.role.both" xml:space="preserve">
-    <value>И то, и другое</value>
-  </data>
-  <data name="onboarding.step.role.both_desc" xml:space="preserve">
-    <value>Показывать этот ПК и открывать другие устройства.</value>
   </data>
   <data name="onboarding.step.connections.title" xml:space="preserve">
     <value>Три способа подключения</value>
@@ -324,18 +291,6 @@
   <data name="quality.disconnected" xml:space="preserve">
     <value>Отключено</value>
   </data>
-  <data name="devices.search_placeholder" xml:space="preserve">
-    <value>Поиск устройств (Ctrl+K)…</value>
-  </data>
-  <data name="devices.qr_pair" xml:space="preserve">
-    <value>Подключить по QR-коду</value>
-  </data>
-  <data name="devices.qr_pair_title" xml:space="preserve">
-    <value>Подключите телефон или планшет</value>
-  </data>
-  <data name="devices.qr_pair_body" xml:space="preserve">
-    <value>Откройте Oyna на телефоне или планшете и отсканируйте этот QR-код или выберите этот ПК в разделе «Рядом» в течение двух минут.</value>
-  </data>
   <data name="devices.send_files" xml:space="preserve">
     <value>Отправить файлы…</value>
   </data>
@@ -347,9 +302,6 @@
   </data>
   <data name="devices.tier_nearby" xml:space="preserve">
     <value>Рядом</value>
-  </data>
-  <data name="devices.filter_empty" xml:space="preserve">
-    <value>Нет устройств по запросу «{0}».</value>
   </data>
   <data name="session.send_files" xml:space="preserve">
     <value>Отправить файлы…</value>
@@ -450,6 +402,168 @@
   <data name="history.close" xml:space="preserve">
     <value>Закрыть</value>
   </data>
+  <data name="session.disconnect" xml:space="preserve">
+    <value>Завершить сеанс</value>
+  </data>
+  <data name="session.full_screen" xml:space="preserve">
+    <value>На весь экран</value>
+  </data>
+  <data name="session.windowed" xml:space="preserve">
+    <value>Выйти из полноэкранного режима</value>
+  </data>
+  <data name="session.disconnecting" xml:space="preserve">
+    <value>Завершение…</value>
+  </data>
+  <data name="add.title" xml:space="preserve">
+    <value>Добавить устройство</value>
+  </data>
+  <data name="add.show_code" xml:space="preserve">
+    <value>Показать код</value>
+  </data>
+  <data name="add.scan_caption" xml:space="preserve">
+    <value>Отсканируйте в Oyna на телефоне или планшете</value>
+  </data>
+  <data name="add.share_first" xml:space="preserve">
+    <value>Для этого нужно открыть доступ к этому ПК.</value>
+  </data>
+  <data name="add.nobody" xml:space="preserve">
+    <value>Новых устройств рядом пока нет.</value>
+  </data>
+  <data name="add.other_ways" xml:space="preserve">
+    <value>Другие способы</value>
+  </data>
+  <data name="add.help_once" xml:space="preserve">
+    <value>Помочь один раз</value>
+  </data>
+  <data name="add.help_once_detail" xml:space="preserve">
+    <value>Только просмотр, после разрешения</value>
+  </data>
+  <data name="add.by_address" xml:space="preserve">
+    <value>Открыть по адресу</value>
+  </data>
+  <data name="add.address" xml:space="preserve">
+    <value>Адрес</value>
+  </data>
+  <data name="ui.add" xml:space="preserve">
+    <value>Добавить</value>
+  </data>
+  <data name="ui.open" xml:space="preserve">
+    <value>Открыть</value>
+  </data>
+  <data name="ui.cancel" xml:space="preserve">
+    <value>Отмена</value>
+  </data>
+  <data name="ui.done" xml:space="preserve">
+    <value>Готово</value>
+  </data>
+  <data name="devices.access" xml:space="preserve">
+    <value>Доступ…</value>
+  </data>
+  <data name="devices.access_mine" xml:space="preserve">
+    <value>Это одно из ваших устройств. Ему доступны просмотр, управление, буфер обмена и файлы.</value>
+  </data>
+  <data name="settings.general" xml:space="preserve">
+    <value>Основные</value>
+  </data>
+  <data name="settings.in_session" xml:space="preserve">
+    <value>Во время сеанса</value>
+  </data>
+  <data name="settings.startup" xml:space="preserve">
+    <value>Запуск</value>
+  </data>
+  <data name="settings.startup_body" xml:space="preserve">
+    <value>Если это и показ включены, Oyna запускается в трее при входе в Windows и продолжает показ. Если выключить показ, это тоже прекратится.</value>
+  </data>
+  <data name="settings.privacy" xml:space="preserve">
+    <value>Приватность</value>
+  </data>
+  <data name="stored.title" xml:space="preserve">
+    <value>Что хранит Oyna</value>
+  </data>
+  <data name="stored.subtitle" xml:space="preserve">
+    <value>Эти данные не покидают ваш ПК, если вы сами их не отправите.</value>
+  </data>
+  <data name="stored.identity" xml:space="preserve">
+    <value>Имя и ключи этого устройства</value>
+  </data>
+  <data name="stored.identity_detail" xml:space="preserve">
+    <value>По ним другие ваши устройства узнают это.</value>
+  </data>
+  <data name="stored.devices" xml:space="preserve">
+    <value>Мои устройства и сохранённые</value>
+  </data>
+  <data name="stored.devices_detail" xml:space="preserve">
+    <value>Добавленные вами устройства и то, что каждому разрешено.</value>
+  </data>
+  <data name="stored.sessions" xml:space="preserve">
+    <value>Недавние сеансы</value>
+  </data>
+  <data name="stored.sessions_detail" xml:space="preserve">
+    <value>Кто и когда был на этом ПК.</value>
+  </data>
+  <data name="stored.settings" xml:space="preserve">
+    <value>Настройки</value>
+  </data>
+  <data name="stored.settings_detail" xml:space="preserve">
+    <value>Ваш выбор и адреса открытых устройств.</value>
+  </data>
+  <data name="stored.logs" xml:space="preserve">
+    <value>Журнал подключений</value>
+  </data>
+  <data name="stored.logs_detail" xml:space="preserve">
+    <value>Технические сведения о недавних подключениях для поиска неполадок.</value>
+  </data>
+  <data name="stored.forget_button" xml:space="preserve">
+    <value>Забыть всё…</value>
+  </data>
+  <data name="stored.forget_title" xml:space="preserve">
+    <value>Забыть всё на этом ПК?</value>
+  </data>
+  <data name="stored.forget_message" xml:space="preserve">
+    <value>Будут удалены имя и ключи Oyna на этом ПК, все добавленные устройства, список недавних сеансов и все настройки. На других ваших устройствах этот ПК останется в списке, пока вы не удалите его там.</value>
+  </data>
+  <data name="stored.forget_confirm" xml:space="preserve">
+    <value>Забыть всё</value>
+  </data>
+  <data name="stored.unlock_reason" xml:space="preserve">
+    <value>Стереть имя, ключи и устройства Oyna на этом ПК.</value>
+  </data>
+  <data name="stored.forgotten_title" xml:space="preserve">
+    <value>Всё забыто</value>
+  </data>
+  <data name="stored.forgotten_message" xml:space="preserve">
+    <value>Сейчас Oyna закроется. Откройте её снова, чтобы настроить заново.</value>
+  </data>
+  <data name="stored.partial" xml:space="preserve">
+    <value>Часть данных не удалось удалить. Попробуйте ещё раз.</value>
+  </data>
+  <data name="session.sound" xml:space="preserve">
+    <value>Звук</value>
+  </data>
+  <data name="session.display" xml:space="preserve">
+    <value>Экран</value>
+  </data>
+  <data name="session.game_mode" xml:space="preserve">
+    <value>Игровой режим</value>
+  </data>
+  <data name="session.pause_picture" xml:space="preserve">
+    <value>Приостановить изображение</value>
+  </data>
+  <data name="session.resume_picture" xml:space="preserve">
+    <value>Возобновить изображение</value>
+  </data>
+  <data name="tray.share" xml:space="preserve">
+    <value>Открыть доступ к этому ПК</value>
+  </data>
+  <data name="tray.open" xml:space="preserve">
+    <value>Открыть Oyna</value>
+  </data>
+  <data name="tray.settings" xml:space="preserve">
+    <value>Настройки</value>
+  </data>
+  <data name="tray.quit" xml:space="preserve">
+    <value>Завершить Oyna</value>
+  </data>
   <data name="prompt.remember_title" xml:space="preserve">
     <value>Запомнить это устройство?</value>
   </data>
@@ -507,20 +621,8 @@
   <data name="main.settings" xml:space="preserve">
     <value>Настройки</value>
   </data>
-  <data name="main.quick_filter_a11y" xml:space="preserve">
-    <value>Фильтр устройств</value>
-  </data>
-  <data name="main.help_someone_a11y" xml:space="preserve">
-    <value>Помочь кому-то</value>
-  </data>
-  <data name="main.help_someone_a11y_help" xml:space="preserve">
-    <value>Один раз посмотреть экран другого человека, только просмотр, после его разрешения</value>
-  </data>
   <data name="main.open_by_address_a11y" xml:space="preserve">
     <value>Открыть устройство по адресу</value>
-  </data>
-  <data name="main.open_by_address" xml:space="preserve">
-    <value>Открыть по адресу…</value>
   </data>
   <data name="main.open_oyna_on_your" xml:space="preserve">
     <value>Откройте Oyna на другом устройстве</value>
@@ -619,7 +721,7 @@
     <value>Снова показывать этот ПК при входе в систему</value>
   </data>
   <data name="main.this_pc_asks_you" xml:space="preserve">
-    <value>Этот ПК спрашивает вас, прежде чем кто-то его увидит. Если это и показ включены, Oyna запускается в трее при входе в Windows и продолжает показ. Если выключить показ, это тоже прекратится.</value>
+    <value>Этот ПК спрашивает вас, прежде чем кто-то его увидит.</value>
   </data>
   <data name="main.match_screen_a11y" xml:space="preserve">
     <value>Состояние подстройки экрана</value>
@@ -750,9 +852,6 @@
   <data name="sessionwin.send_files_a11y" xml:space="preserve">
     <value>Отправить файлы на другое устройство</value>
   </data>
-  <data name="sessionwin.sound_tip" xml:space="preserve">
-    <value>Звук</value>
-  </data>
   <data name="sessionwin.mute" xml:space="preserve">
     <value>Без звука</value>
   </data>
@@ -775,7 +874,7 @@
     <value>Другие действия сеанса</value>
   </data>
   <data name="sessionwin.disconnect" xml:space="preserve">
-    <value>Завершить</value>
+    <value>Завершить сеанс</value>
   </data>
   <data name="sessionwin.disconnect_a11y" xml:space="preserve">
     <value>Завершить сеанс</value>
@@ -829,16 +928,13 @@
     <value>Отменить автоматическую смену режима и остаться в рабочем режиме</value>
   </data>
   <data name="sessionwin.drop_files_to_send" xml:space="preserve">
-    <value>Перетащите файлы, чтобы отправить их на этот Mac</value>
+    <value>Перетащите файлы, чтобы отправить их на другое устройство</value>
   </data>
   <data name="sharebanner.banner_root_a11y" xml:space="preserve">
     <value>Показ этого ПК</value>
   </data>
   <data name="common.cancel" xml:space="preserve">
     <value>Отмена</value>
-  </data>
-  <data name="consent.named_wants_to_see" xml:space="preserve">
-    <value>{0} хочет увидеть ваш экран</value>
   </data>
   <data name="consent.unknown_wants_to_see" xml:space="preserve">
     <value>Устройство, которое вы не добавляли, хочет увидеть ваш экран</value>
@@ -872,15 +968,6 @@
   </data>
   <data name="card.adds_hint" xml:space="preserve">
     <value>Добавляет это устройство после сверки кода</value>
-  </data>
-  <data name="qr.sharing_failed" xml:space="preserve">
-    <value>Не удалось включить показ для QR-кода. Попробуйте снова на странице «Этот ПК».</value>
-  </data>
-  <data name="qr.create_failed" xml:space="preserve">
-    <value>Сейчас не удалось создать QR-код для связывания. Попробуйте чуть позже.</value>
-  </data>
-  <data name="common.done" xml:space="preserve">
-    <value>Готово</value>
   </data>
   <data name="qr.a_new_device" xml:space="preserve">
     <value>новое устройство</value>
@@ -930,18 +1017,6 @@
   <data name="tray.off" xml:space="preserve">
     <value>Oyna — показ выключен</value>
   </data>
-  <data name="tray.open" xml:space="preserve">
-    <value>Открыть Oyna</value>
-  </data>
-  <data name="tray.resume" xml:space="preserve">
-    <value>Продолжить показ</value>
-  </data>
-  <data name="tray.pause" xml:space="preserve">
-    <value>Приостановить показ</value>
-  </data>
-  <data name="tray.quit" xml:space="preserve">
-    <value>Выйти из Oyna</value>
-  </data>
   <data name="viewerpair.asking" xml:space="preserve">
     <value>Просим {0} показать код…</value>
   </data>
@@ -962,12 +1037,6 @@
   </data>
   <data name="network.blocked" xml:space="preserve">
     <value>Брандмауэр Windows блокирует устройства рядом в сети {0}. Нажмите «Разрешить в брандмауэре», чтобы другие ваши устройства могли подключиться.</value>
-  </data>
-  <data name="main.no_one_nearby" xml:space="preserve">
-    <value>Рядом пока никого</value>
-  </data>
-  <data name="main.someone_else" xml:space="preserve">
-    <value>Кто-то другой…</value>
   </data>
   <data name="main.beacon_tip" xml:space="preserve">
     <value>{0} — нажмите, чтобы управлять</value>
@@ -1149,29 +1218,14 @@
   <data name="main.need_long_code" xml:space="preserve">
     <value>Введите длинный код, показанный на другом устройстве.</value>
   </data>
-  <data name="main.added" xml:space="preserve">
-    <value>{0} добавлено. Оно на странице «Устройства».</value>
-  </data>
   <data name="sessionwin.slower" xml:space="preserve">
     <value>Используется более медленное соединение</value>
-  </data>
-  <data name="sessionwin.resume_a11y" xml:space="preserve">
-    <value>Продолжить сеанс</value>
-  </data>
-  <data name="sessionwin.pause_a11y" xml:space="preserve">
-    <value>Приостановить сеанс</value>
-  </data>
-  <data name="sessionwin.display" xml:space="preserve">
-    <value>Дисплей</value>
   </data>
   <data name="sessionwin.auto_hide_menu" xml:space="preserve">
     <value>Скрывать эту панель автоматически</value>
   </data>
   <data name="sessionwin.display_n" xml:space="preserve">
     <value>Дисплей {0}</value>
-  </data>
-  <data name="sessionwin.disconnecting" xml:space="preserve">
-    <value>Отключение…</value>
   </data>
   <data name="sessionwin.unmute" xml:space="preserve">
     <value>Включить звук</value>
@@ -1232,9 +1286,6 @@
   </data>
   <data name="sessionwin.desk_mode_chip" xml:space="preserve">
     <value>Рабочий режим</value>
-  </data>
-  <data name="sessionwin.windowed" xml:space="preserve">
-    <value>В окне</value>
   </data>
   <data name="sessionwin.tearing_on" xml:space="preserve">
     <value>Разрывы кадра включены</value>
@@ -1312,11 +1363,5 @@
   </data>
   <data name="devices.remove_named" xml:space="preserve">
     <value>Удалить {0}</value>
-  </data>
-  <data name="qr.sharing_turned_on" xml:space="preserve">
-    <value>Общий доступ включён, чтобы другое устройство могло подключиться к этому ПК. Отключить его можно в разделе «Этот ПК».</value>
-  </data>
-  <data name="qr.new_code" xml:space="preserve">
-    <value>Новый код</value>
   </data>
 </root>

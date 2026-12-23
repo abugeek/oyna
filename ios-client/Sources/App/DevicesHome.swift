@@ -1,29 +1,95 @@
+import OynaDrop
 import OynaStreamCore
+import PhotosUI
 import SwiftUI
 import UIKit
 
 /// The home of the app (§4): Devices, This device and Settings, the same
 /// three places on every platform. The tab bar on iPhone becomes a glass
-/// sidebar on iPad.
+/// sidebar on iPad, which also lists the known devices to open.
 struct DevicesHome: View {
     @Bindable var session: ClientSession
     @Bindable var onboarding: OnboardingStore
 
+    private enum Page { case devices, thisDevice, settings }
+    @State private var page = Page.devices
+    /// A device tapped in the sidebar, for the Devices page to open.
+    @State private var requestedID: String?
+
     var body: some View {
-        TabView {
-            Tab("Devices", systemImage: "rectangle.on.rectangle") {
-                NavigationStack { DevicesPage(session: session, onboarding: onboarding) }
+        TabView(selection: $page) {
+            Tab("Devices", systemImage: "rectangle.on.rectangle", value: .devices) {
+                NavigationStack {
+                    DevicesPage(session: session, onboarding: onboarding, requestedID: $requestedID)
+                }
             }
             Tab(UIDevice.current.userInterfaceIdiom == .pad ? LocalizedStringKey("This iPad") : LocalizedStringKey("This iPhone"),
-                systemImage: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone") {
+                systemImage: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone", value: .thisDevice) {
                 NavigationStack { ThisDevicePage(session: session, onboarding: onboarding) }
             }
-            Tab("Settings", systemImage: "gearshape") {
+            Tab("Settings", systemImage: "gearshape", value: .settings) {
                 SettingsSheet(session: session, onboarding: onboarding, isTab: true)
             }
         }
         .tabViewStyle(.sidebarAdaptable)
         .tabBarMinimizeBehavior(.onScrollDown)
+        .tabViewSidebarFooter {
+            SidebarDevices(session: session) { id in
+                page = .devices
+                requestedID = id
+            }
+        }
+    }
+}
+
+/// The known devices under the sidebar's pages; a tap opens one.
+private struct SidebarDevices: View {
+    let session: ClientSession
+    let open: (String) -> Void
+    @State private var trust = DeviceTrust()
+
+    var body: some View {
+        let known = DeviceCardModel.all(in: session, trust: trust).filter(\.isKnown)
+        VStack(alignment: .leading, spacing: 4) {
+            section("My Devices", known.filter(\.isMine))
+            section("Saved", known.filter { !$0.isMine })
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: session.deviceRefreshToken, initial: true) { trust = .load() }
+    }
+
+    @ViewBuilder private func section(_ title: LocalizedStringKey, _ cards: [DeviceCardModel]) -> some View {
+        if !cards.isEmpty {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 12)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(cards) { card in
+                Button { open(card.id) } label: {
+                    Label { Text(card.name).lineLimit(1) } icon: {
+                        Image(systemName: card.symbol).foregroundStyle(Color.oynaAccent)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .hoverEffect()
+                .accessibilityValue(Text(card.statusLine))
+                .accessibilityHint(Text("Opens this device"))
+                .accessibilityIdentifier("sidebarDevice")
+            }
+        }
+    }
+}
+
+/// What the device store knows about the paired devices.
+struct DeviceTrust {
+    var byKey: [Data: TrustedDevice] = [:]
+    var mine: Set<Data> = []
+
+    static func load() -> DeviceTrust {
+        let all = (try? CoreDevice.shared.core.trustedDevices()) ?? []
+        let my = (try? CoreDevice.shared.myDevices()) ?? []
+        return DeviceTrust(byKey: Dictionary(all.map { ($0.publicKey, $0) }, uniquingKeysWith: { first, _ in first }),
+                           mine: Set(my.map(\.publicKey)))
     }
 }
 
@@ -33,6 +99,8 @@ struct DeviceCardModel: Identifiable {
         case saved(SavedHost, isMine: Bool)
         case trustedNearby(DiscoveredHost)
         case nearby(DiscoveredHost)
+        /// One of My Devices that takes files but can't be opened, such as another iPhone.
+        case filesOnly
     }
 
     let id: String
@@ -48,6 +116,12 @@ struct DeviceCardModel: Identifiable {
     /// A paired machine that is out of sight but told us how to wake it.
     var canWake: Bool { isKnown && !isNearby && device?.canWake == true }
 
+    // A manually entered endpoint need not advertise over Bonjour.
+    var canOpenDirectly: Bool {
+        guard case .saved(let host, _) = kind else { return false }
+        return host.settings.serviceName == nil && host.settings.paired && host.settings.isValid
+    }
+
     var isKnown: Bool {
         if case .nearby = kind { return false }
         return true
@@ -58,15 +132,24 @@ struct DeviceCardModel: Identifiable {
         case .saved(_, let isMine): return isMine
         case .trustedNearby(let host): return host.resolvedKind == .personal
         case .nearby: return false
+        case .filesOnly: return true
         }
+    }
+
+    /// Its one action is sending files.
+    var isFilesOnly: Bool {
+        if case .filesOnly = kind { return true }
+        return false
     }
 
     var statusLine: LocalizedStringKey {
         if isLoginWindow { return "At the login window" }
         switch kind {
-        case .nearby: return "Nearby · Tap to add"
+        case .nearby: return "Tap to add"
+        case .filesOnly: return "Ready for files"
         case .saved, .trustedNearby:
             if isNearby { return "Ready" }
+            if canOpenDirectly { return "Saved address" }
             return canWake ? "Asleep · Tap to wake" : "Not seen nearby"
         }
     }
@@ -84,30 +167,9 @@ struct DeviceCardModel: Identifiable {
         default: return String(localized: "Last used \(lastUsed.formatted(.dateTime.month(.abbreviated).day()))")
         }
     }
-}
 
-struct DevicesPage: View {
-    @Bindable var session: ClientSession
-    @Bindable var onboarding: OnboardingStore
-    @State private var notSharingCard: DeviceCardModel?
-    @State private var showsAddress = false
-    @State private var showsScanner = false
-    @State private var openingID: String?
-    @State private var bloomID: String?
-    @State private var myDeviceKeys: Set<Data> = []
-    @State private var trustedByKey: [Data: TrustedDevice] = [:]
-    @State private var wakingID: String?
-    @State private var wakeMessage: String?
-    @State private var staleDevices: [TrustedDevice] = []
-    @State private var actionError: String?
-    @State private var confirmingForget: DeviceCardModel?
-    /// Live pictures of the person's own nearby devices (wire command 30).
-    @State private var previews = CardPreviews()
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.openURL) private var openURL
-
-    private var cards: [DeviceCardModel] {
+    /// Saved devices first, reachable and recent ones on top, then the rest nearby.
+    @MainActor static func all(in session: ClientSession, trust: DeviceTrust) -> [DeviceCardModel] {
         let nearby = session.discovery.hosts
         var result: [DeviceCardModel] = []
         var usedDiscovery = Set<String>()
@@ -118,113 +180,213 @@ struct DevicesPage: View {
                     || (host.publicKey != nil && $0.resolvedKey == host.publicKey)
             }
             if let match { usedDiscovery.insert(match.id) }
-            let resolvedIsMine = (host.publicKey.map { myDeviceKeys.contains($0) } ?? false)
+            let resolvedIsMine = (host.publicKey.map { trust.mine.contains($0) } ?? false)
                 || (match?.resolvedKind == .personal)
-            let displayName = match?.resolvedName ?? host.name
+            let device = host.publicKey.flatMap { trust.byKey[$0] }
+            let displayName = device?.nickname ?? match?.resolvedName ?? host.name
             result.append(DeviceCardModel(id: host.id.uuidString, name: displayName,
                                           kind: .saved(host, isMine: resolvedIsMine),
                                           isNearby: match != nil,
                                           isLoginWindow: match?.advertisement.isLoginWindow ?? false,
-                                          device: host.publicKey.flatMap { trustedByKey[$0] },
+                                          device: device,
                                           lastUsed: host.lastUsed))
         }
-        // The device you opened last comes first; the rest keep their order.
+        // Prefer a reachable device, then the most recently used one.
         result = result.enumerated().sorted { a, b in
+            if a.element.isNearby != b.element.isNearby { return a.element.isNearby }
             let left = a.element.lastUsed ?? .distantPast, right = b.element.lastUsed ?? .distantPast
             return left != right ? left > right : a.offset < b.offset
         }.map(\.element)
+        // One Mac saved by name and by address is one card while it is here. Out
+        // of reach the address may still open it, so then both stay.
+        var here = Set<Data>()
+        result.removeAll { card in
+            guard card.isNearby, case .saved(let host, _) = card.kind, let key = host.publicKey else { return false }
+            return !here.insert(key).inserted
+        }
         for host in nearby where !usedDiscovery.contains(host.id) {
-            result.append(DeviceCardModel(id: host.id, name: host.displayName,
+            let device = host.resolvedKey.flatMap { trust.byKey[$0] }
+            result.append(DeviceCardModel(id: host.id, name: device?.nickname ?? host.displayName,
                                           kind: host.paired ? .trustedNearby(host) : .nearby(host),
                                           isNearby: true, isLoginWindow: host.advertisement.isLoginWindow,
-                                          device: host.resolvedKey.flatMap { trustedByKey[$0] }))
+                                          device: device))
+        }
+        let shown = Set(result.compactMap(\.device?.publicKey))
+        for ready in PhoneDrop.center.nearby where !shown.contains(ready.key) {
+            result.append(DeviceCardModel(id: "drop." + ready.key.base64EncodedString(), name: ready.name, kind: .filesOnly,
+                                          isNearby: true, isLoginWindow: false, device: trust.byKey[ready.key]))
         }
         return result
     }
+
+    var symbol: String {
+        if isLoginWindow { return "lock.display" }
+        let lower = name.lowercased()
+        // A paired device says what it is; only the rest are guessed from the name.
+        switch device?.platform {
+        case .ios: return lower.contains("ipad") ? "ipad" : "iphone"
+        case .android: return lower.contains("tab") ? "ipad" : "iphone"
+        case .macOs, .windows, .linux:
+            let laptop = ["macbook", "laptop", "notebook", "thinkpad", "xps", "zenbook"].contains { lower.contains($0) }
+            return laptop ? "laptopcomputer" : "desktopcomputer"
+        default: break
+        }
+        if lower.contains("ipad") || lower.contains("tablet") || lower.contains("galaxy tab") || lower.contains("surface pro") {
+            return "ipad"
+        }
+        if lower.contains("iphone") || lower.contains("phone") || lower.contains("android") || lower.contains("galaxy")
+            || lower.contains("pixel") || lower.contains("redmi") || lower.contains("honor") || lower.contains("xiaomi") || lower.contains("oneplus") {
+            return "iphone"
+        }
+        if lower.contains("macbook") || lower.contains("laptop") || lower.contains("notebook")
+            || lower.contains("thinkpad") || lower.contains("xps") || lower.contains("zenbook") {
+            return "laptopcomputer"
+        }
+        return "desktopcomputer"
+    }
+}
+
+struct DevicesPage: View {
+    @Bindable var session: ClientSession
+    @Bindable var onboarding: OnboardingStore
+    @Binding var requestedID: String?
+    @State private var notSharingCard: DeviceCardModel?
+    @State private var adds = false
+    @State private var renaming: DeviceCardModel?
+    @State private var nickname = ""
+    @State private var accessCard: DeviceCardModel?
+    @State private var removing: DeviceCardModel?
+    @State private var openingID: String?
+    @State private var bloomID: String?
+    @State private var trust = DeviceTrust()
+    @State private var wakingID: String?
+    @State private var wakeMessage: String?
+    @State private var staleDevices: [TrustedDevice] = []
+    @State private var actionError: String?
+    /// Live pictures of the person's own nearby devices (wire command 30).
+    @State private var previews = CardPreviews()
+    @ObservedObject private var drop = PhoneDrop.center
+    @State private var dropTarget: DropDevice?
+    @State private var picksPhoto = false
+    @State private var pickedPhoto: PhotosPickerItem?
+    @State private var getsPhoto = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+
+    private var cards: [DeviceCardModel] { DeviceCardModel.all(in: session, trust: trust) }
 
     private var visibleStaleDevices: [TrustedDevice] {
         staleDevices.filter { !onboarding.isStaleDeviceSnoozed($0.publicKey) }
     }
 
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: sizeClass == .regular ? 240 : 220), spacing: 14)]
+        [GridItem(.adaptive(minimum: sizeClass == .regular ? 320 : 220), spacing: 14)]
     }
 
-    var body: some View {
+    // In three parts: as one expression it is too long for the compiler.
+    @ViewBuilder private var page: some View {
         let all = cards
         let knownMine = all.filter { $0.isKnown && $0.isMine }
         let knownSaved = all.filter { $0.isKnown && !$0.isMine }
         let nearbyCards = all.filter { !$0.isKnown }
+        let featured = all.first { $0.isKnown && $0.isNearby && !$0.isLoginWindow }
+            ?? knownMine.first ?? knownSaved.first
 
         Group {
             if all.isEmpty && visibleStaleDevices.isEmpty && session.tierMismatchNotice == nil
                 && session.discovery.localNetworkPermission != .denied {
-                EmptyDevicesView(status: session.discovery.status, onScan: { showsScanner = true })
+                EmptyDevicesView { adds = true }
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        bannersView(hasKnownDevices: !knownMine.isEmpty || !knownSaved.isEmpty)
+                        bannersView()
                         if all.isEmpty {
-                            EmptyDevicesView(status: session.discovery.status,
-                                             lookingIsOff: session.discovery.localNetworkPermission == .denied,
-                                             onScan: { showsScanner = true })
+                            EmptyDevicesView(canDiscover: session.discovery.localNetworkPermission != .denied) { adds = true }
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 24)
                         } else {
-                            section("My Devices", knownMine)
-                            section("Saved", knownSaved)
+                            section("My Devices", knownMine, featuredID: featured?.id)
+                            section("Saved", knownSaved, featuredID: featured?.id)
                             section("Nearby", nearbyCards)
+                            if !knownMine.isEmpty || !knownSaved.isEmpty { trustHint }
                         }
                     }
                     .padding()
                 }
+                .swipeActionsContainer()
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if session.isConnecting {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(session.deviceName).font(.headline).lineLimit(1)
+                        Text(session.status).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                    }
+                    Spacer()
+                    Button("Cancel", role: .cancel) { session.disconnect() }
+                }
+                .padding().glassEffect(.regular, in: .capsule).padding(.horizontal)
+            } else if getsPhoto {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text("Getting the photo…").font(.headline)
+                }
+                .padding().glassEffect(.regular, in: .capsule).padding(.horizontal)
+            }
+        }
+        .photosPicker(isPresented: $picksPhoto, selection: $pickedPhoto, matching: .images, preferredItemEncoding: .current)
+        .onChange(of: pickedPhoto) { sendPickedPhoto() }
         .navigationTitle("Devices")
         .toolbar {
-            if DeveloperMode.isOn {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Open by address", systemImage: "network") { showsAddress = true }
-                }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Add a device", systemImage: "plus") { adds = true }
+                    .accessibilityIdentifier("addDevice")
             }
-            if ScanSheet.isAvailable {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Scan to add", systemImage: "qrcode.viewfinder") { showsScanner = true }
-                        .accessibilityIdentifier("scanToAdd")
+        }
+        .sheet(isPresented: $adds) {
+            AddDeviceSheet(session: session, nearby: nearbyCards, add: open)
+        }
+        .sheet(item: $accessCard) { card in
+            NavigationStack {
+                if let key = card.device?.publicKey {
+                    DeviceAccessView(session: session, key: key)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) { Button("Done") { accessCard = nil } }
+                        }
                 }
             }
         }
-        .sheet(isPresented: $showsAddress) { AddressSheet(session: session) }
-        .fullScreenCover(isPresented: $showsScanner) {
-            ScanSheet { url in session.handleOpenUrl(url) }
+    }
+
+    private var pageWithAlerts: some View {
+        page
+        .alert("Rename on this device", isPresented: Binding(
+            get: { renaming != nil },
+            set: { if !$0 { renaming = nil } }
+        ), presenting: renaming) { card in
+            TextField("Nickname", text: $nickname)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { rename(card) }
+        } message: { _ in
+            Text("Only this device shows this nickname.")
+        }
+        .alert("Remove \(removing?.name ?? "")?", isPresented: Binding(
+            get: { removing != nil },
+            set: { if !$0 { removing = nil } }
+        ), presenting: removing) { card in
+            Button("Cancel", role: .cancel) {}
+            Button("Remove", role: .destructive) { remove(card) }
+        } message: { card in
+            Text(card.isMine ? "Removes it from all your devices" : "You'll need to add it again to open it.")
         }
         .alert(wakeMessage ?? "", isPresented: Binding(
             get: { wakeMessage != nil },
             set: { if !$0 { wakeMessage = nil } }
         )) {
             Button("OK", role: .cancel) {}
-        }
-        // Removing a device is a step back to pairing it again, so it asks
-        // first, the same as on This device.
-        .confirmationDialog(
-            "Remove \(confirmingForget?.name ?? "")?",
-            isPresented: Binding(
-                get: { confirmingForget != nil },
-                set: { if !$0 { confirmingForget = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: confirmingForget
-        ) { card in
-            Button("Remove", role: .destructive) {
-                if case .saved(let host, _) = card.kind {
-                    previews.forget(card.id)
-                    session.forgetHost(host)
-                }
-                confirmingForget = nil
-            }
-            Button("Cancel", role: .cancel) { confirmingForget = nil }
-        } message: { _ in
-            Text("To use it again, you'll pair it with a code.")
         }
         .alert("Couldn't update devices", isPresented: Binding(
             get: { actionError != nil },
@@ -247,9 +409,14 @@ struct DevicesPage: View {
         } message: { card in
             Text("\(card.name) isn't sharing right now. Turn on sharing on \(card.name) to connect.")
         }
+    }
+
+    var body: some View {
+        pageWithAlerts
         .onChange(of: session.isConnecting) { if !session.isConnecting { openingID = nil } }
         .onChange(of: session.pairedCount) { bloomID = openingID }
         .onChange(of: session.deviceRefreshToken) { reloadCoreState() }
+        .onChange(of: requestedID, initial: true) { openRequested() }
         .onChange(of: scenePhase) {
             if scenePhase == .active {
                 reloadCoreState()
@@ -268,7 +435,7 @@ struct DevicesPage: View {
     }
 
     @ViewBuilder
-    private func bannersView(hasKnownDevices: Bool) -> some View {
+    private func bannersView() -> some View {
         if let mismatch = session.tierMismatchNotice {
             NoticeBanner(
                 icon: "info.circle.fill",
@@ -307,7 +474,11 @@ struct DevicesPage: View {
             )
         }
 
-        if hasKnownDevices && !onboarding.hasSeenHint("first_devices_tiers") {
+    }
+
+    @ViewBuilder
+    private var trustHint: some View {
+        if session.tierMismatchNotice == nil && !onboarding.hasSeenHint("first_devices_tiers") {
             NoticeBanner(
                 icon: "lightbulb.fill",
                 tint: Color.oynaAccent,
@@ -319,13 +490,16 @@ struct DevicesPage: View {
     }
 
     @ViewBuilder
-    private func section(_ title: LocalizedStringKey, _ cards: [DeviceCardModel]) -> some View {
+    private func section(_ title: LocalizedStringKey, _ cards: [DeviceCardModel], featuredID: String? = nil) -> some View {
         if !cards.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Text(title).font(.headline).foregroundStyle(.secondary)
                 LazyVGrid(columns: columns, spacing: 16) {
                     ForEach(cards) { card in
                         DeviceCardView(card: card,
+                                       // A wide window has room for every known device's picture.
+                                       compact: sizeClass == .regular ? !card.isKnown : card.id != featuredID,
+                                       pictureHeight: sizeClass == .regular ? 200 : 144,
                                        opening: openingID == card.id && session.isConnecting,
                                        waking: wakingID == card.id,
                                        preview: previews.images[card.id],
@@ -333,19 +507,37 @@ struct DevicesPage: View {
                             open(card)
                         }
                         .contextMenu {
-                            Button(card.isKnown ? "Open" : "Add", systemImage: "play.rectangle") { open(card) }
-                            if card.canWake {
-                                Button("Wake", systemImage: "power") { wake(card) }
-                            }
-                            if case .saved = card.kind {
-                                Button("Remove", systemImage: "trash", role: .destructive) {
-                                    confirmingForget = card
-                                }
-                            }
+                            options(card)
                         } preview: {
                             DeviceCardView(card: card, opening: false, waking: false,
                                            preview: previews.images[card.id], bloom: 0) {}
                                 .frame(width: 300)
+                        }
+                        .overlay(alignment: .bottomTrailing) {
+                            if card.isKnown {
+                                Menu { options(card) } label: {
+                                    Image(systemName: "ellipsis")
+                                        .font(.body.weight(.semibold))
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                                .tint(.secondary)
+                                .padding(16)
+                                .accessibilityLabel("Options for \(card.name)")
+                                .accessibilityIdentifier("deviceOptions")
+                            }
+                        }
+                        // Last, so ⋯ slides with its card.
+                        .swipeActions(edge: .leading) {
+                            if card.isKnown { sendActions(card).tint(Color.oynaAccent) }
+                        }
+                        // Removing asks first, so the card must not leave with the swipe.
+                        .swipeActions(allowsFullSwipe: false) {
+                            if card.isKnown {
+                                Button("Remove", systemImage: "trash") { removing = card }.tint(.red)
+                                if card.device != nil { renameAction(card).tint(.gray) }
+                            }
                         }
                     }
                 }
@@ -353,9 +545,82 @@ struct DevicesPage: View {
         }
     }
 
+    /// The same list behind ⋯ and touch and hold, in the shared order (§4).
+    @ViewBuilder
+    private func options(_ card: DeviceCardModel) -> some View {
+        if !card.isFilesOnly {
+            Button(card.isKnown ? "Open" : "Add", systemImage: card.isKnown ? "play.rectangle" : "plus") { open(card) }
+        }
+        if card.canWake {
+            Button("Wake", systemImage: "power") { wake(card) }
+        }
+        if card.isKnown {
+            sendActions(card)
+            if card.device != nil {
+                renameAction(card)
+                Button("Access", systemImage: "slider.horizontal.3") { accessCard = card }
+            }
+            Button("Remove", systemImage: "trash", role: .destructive) { removing = card }
+        }
+    }
+
+    /// Also behind a swipe to the right.
+    @ViewBuilder
+    private func sendActions(_ card: DeviceCardModel) -> some View {
+        if let ready = dropDevice(card) {
+            Button("Send files", systemImage: "square.and.arrow.up") { pickPhoto(for: ready) }
+        } else if card.isNearby || card.canOpenDirectly {
+            Button("Send files", systemImage: "square.and.arrow.up") {
+                guard !session.isConnecting, wakingID == nil else { return }
+                startOpening(card)
+                // Opening clears it, so it is set last.
+                session.filesAfterOpening = true
+            }
+        }
+        if let ready = drop.ready.first(where: { $0.key == card.device?.publicKey }) {
+            Button("Show my screen here", systemImage: "rectangle.on.rectangle") { ScreenShare.shared.show(on: ready) }
+        }
+    }
+
+    private func renameAction(_ card: DeviceCardModel) -> some View {
+        Button("Rename", systemImage: "pencil") {
+            nickname = card.device?.nickname ?? ""
+            renaming = card
+        }
+    }
+
+    private func rename(_ card: DeviceCardModel) {
+        guard let key = card.device?.publicKey else { return }
+        do { try session.rename(key, to: nickname) }
+        catch { actionError = String(localized: "That nickname couldn't be saved. Try again.") }
+    }
+
+    private func remove(_ card: DeviceCardModel) {
+        previews.forget(card.id)
+        Task {
+            do {
+                if let device = card.device { try await session.removeDevice(device) }
+                // An address that was never paired has no device record.
+                if case .saved(let host, _) = card.kind, session.library.hosts.contains(where: { $0.id == host.id }) {
+                    session.forgetHost(host)
+                }
+            } catch {
+                actionError = String(localized: "That device couldn't be removed. Try again.")
+            }
+        }
+    }
+
     /// One primary action per card: open a known device, add a nearby one.
     private func open(_ card: DeviceCardModel) {
         guard !session.isConnecting, wakingID == nil else { return }
+        if card.isFilesOnly {
+            if let ready = dropDevice(card) { pickPhoto(for: ready) }
+            return
+        }
+        if card.canOpenDirectly {
+            startOpening(card)
+            return
+        }
         if card.canWake {
             wake(card)
             return
@@ -380,6 +645,35 @@ struct DevicesPage: View {
         case .nearby(let host):
             session.selectDiscovered(host)
             session.pair()
+        case .filesOnly: break
+        }
+    }
+
+    // MARK: Drop
+
+    private func dropDevice(_ card: DeviceCardModel) -> DropDevice? {
+        drop.nearby.first { $0.key == card.device?.publicKey }
+    }
+
+    private func pickPhoto(for device: DropDevice) {
+        dropTarget = device
+        pickedPhoto = nil
+        picksPhoto = true
+    }
+
+    private func sendPickedPhoto() {
+        guard let item = pickedPhoto, let device = dropTarget else { return }
+        // A photo that is only in iCloud has to come down first.
+        getsPhoto = true
+        Task {
+            let photo = try? await item.loadTransferable(type: PickedPhoto.self)
+            getsPhoto = false
+            pickedPhoto = nil
+            guard let photo else {
+                actionError = String(localized: "That photo couldn't be opened. Try another one.")
+                return
+            }
+            drop.send(photo.file, to: device)
         }
     }
 
@@ -413,11 +707,15 @@ struct DevicesPage: View {
     }
 
     private func reloadCoreState() {
-        let all = (try? CoreDevice.shared.core.trustedDevices()) ?? []
-        trustedByKey = Dictionary(all.map { ($0.publicKey, $0) }, uniquingKeysWith: { first, _ in first })
-        let my = (try? CoreDevice.shared.myDevices()) ?? []
-        myDeviceKeys = Set(my.map(\.publicKey))
+        trust = .load()
         staleDevices = (try? CoreDevice.shared.staleMyDevices()) ?? []
+    }
+
+    /// Opens the device a link or a widget asked for.
+    private func openRequested() {
+        guard let id = requestedID else { return }
+        requestedID = nil
+        if let card = cards.first(where: { (card: DeviceCardModel) -> Bool in card.id == id }) { open(card) }
     }
 
     private func removeStaleDevices(_ devices: [TrustedDevice]) {
@@ -515,6 +813,8 @@ struct DeviceCardView: View {
     /// The device symbol grows with the person's text size, within reason.
     @ScaledMetric(relativeTo: .largeTitle) private var symbolSize: CGFloat = 40
     let card: DeviceCardModel
+    var compact = false
+    var pictureHeight: CGFloat = 144
     let opening: Bool
     var waking: Bool = false
     /// The last still picture of this device's screen, for the person's own devices.
@@ -529,79 +829,70 @@ struct DeviceCardView: View {
 
     var body: some View {
         Button(action: action) {
-            ZStack(alignment: .bottomLeading) {
-                LinearGradient(colors: [Color.oynaAccent.opacity(card.isKnown ? 0.55 : 0.18),
-                                        Color.oynaAccent.opacity(card.isKnown ? 0.2 : 0.06)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            VStack(spacing: 0) {
+                if !compact {
+                    ZStack {
+                        RadialGradient(colors: [.oynaAccent.opacity(0.32), .oynaAccent.opacity(0.06)],
+                                       center: .center, startRadius: 8, endRadius: 200)
+                        if opening || waking {
+                            ProgressView().controlSize(.large)
+                        } else {
+                            deviceIcon.font(.system(size: min(symbolSize * 1.6, 80), weight: .light))
+                        }
+                    }
+                    .frame(height: pictureHeight)
                     .overlay {
-                        if let preview {
-                            Image(uiImage: preview)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .transition(.opacity)
+                        if let preview, !opening, !waking {
+                            Image(uiImage: preview).resizable().scaledToFit()
                                 .accessibilityHidden(true)
                         }
                     }
-                    .overlay(alignment: .center) {
+                    .clipped()
+                }
+                HStack(spacing: 12) {
+                    if compact {
                         ZStack {
-                            if preview == nil {
-                                Image(systemName: deviceSymbol(name: card.name, platform: card.device?.platform,
-                                                               isLoginWindow: card.isLoginWindow))
-                                    .font(.system(size: min(symbolSize, 64), weight: .light))
-                                    // On a new device's pale card, white would vanish in light mode.
-                                    .foregroundStyle(card.isKnown ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(Color.oynaAccent))
-                            }
-                            if opening || waking {
-                                ProgressView()
-                                    .padding(14)
-                                    .glassEffect(.regular, in: .circle)
-                            }
+                            if opening || waking { ProgressView() }
+                            else { deviceIcon.font(.title2) }
                         }
-                        .offset(y: -16)
+                        .frame(width: 44, height: 44)
+                        // The boxes keep their size, so the symbols stop growing here.
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .background(Color.oynaAccent.opacity(0.1), in: .rect(cornerRadius: 13))
                     }
-                    // Only the picture fades for one of your devices that's away;
-                    // the name plate below keeps full contrast.
-                    .opacity(card.isKnown && !card.isNearby ? 0.6 : 1)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text(card.name).font(.headline).lineLimit(1)
-                        Spacer(minLength: 0)
-                        if !card.isKnown {
-                            Text("Nearby")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7).padding(.vertical, 3)
-                                .background(.secondary.opacity(0.2), in: .capsule)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(card.name).font(.headline).lineLimit(2)
+                        HStack(spacing: 6) {
+                            Circle().fill(statusDotColor).frame(width: 7, height: 7)
+                            statusText.font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(statusDotColor)
-                            .frame(width: 7, height: 7)
-                            .accessibilityHidden(true)
-                        statusText
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                    Spacer(minLength: 0)
+                    if card.isKnown {
+                        // The options button sits here, on top of the card.
+                        Color.clear.frame(width: 44, height: 44)
+                    } else {
+                        Image(systemName: "plus")
+                            .font(.body.weight(.semibold)).foregroundStyle(Color.oynaAccent)
+                            .frame(width: 36, height: 36)
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                            .background(Color.oynaAccent.opacity(0.12), in: .circle)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .glassEffect(.regular, in: .rect(cornerRadius: 12))
-                .padding(8)
+                .padding(16)
             }
-            .aspectRatio(16 / 11, contentMode: .fit)
+            .background(Color.oynaSurface, in: .rect(cornerRadius: 20))
             .clipShape(.rect(cornerRadius: 20))
             .overlay {
                 RoundedRectangle(cornerRadius: 20)
-                    .strokeBorder(card.isKnown ? Color.primary.opacity(0.06) : Color.secondary.opacity(0.5),
-                                  style: StrokeStyle(lineWidth: 1, dash: card.isKnown ? [] : [5, 4]))
+                    .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 20)
                     .strokeBorder(Color.oynaAccent, lineWidth: 3)
                     .opacity(bloomRing)
             }
+            .opacity(card.isKnown && !card.isNearby && !card.canOpenDirectly ? 0.9 : 1)
         }
         .scaleEffect(bloomScale)
         .onChange(of: bloom) { playBloom() }
@@ -612,6 +903,11 @@ struct DeviceCardView: View {
         .accessibilityHint(card.isKnown ? Text("Opens this device") : Text("Adds this device after you compare a code"))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier(card.isKnown ? "connectButton" : "nearbyDevice")
+    }
+
+    private var deviceIcon: some View {
+        Image(systemName: card.symbol)
+            .foregroundStyle(Color.oynaAccent)
     }
 
     private var statusText: Text {
@@ -625,32 +921,6 @@ struct DeviceCardView: View {
         if card.isLoginWindow { return .orange }
         if !card.isKnown { return Color.oynaAccent }
         return card.isNearby ? .green : .secondary
-    }
-
-    private func deviceSymbol(name: String, platform: Platform?, isLoginWindow: Bool) -> String {
-        if isLoginWindow { return "lock.display" }
-        let lower = name.lowercased()
-        // A paired device says what it is; only the rest are guessed from the name.
-        switch platform {
-        case .ios: return lower.contains("ipad") ? "ipad" : "iphone"
-        case .android: return lower.contains("tab") ? "ipad" : "iphone"
-        case .macOs, .windows, .linux:
-            let laptop = ["macbook", "laptop", "notebook", "thinkpad", "xps", "zenbook"].contains { lower.contains($0) }
-            return laptop ? "laptopcomputer" : "desktopcomputer"
-        default: break
-        }
-        if lower.contains("ipad") || lower.contains("tablet") || lower.contains("galaxy tab") || lower.contains("surface pro") {
-            return "ipad"
-        }
-        if lower.contains("iphone") || lower.contains("phone") || lower.contains("android") || lower.contains("galaxy")
-            || lower.contains("pixel") || lower.contains("redmi") || lower.contains("honor") || lower.contains("xiaomi") || lower.contains("oneplus") {
-            return "iphone"
-        }
-        if lower.contains("macbook") || lower.contains("laptop") || lower.contains("notebook")
-            || lower.contains("thinkpad") || lower.contains("xps") || lower.contains("zenbook") {
-            return "laptopcomputer"
-        }
-        return "desktopcomputer"
     }
 
     /// F2 step 3: the card blooms as the device becomes one of yours.
@@ -677,11 +947,8 @@ struct CardPressStyle: ButtonStyle {
 
 /// No devices yet: say what to do and keep watching (F1 step 2).
 struct EmptyDevicesView: View {
-    let status: String
-    /// Local Network is off: nothing can show up, so don't pretend to look.
-    var lookingIsOff = false
-    /// Opens the camera to scan the code the other device shows.
-    var onScan: (() -> Void)? = nil
+    var canDiscover = true
+    let add: () -> Void
 
     var body: some View {
         ContentUnavailableView {
@@ -691,23 +958,16 @@ struct EmptyDevicesView: View {
                 OynaMarkView(size: 64)
             }
         } description: {
-            Text("Both devices need to be on the same Wi-Fi. It will appear here by itself.")
+            if canDiscover { Text("Both devices need to be on the same Wi-Fi. It will appear here by itself.") }
         } actions: {
             VStack(spacing: 14) {
-                if let onScan, ScanSheet.isAvailable {
-                    Button(action: onScan) {
-                        Label("Scan code to add", systemImage: "qrcode.viewfinder")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.oynaAccent)
-                    .controlSize(.large)
-                }
-                if !lookingIsOff {
+                Button("Add a device", systemImage: "plus", action: add)
+                    .buttonStyle(.glassProminent).controlSize(.large)
+                if canDiscover {
                     HStack(spacing: 8) {
-                        ProgressView()
-                        Text("Looking nearby…").foregroundStyle(.secondary)
+                        ProgressView().controlSize(.small)
+                        Text("Looking nearby…").font(.footnote).foregroundStyle(.secondary)
                     }
-                    .accessibilityElement(children: .combine)
                 }
             }
         }
@@ -725,10 +985,8 @@ struct ThisDevicePage: View {
     @State private var savedDevices: [TrustedDevice] = []
     @State private var staleDevices: [TrustedDevice] = []
     @State private var loadError: String?
-    @State private var editingDevice: TrustedDevice?
-    @State private var nicknameDraft = ""
-    @State private var confirmingRemoveMine: TrustedDevice?
-    @State private var confirmingRemoveSaved: TrustedDevice?
+    @ObservedObject private var drop = PhoneDrop.center
+    @ObservedObject private var share = ScreenShare.shared
 
     private var visibleStaleDevices: [TrustedDevice] {
         staleDevices.filter { !onboarding.isStaleDeviceSnoozed($0.publicKey) }
@@ -738,15 +996,44 @@ struct ThisDevicePage: View {
         Form {
             Section {
                 VStack(spacing: 12) {
-                    OynaMarkView(size: 56)
+                    Image(systemName: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")
+                        .font(.system(size: 46, weight: .medium))
+                        .foregroundStyle(Color.oynaAccent)
+                        .accessibilityHidden(true)
                     Text(session.myDeviceName).font(OynaFont.title2)
-                    Text("Your other devices can't open this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"). Apple doesn't allow other devices to control it.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
+            }
+
+            Section {
+                Toggle(isOn: Binding(get: { share.isOn }, set: { on in
+                    if on { Task { await share.start() } } else { share.stop() }
+                })) {
+                    Text("Share this screen")
+                    Text(share.isOn ? "Shared. Your devices can see this screen." : "Not shared. Your devices can't see this screen.")
+                }
+                .accessibilityIdentifier("shareScreen")
+            } footer: {
+                Text("Your devices can only watch. Apple doesn't allow other devices to control this one.")
+            }
+
+            if let watchers = share.watchers {
+                Section("Watching now") {
+                    if watchers.isEmpty { Text("No one").foregroundStyle(.secondary) }
+                    ForEach(Array(watchers.enumerated()), id: \.offset) { Text($0.element) }
+                    Button("Stop", role: .destructive) { share.stop() }
+                }
+            }
+
+            Section {
+                Picker("Receiving", selection: $drop.receives) {
+                    Text("My Devices and Saved").tag(true)
+                    Text("Off").tag(false)
+                }
+                .accessibilityIdentifier("receiving")
+            } footer: {
+                Text("Files arrive while Oyna is open. My Devices send without asking.")
             }
 
             let stale = visibleStaleDevices
@@ -780,34 +1067,7 @@ struct ThisDevicePage: View {
                     Text("Devices in My Devices appear here.")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(myDevices, id: \.publicKey) { device in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(device.displayName.isEmpty ? String(localized: "Unnamed device") : device.displayName)
-                            .font(.headline)
-                        Text(deviceSubtitle(device))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        HStack(spacing: 12) {
-                            Button("Rename on this device") {
-                                editingDevice = device
-                                nicknameDraft = device.nickname ?? ""
-                            }
-                            .buttonStyle(.borderless)
-                            .font(.caption)
-                            Spacer()
-                            Button("Remove", role: .destructive) {
-                                confirmingRemoveMine = device
-                            }
-                            .buttonStyle(.borderless)
-                            .font(.caption)
-                        }
-                        .padding(.top, 4)
-                    }
-                    .padding(.vertical, 4)
-                    .swipeActions {
-                        Button("Remove", role: .destructive) { confirmingRemoveMine = device }
-                    }
-                }
+                ForEach(myDevices, id: \.publicKey, content: row)
             } header: {
                 Text("My Devices")
             } footer: {
@@ -819,18 +1079,7 @@ struct ThisDevicePage: View {
                     Text("Saved devices appear here.")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(savedDevices, id: \.publicKey) { device in
-                    SavedDeviceRow(
-                        device: device,
-                        subtitle: deviceSubtitle(device),
-                        onPromoteToMine: { promoteToMine(device) },
-                        onRename: {
-                            editingDevice = device
-                            nicknameDraft = device.nickname ?? ""
-                        },
-                        onRemove: { confirmingRemoveSaved = device }
-                    )
-                }
+                ForEach(savedDevices, id: \.publicKey, content: row)
             } header: {
                 Text("Saved")
             } footer: {
@@ -840,56 +1089,19 @@ struct ThisDevicePage: View {
         .navigationTitle(UIDevice.current.userInterfaceIdiom == .pad ? "This iPad" : "This iPhone")
         .task { load() }
         .onChange(of: session.deviceRefreshToken) { load() }
-        .alert("Rename on this device", isPresented: Binding(
-            get: { editingDevice != nil },
-            set: { if !$0 { editingDevice = nil } }
-        )) {
-            TextField("Nickname", text: $nicknameDraft)
-            Button("Cancel", role: .cancel) { editingDevice = nil }
-            Button("Save") {
-                if let device = editingDevice {
-                    saveNickname(device, nickname: nicknameDraft)
-                }
-                editingDevice = nil
+    }
+
+    /// A device and what it may use; a tap opens its name, access and Remove.
+    private func row(_ device: TrustedDevice) -> some View {
+        NavigationLink {
+            DeviceAccessView(session: session, key: device.publicKey)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(device.displayName.isEmpty ? String(localized: "Unnamed device") : device.displayName)
+                    .font(.headline)
+                Text(deviceSubtitle(device)).font(.caption).foregroundStyle(.secondary)
             }
-        } message: {
-            Text("Only this device shows this nickname.")
-        }
-        .confirmationDialog(
-            "Remove \(confirmingRemoveSaved?.displayName ?? "")?",
-            isPresented: Binding(
-                get: { confirmingRemoveSaved != nil },
-                set: { if !$0 { confirmingRemoveSaved = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Remove", role: .destructive) {
-                if let device = confirmingRemoveSaved {
-                    removeSaved(device)
-                }
-                confirmingRemoveSaved = nil
-            }
-            Button("Cancel", role: .cancel) { confirmingRemoveSaved = nil }
-        } message: {
-            Text("To use it again, you'll pair it with a code.")
-        }
-        .confirmationDialog(
-            "Remove \(confirmingRemoveMine?.displayName ?? "")?",
-            isPresented: Binding(
-                get: { confirmingRemoveMine != nil },
-                set: { if !$0 { confirmingRemoveMine = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Remove", role: .destructive) {
-                if let device = confirmingRemoveMine {
-                    revoke(device)
-                }
-                confirmingRemoveMine = nil
-            }
-            Button("Cancel", role: .cancel) { confirmingRemoveMine = nil }
-        } message: {
-            Text("Removes it from all your devices")
+            .padding(.vertical, 4)
         }
     }
 
@@ -903,10 +1115,13 @@ struct ThisDevicePage: View {
         case .ios: platformLabel = "iOS"
         case .unknown: platformLabel = String(localized: "Device")
         }
+        var parts = [platformLabel]
         if let nick = device.nickname, !nick.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, nick != device.name {
-            return "\(platformLabel) · \(device.name)"
+            parts.append(device.name)
         }
-        return platformLabel
+        if device.permissions.clipboard { parts.append(String(localized: "Clipboard")) }
+        if device.permissions.files { parts.append(String(localized: "Files")) }
+        return parts.joined(separator: " · ")
     }
 
     private func load() {
@@ -917,61 +1132,6 @@ struct ThisDevicePage: View {
             loadError = nil
         } catch {
             loadError = String(localized: "The device list couldn't be read.")
-        }
-    }
-
-    private func promoteToMine(_ device: TrustedDevice) {
-        let key = device.publicKey
-        Task {
-            do {
-                _ = try await Task.detached {
-                    try CoreDevice.shared.promoteToMine(key)
-                }.value
-                session.refreshDeviceState()
-                loadError = nil
-            } catch {
-                loadError = String(localized: "That device couldn't be added to My Devices. Try again.")
-            }
-            load()
-        }
-    }
-
-    private func saveNickname(_ device: TrustedDevice, nickname: String) {
-        let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            try CoreDevice.shared.setDeviceNickname(device.publicKey, nickname: trimmed.isEmpty ? nil : trimmed)
-            session.refreshDeviceState()
-            loadError = nil
-        } catch {
-            loadError = String(localized: "That nickname couldn't be saved. Try again.")
-        }
-        load()
-    }
-
-    private func removeSaved(_ device: TrustedDevice) {
-        do {
-            try CoreDevice.shared.removeSavedDevice(device.publicKey)
-            session.refreshDeviceState()
-            loadError = nil
-        } catch {
-            loadError = String(localized: "That device couldn't be removed. Try again.")
-        }
-        load()
-    }
-
-    private func revoke(_ device: TrustedDevice) {
-        let key = device.publicKey
-        Task {
-            do {
-                _ = try await Task.detached {
-                    try CoreDevice.shared.revoke(key)
-                }.value
-                session.refreshDeviceState()
-                loadError = nil
-            } catch {
-                loadError = String(localized: "That device couldn't be removed. Try again.")
-            }
-            load()
         }
     }
 
@@ -994,47 +1154,6 @@ struct ThisDevicePage: View {
     }
 }
 
-private struct SavedDeviceRow: View {
-    let device: TrustedDevice
-    let subtitle: String
-    let onPromoteToMine: () -> Void
-    let onRename: () -> Void
-    let onRemove: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(device.displayName.isEmpty ? String(localized: "Unnamed device") : device.displayName)
-                    .font(.headline)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-
-            VStack(alignment: .leading, spacing: 8) {
-                Button("Make it my device", action: onPromoteToMine)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                HStack(spacing: 12) {
-                    Button("Rename on this device", action: onRename)
-                        .buttonStyle(.borderless)
-                        .font(.caption)
-                    Spacer()
-                    Button("Remove", role: .destructive, action: onRemove)
-                        .buttonStyle(.borderless)
-                        .font(.caption)
-                }
-            }
-            .padding(.top, 2)
-        }
-        .padding(.vertical, 6)
-        .swipeActions {
-            Button("Remove", role: .destructive, action: onRemove)
-        }
-    }
-}
-
 // MARK: - Settings
 
 /// Settings (§4): rare choices only. It is the third tab; `isTab` false keeps
@@ -1053,13 +1172,18 @@ struct SettingsSheet: View {
     @State private var deviceNameDraft = ""
     @State private var nameError: String?
     @State private var nameSaved = false
+    @State private var asksForget = false
+    @State private var forgetError: String?
     @State private var selectedLanguage = UserDefaults.standard.string(forKey: "oyna.language") ?? ""
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("This device") {
+                Section("General") {
                     HStack {
+                        Image(systemName: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")
+                            .foregroundStyle(Color.oynaAccent)
+                            .accessibilityHidden(true)
                         TextField("Device name", text: $deviceNameDraft)
                             .textInputAutocapitalization(.words)
                             .autocorrectionDisabled()
@@ -1104,27 +1228,41 @@ struct SettingsSheet: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Section("How touch works") {
-                    Text("Tap to click, drag to move with the left button held, and hold then release to right-click. Slide two fingers to scroll. Pinch to zoom. Tap with three fingers to show the controls.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                Section("Controllers") {
+                Section("In a session") {
+                    NavigationLink {
+                        List { GestureGuideRows(trackpadMode: session.trackpadMode) }
+                            .navigationTitle("Gestures")
+                    } label: {
+                        Label("Gestures", systemImage: "hand.tap")
+                    }
                     Toggle("On-screen gamepad", isOn: $touchPadOn)
                     Picker("Right side", selection: $rightSide) {
                         Text("Right stick").tag(RightSideModeFfi.rightStick)
                         Text("Mouse look").tag(RightSideModeFfi.relativeMouse)
                     }
                     Toggle("Larger controls", isOn: $largerControls)
-                    Text("The gamepad appears over the picture when no controller is connected. Mouse look turns the right half into a pointer, for games that aim with the mouse. Larger controls draws every control half again as big without moving it.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    if touchPadOn {
+                        Text("The gamepad appears when no controller is connected. Choose Larger controls to increase the size by 50%.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Section("Privacy") {
+                    NavigationLink {
+                        StoredDataView()
+                    } label: {
+                        Label("What Oyna stores", systemImage: "internaldrive")
+                    }
+                    Button("Forget everything…", role: .destructive) { asksForget = true }
+                        .accessibilityIdentifier("forgetEverything")
                 }
                 Section("Help") {
-                    NavigationLink("Get to know Oyna") {
+                    NavigationLink {
                         GetToKnowOynaView()
+                    } label: {
+                        Label("Get to know Oyna", systemImage: "book")
                     }
-                    Button("Show the welcome tour again") {
+                    Button("Show the welcome tour again", systemImage: "arrow.counterclockwise") {
                         dismiss()
                         onboarding.replayOnboarding()
                     }
@@ -1158,12 +1296,28 @@ struct SettingsSheet: View {
                 }
             }
             .onAppear { deviceNameDraft = session.myDeviceName }
+            .alert("Forget everything on this device?", isPresented: $asksForget) {
+                Button("Cancel", role: .cancel) {}
+                Button("Forget everything", role: .destructive) { forgetEverything() }
+            } message: {
+                Text("This deletes this device's Oyna name and keys, every device you added and all settings. Your other devices keep this one in their list until you remove it there.")
+            }
+            .alert("Some of it couldn't be deleted. Try again.", isPresented: Binding(
+                get: { forgetError != nil },
+                set: { if !$0 { forgetError = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(forgetError ?? "")
+            }
             .onChange(of: touchPadOn) { TouchPadSetting.isOn = touchPadOn }
             .onChange(of: rightSide) { TouchPadLayoutStore.rightSide = rightSide }
             .onChange(of: largerControls) {
                 TouchPadLayoutStore.scale = largerControls ? 150 : 100
                 session.applyTouchScale()
             }
+            .scrollDismissesKeyboard(.interactively)
+            .tint(Color.oynaAccent)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(isTab ? .large : .inline)
             .toolbar {
@@ -1171,6 +1325,14 @@ struct SettingsSheet: View {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 }
             }
+        }
+    }
+
+    private func forgetEverything() {
+        Task {
+            guard await StoredData.unlock() else { return }
+            do { try session.forgetEverything() }
+            catch { forgetError = error.localizedDescription }
         }
     }
 
@@ -1192,50 +1354,6 @@ struct SettingsSheet: View {
 
     private var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-    }
-}
-
-/// Developer path (N6): open a device discovery cannot see.
-struct AddressSheet: View {
-    @Bindable var session: ClientSession
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                TextField("Remote address", text: $session.settings.host)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                    .accessibilityIdentifier("hostAddress")
-                    .onChange(of: session.settings.host) {
-                        if session.settings.host != session.settings.serviceName { session.settings.serviceName = nil }
-                    }
-                TextField("Port", value: $session.settings.port, format: .number.grouping(.never))
-                    .keyboardType(.numberPad)
-                TextField("Long code from an older host", text: $session.pairingCode)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .accessibilityIdentifier("pairingCode")
-                Button("Pair with this host", systemImage: "person.badge.key") {
-                    dismiss()
-                    session.pair()
-                }
-                .accessibilityIdentifier("pairDeviceButton")
-                Button("Connect", systemImage: "play.fill") {
-                    dismiss()
-                    session.connect()
-                }
-                .disabled(!session.settings.isValid)
-                .accessibilityIdentifier("addressConnectButton")
-            }
-            .navigationTitle("Open by address")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            }
-            .onAppear { session.newHost() }
-        }
     }
 }
 

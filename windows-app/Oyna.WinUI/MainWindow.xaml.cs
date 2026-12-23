@@ -12,14 +12,13 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.Graphics;
 using Windows.Storage.Pickers;
 using Windows.UI.ViewManagement;
 
 namespace Oyna.WinUI;
 
 /// <summary>
-/// Devices and This PC, plus Settings (native-experience.md §4). Sessions
+/// Devices, This PC and Settings (native-experience.md §4). Sessions
 /// open in their own <see cref="SessionWindow"/>; adding a device opens a
 /// <see cref="PairingSheet"/> (MainWindow.Sheets.cs).
 /// </summary>
@@ -57,7 +56,6 @@ public sealed partial class MainWindow : Window
     private bool _updatingSettingsCombos;
     private List<string> _staleMyDeviceKeys = [];
     private string? _activeBannerId;
-    private string _quickFilterQuery = string.Empty;
     private readonly HashSet<string> _animatedCards = new(StringComparer.Ordinal);
     /// Pads refused as of the last status read, so the driver prompt fires once
     /// per refusal rather than on every tick (Phase 3 plan 04 M4).
@@ -87,7 +85,7 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         AppTitleText.Text = Title;
-        AppWindow.Resize(new SizeInt32(960, 680));
+        WindowLayout.SetInitialSize(this, 960, 680);
         YoursGrid.ItemsSource = _yours;
         SavedGrid.ItemsSource = _saved;
         NearbyGrid.ItemsSource = _nearby;
@@ -132,9 +130,12 @@ public sealed partial class MainWindow : Window
         TrayIcon.Install(
             ShowFromTray,
             Quit,
+            OpenSettingsFromTray,
+            ToggleSharing,
+            WatchingText,
             ToggleHostPause,
             IsHostPaused,
-            RecentDeviceNames,
+            () => _yours.Select(card => card.Name).ToList(),
             OpenFromTray);
         BindBannerVisibility(StaleMyDevicesBanner, PermissionBanner, ShareFirewallBanner, HintOrWhatsNewBanner, DevicesInfo);
         try
@@ -163,7 +164,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    internal void ApplyOnboardingResult(string role, bool startDiscovery)
+    internal void ApplyOnboardingResult(bool startDiscovery)
     {
         App.RefreshDeviceName();
         Title = string.IsNullOrWhiteSpace(App.InstanceId) ? "Oyna" : $"Oyna ({App.DeviceName})";
@@ -178,11 +179,6 @@ public sealed partial class MainWindow : Window
             ShowPlace(DevicesNav);
             StartWatching();
         }
-        else if (string.Equals(role, "share", StringComparison.Ordinal))
-        {
-            Nav.SelectedItem = ThisPcNav;
-            ShowPlace(ThisPcNav);
-        }
     }
 
     private void SyncSettingsCombos()
@@ -190,15 +186,6 @@ public sealed partial class MainWindow : Window
         _updatingSettingsCombos = true;
         try
         {
-            var role = App.Onboarding.Role;
-            foreach (var item in SettingsRoleCombo.Items.OfType<ComboBoxItem>())
-            {
-                if (string.Equals(item.Tag as string, role, StringComparison.Ordinal))
-                {
-                    SettingsRoleCombo.SelectedItem = item;
-                    break;
-                }
-            }
             var lang = Strings.Language;
             foreach (var item in SettingsLanguageCombo.Items.OfType<ComboBoxItem>())
             {
@@ -226,14 +213,20 @@ public sealed partial class MainWindow : Window
         SavedDevicesListHeader.Text = Strings.Get("devices.saved");
         StaleKeepButton.Content = Strings.Get("devices.keep");
         StaleRemoveButton.Content = Strings.Get("devices.remove");
-        QuickFilterBox.PlaceholderText = Strings.Get("devices.search_placeholder");
-        QuickQrPairText.Text = Strings.Get("devices.qr_pair");
-        EmptyQrPairText.Text = Strings.Get("devices.qr_pair");
+        AddDeviceText.Text = Strings.Get("add.title");
+        AutomationProperties.SetName(AddDeviceButton, Strings.Get("add.title"));
+        EmptyAddButton.Content = Strings.Get("add.title");
+        SettingsGeneralHeader.Text = Strings.Get("settings.general");
+        SettingsSessionHeader.Text = Strings.Get("settings.in_session");
+        SettingsStartupHeader.Text = Strings.Get("settings.startup");
+        StartupText.Text = Strings.Get("settings.startup_body");
+        SettingsPrivacyHeader.Text = Strings.Get("settings.privacy");
+        StoredDataButton.Content = Strings.Get("stored.title");
+        ForgetEverythingButton.Content = Strings.Get("stored.forget_button");
 
         DeviceNameLabel.Text = Strings.Get("settings.device_name");
         DeviceNameHintText.Text = Strings.Get("settings.device_name_hint");
         SaveDeviceNameButton.Content = Strings.Get("settings.save");
-        SettingsRoleCombo.Header = Strings.Get("settings.role");
         SettingsLanguageCombo.Header = Strings.Get("settings.language");
         GetToKnowButton.Content = Strings.Get("settings.get_to_know");
         ShowTourAgainButton.Content = Strings.Get("settings.show_tour");
@@ -538,13 +531,36 @@ public sealed partial class MainWindow : Window
         StartWatching();
     }
 
-    /// <summary>Devices opened before, the last used first, for the tray menu.</summary>
-    private IReadOnlyList<string> RecentDeviceNames() =>
-        _memory.Devices
-            .Where(device => device.LastUsedUnix > 0)
-            .OrderByDescending(device => device.LastUsedUnix)
-            .Select(device => device.Name)
-            .ToList();
+    private void OpenSettingsFromTray()
+    {
+        ShowFromTray();
+        Nav.SelectedItem = SettingsNav;
+    }
+
+    /// The tray's share switch, and its Stop while someone watches.
+    private void ToggleSharing()
+    {
+        if (!_shareBusy)
+        {
+            ShareToggle.IsOn = !ShareToggle.IsOn;
+        }
+    }
+
+    /// <summary>"Anna's iPhone is watching", or null when nobody is.</summary>
+    private string? WatchingText()
+    {
+        if (_host == IntPtr.Zero || Native.oyna_host_status(_host, out var status) != 0 || status.Viewers == 0)
+        {
+            return null;
+        }
+        var name = ReadViewerName();
+        return status.Viewers switch
+        {
+            1 when name.Length > 0 => Strings.Format("banner.viewer_named", name),
+            1 => Strings.Get("banner.viewer_one"),
+            _ => Strings.Format("banner.viewers_many", status.Viewers),
+        };
+    }
 
     /// <summary>A device picked in the tray menu: show the window and open it.</summary>
     private void OpenFromTray(string name)
@@ -591,53 +607,6 @@ public sealed partial class MainWindow : Window
         ShowPlace(args.SelectedItem as NavigationViewItem);
     }
 
-    /// "Help someone": pick a nearby device that is not yours and ask for
-    /// one-time, view-only access. With nothing nearby, offer the address form.
-    private void HelpSomeone_Click(object sender, RoutedEventArgs e)
-    {
-        var menu = new MenuFlyout();
-        foreach (var card in _nearby.Where(card => !card.IsKnown && !card.NeedsUpdate).ToList())
-        {
-            var item = new MenuFlyoutItem { Text = card.Name };
-            item.Click += (_, _) => OpenDevice(card.Name, card.Host, card.Port, Native.AuthOneOff, string.Empty);
-            menu.Items.Add(item);
-        }
-        if (menu.Items.Count == 0)
-        {
-            menu.Items.Add(new MenuFlyoutItem { Text = Strings.Get("main.no_one_nearby"), IsEnabled = false });
-        }
-        menu.Items.Add(new MenuFlyoutSeparator());
-        var byAddress = new MenuFlyoutItem { Text = Strings.Get("main.someone_else") };
-        byAddress.Click += (_, _) => ShowAddressForm(oneTimeHelp: true);
-        menu.Items.Add(byAddress);
-        menu.ShowAt((FrameworkElement)sender);
-    }
-
-    private void OpenByAddress_Click(object sender, RoutedEventArgs e) => ShowAddressForm(oneTimeHelp: false);
-
-    private void QuickFilterBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        _quickFilterQuery = QuickFilterBox.Text ?? string.Empty;
-        Rebuild();
-    }
-
-    private void QuickFilterAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
-    {
-        args.Handled = true;
-        if (!ReferenceEquals(Nav.SelectedItem, DevicesNav))
-        {
-            Nav.SelectedItem = DevicesNav;
-            ShowPlace(DevicesNav);
-        }
-        QuickFilterBox.Focus(FocusState.Keyboard);
-        QuickFilterBox.SelectAll();
-    }
-
-    private async void QuickQrPair_Click(object sender, RoutedEventArgs e)
-    {
-        await ShowQuickQrPairAsync();
-    }
-
     private void QuickShareStatus_Click(object sender, RoutedEventArgs e)
     {
         Nav.SelectedItem = ThisPcNav;
@@ -666,16 +635,6 @@ public sealed partial class MainWindow : Window
         {
             BuildCardMenu(key).ShowAt(button);
         }
-    }
-
-    /// Takes the person to the address form and fills in how they want to open it.
-    private void ShowAddressForm(bool oneTimeHelp)
-    {
-        Nav.SelectedItem = SettingsNav;
-        ShowPlace(SettingsNav);
-        AdvancedPanel.IsExpanded = true;
-        AuthBox.SelectedIndex = oneTimeHelp ? 2 : 0;
-        HostBox.Focus(FocusState.Programmatic);
     }
 
     private void ShowPlace(NavigationViewItem? item)
@@ -1128,13 +1087,6 @@ public sealed partial class MainWindow : Window
         }
 
         var byName = StringComparer.CurrentCultureIgnoreCase;
-        var totalBeforeFilter = yours.Count + saved.Count + nearby.Count;
-        if (!string.IsNullOrWhiteSpace(_quickFilterQuery))
-        {
-            yours = yours.Where(c => c.MatchesFilter(_quickFilterQuery)).ToList();
-            saved = saved.Where(c => c.MatchesFilter(_quickFilterQuery)).ToList();
-            nearby = nearby.Where(c => c.MatchesFilter(_quickFilterQuery)).ToList();
-        }
         // The device you used last comes first; never-used ones follow by name.
         Comparison<DeviceCard> recentFirst = (left, right) =>
         {
@@ -1148,6 +1100,14 @@ public sealed partial class MainWindow : Window
             card.Preview = _previews.SlotFor(card.CardKey);
         }
         nearby.Sort((left, right) => byName.Compare(left.Name, right.Name));
+        var featured = yours.Concat(saved)
+            .Where(card => card.IsNearby && !card.NeedsUpdate && !card.IsLoginScreen)
+            .OrderByDescending(card => card.LastUsedUnix)
+            .FirstOrDefault();
+        if (featured != null)
+        {
+            featured.Featured = true;
+        }
         Sync(_yours, yours);
         Sync(_saved, saved);
         Sync(_nearby, nearby);
@@ -1159,16 +1119,11 @@ public sealed partial class MainWindow : Window
         YoursSection.Visibility = _yours.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         SavedSection.Visibility = _saved.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         NearbySection.Visibility = _nearby.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        var allFilteredOut = _yours.Count == 0 && _saved.Count == 0 && _nearby.Count == 0;
-        EmptyPanel.Visibility = totalBeforeFilter == 0 ? Visibility.Visible : Visibility.Collapsed;
-        UpdateEmptyHelp(totalBeforeFilter == 0);
-        FilterEmptyPanel.Visibility = totalBeforeFilter > 0 && allFilteredOut
+        var empty = _yours.Count == 0 && _saved.Count == 0 && _nearby.Count == 0;
+        UpdateEmptyHelp(empty);
+        EmptyPanel.Visibility = empty
             ? Visibility.Visible
             : Visibility.Collapsed;
-        if (FilterEmptyPanel.Visibility == Visibility.Visible)
-        {
-            FilterEmptyText.Text = Strings.Format("devices.filter_empty", _quickFilterQuery.Trim());
-        }
     }
 
     /// <summary>Brings <paramref name="list"/> to <paramref name="target"/> with few changes, so cards don't blink.</summary>
@@ -1285,7 +1240,7 @@ public sealed partial class MainWindow : Window
             }
             var primary = new MenuFlyoutItem
             {
-                Text = card.IsKnown ? Strings.Get("main.connect") : Strings.Get("main.pair")
+                Text = Strings.Get(card.IsKnown ? "ui.open" : "ui.add")
             };
             primary.Click += (_, _) => OpenOrAdd(card);
             menu.Items.Add(primary);
@@ -1297,7 +1252,7 @@ public sealed partial class MainWindow : Window
             }
             if (!card.IsKnown && !card.NeedsUpdate)
             {
-                var help = new MenuFlyoutItem { Text = Strings.Get("main.help_someone_view_only") };
+                var help = new MenuFlyoutItem { Text = Strings.Get("add.help_once") };
                 help.Click += (_, _) => OpenDevice(card.Name, card.Host, card.Port, Native.AuthOneOff, string.Empty);
                 menu.Items.Add(help);
             }
@@ -1316,12 +1271,9 @@ public sealed partial class MainWindow : Window
                     var rename = new MenuFlyoutItem { Text = Strings.Get("devices.rename") };
                     rename.Click += (_, _) => _ = EditNicknameAsync(item);
                     menu.Items.Add(rename);
-                    if (item.Kind == Native.DeviceKindSaved)
-                    {
-                        var promote = new MenuFlyoutItem { Text = Strings.Get("devices.make_mine") };
-                        promote.Click += (_, _) => _ = PromoteDeviceAsync(item);
-                        menu.Items.Add(promote);
-                    }
+                    var access = new MenuFlyoutItem { Text = Strings.Get("devices.access") };
+                    access.Click += (_, _) => _ = EditAccessAsync(item);
+                    menu.Items.Add(access);
                     var remove = new MenuFlyoutItem { Text = Strings.Get("devices.remove") };
                     remove.Click += (_, _) => _ = RevokeDeviceAsync(item);
                     menu.Items.Add(remove);
@@ -2840,19 +2792,6 @@ public sealed partial class MainWindow : Window
         Log.Write("app", $"device name updated to {App.BaseDeviceName}");
     }
 
-    private void SettingsRoleCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_updatingSettingsCombos)
-        {
-            return;
-        }
-        if (SettingsRoleCombo.SelectedItem is ComboBoxItem item && item.Tag is string role)
-        {
-            App.Onboarding.Role = role;
-            App.Onboarding.Save();
-        }
-    }
-
     private void SettingsLanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_updatingSettingsCombos)
@@ -2876,7 +2815,7 @@ public sealed partial class MainWindow : Window
         var tour = new OnboardingWindow(
             App.Onboarding,
             isReplay: true,
-            onCompleted: (role, startDiscovery) => ApplyOnboardingResult(role, startDiscovery));
+            onCompleted: ApplyOnboardingResult);
         tour.Activate();
     }
 
@@ -3052,6 +2991,12 @@ public sealed partial class MainWindow : Window
             AdvancedStatusText.Text = Strings.Get("main.need_address");
             return;
         }
+        PairAt(address, text => AdvancedStatusText.Text = text);
+    }
+
+    /// Compares codes with the device at this address, then adds it.
+    private void PairAt(string address, Action<string> say)
+    {
         var known = FoundAt(address);
         var (host, port) = ParseAddress(address, known?.Value.Port ?? Native.DefaultPort);
         _ = AddDeviceAsync(host, port, known?.Key ?? host, (peer, status, downgraded) =>
@@ -3064,7 +3009,7 @@ public sealed partial class MainWindow : Window
             {
                 if (downgraded)
                 {
-                    AdvancedStatusText.Text = Strings.Get("pairing.downgraded_once");
+                    say(Strings.Get("pairing.downgraded_once"));
                 }
                 OpenDevice(name, host, port, Native.AuthDevice, string.Empty);
                 return;
@@ -3076,9 +3021,10 @@ public sealed partial class MainWindow : Window
             _memory.Remember(name, host, port);
             RefreshTrustedDevices(_hostPairingOpen);
             Rebuild();
-            AdvancedStatusText.Text = downgraded
+            say(downgraded
                 ? Strings.Get("pairing.downgraded_saved")
-                : Strings.Format("main.added", name);
+                : Strings.Format(
+                    status == Native.PairingPairedMine ? "pairing.added_mine" : "pairing.added_saved", name));
             AuthBox.SelectedIndex = 0;
             PairingCodeBox.Text = string.Empty;
         });

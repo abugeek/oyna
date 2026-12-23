@@ -25,6 +25,8 @@ let package = Package(
         // Decode and present. A separate product so a consumer that only pairs
         // devices does not link Metal and VideoToolbox.
         .library(name: "OynaRender", targets: ["OynaRender"]),
+        // Drop: sending a photo to a device next to this one.
+        .library(name: "OynaDrop", targets: ["OynaDrop"]),
     ],
     targets: [
         .target(
@@ -64,6 +66,17 @@ let package = Package(
                 .linkedFramework("VideoToolbox")
             ]
         ),
+        .target(
+            name: "OynaDrop",
+            dependencies: ["OynaStreamCore"],
+            path: "Sources/OynaDrop",
+            linkerSettings: [
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("ImageIO"),
+                .linkedFramework("MetalKit")
+            ]
+        ),
+        .testTarget(name: "OynaDropTests", dependencies: ["OynaDrop"]),
         .testTarget(
             name: "OynaRenderTests",
             dependencies: ["OynaRender"],

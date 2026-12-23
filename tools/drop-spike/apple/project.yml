@@ -1,0 +1,28 @@
+name: DropSpike
+options:
+  bundleIdPrefix: oyna.abugeek
+  deploymentTarget:
+    iOS: '26.0'
+settings:
+  base:
+    SWIFT_VERSION: '5.0'
+    DEVELOPMENT_TEAM: JVSN9NMGVQ
+    CODE_SIGN_STYLE: Automatic
+targets:
+  DropPhone:
+    type: application
+    platform: iOS
+    sources: [DropSpike.swift]
+    info:
+      path: Info-Phone.plist
+      properties:
+        CFBundleDisplayName: Drop Test
+        NSLocalNetworkUsageDescription: Receives test files from your Mac.
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        BGTaskSchedulerPermittedIdentifiers: [oyna.abugeek.dropspike.receive]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: oyna.abugeek.dropspike
+        TARGETED_DEVICE_FAMILY: '1'
+        OTHER_LDFLAGS: $(SRCROOT)/../.build/rust-ios/aarch64-apple-ios/release/libdrop_spike.a

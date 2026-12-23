@@ -18,6 +18,8 @@ actor StreamEngine {
     private var closed = false
     private var allowsReconfigure = false
     private var lastPacket = ProcessInfo.processInfo.systemUptime
+    private var watchdog = StreamWatchdog()
+    private var videoPaused = false
     private var lastVideo = ProcessInfo.processInfo.systemUptime
     private var lastKeyframeRequest: Double = 0
     private var lastDecoderReset: Double = 0
@@ -35,6 +37,10 @@ actor StreamEngine {
     private var supportsFrameRateControl = false
     private var quality: QualityController
     private var lastPing: UInt64 = 0
+    private var pingAnswered = true
+    private var lastMissedFrames = 0
+    private let reconnecting: Bool
+    private let oneOff: Bool
     private var audioEnabled: Bool
     private var speakerMuteHost: Bool
     private var hostAudioCodecs: [String]?
@@ -58,9 +64,12 @@ actor StreamEngine {
     init(settings: ConnectionSettings, legacyCode: String? = nil,
          policyCapabilities: PolicyCapabilities? = nil,
          policyIntent: StreamIntent = .balanced, policyActive: Bool = false,
-         policyStartMode: PolicyMode? = nil) throws {
+         policyStartMode: PolicyMode? = nil, reconnecting: Bool = false,
+         oneOff: Bool = false) throws {
         self.settings = settings
-        transport = try HostTransport(settings: settings, legacyCode: legacyCode)
+        self.reconnecting = reconnecting
+        self.oneOff = oneOff
+        transport = try HostTransport(settings: settings, legacyCode: legacyCode, oneOff: oneOff)
         quality = QualityController(bitrate: settings.bitrate)
         audioEnabled = settings.audioOutput.playsOnClient
         speakerMuteHost = settings.audioOutput.mutesHost
@@ -109,7 +118,7 @@ actor StreamEngine {
     func run(callbacks: StreamCallbacks) async throws {
         DebugLog.write("engine run start")
         do {
-            try await transport.open()
+            try await transport.open(reconnecting: reconnecting)
             DebugLog.write("engine transport open")
             var udpPort: UInt16 = 0
             let sessionID = UInt32.random(in: 1...UInt32.max)
@@ -137,7 +146,10 @@ actor StreamEngine {
             try await transport.send([.hello(codec: settings.codec, width: UInt16(settings.width),
                 height: UInt16(settings.height), fps: UInt16(settings.fps), bitrate: UInt32(settings.bitrate),
                 quality: UInt8(settings.quality), udpPort: udpPort, sessionID: sessionID,
-                codecMask: settings.codec.mask)])
+                codecMask: settings.codec.mask,
+                // The receiver above is keyed with the session nonce, so the
+                // host has to seal with it too.
+                flags: udpPort != 0 && mediaNonce != nil ? OYN1Packet.helloSessionKeys : 0)])
             DebugLog.write("hello sent \(settings.width)x\(settings.height)@\(settings.fps)")
             let connectedAt = ProcessInfo.processInfo.systemUptime
             lastPacket = connectedAt
@@ -193,6 +205,7 @@ actor StreamEngine {
                         try Task.checkCancellation()
                         guard !closed else { throw CancellationError() }
                         while let batch = inbox.drain() {
+                            let snapshot = ProcessInfo.processInfo.systemUptime
                             if !batch.tcp.isEmpty {
                                 lastPacket = max(lastPacket, batch.tcp.last?.1 ?? lastPacket)
                                 metrics.receivedBytes += batch.tcpBytes
@@ -212,6 +225,7 @@ actor StreamEngine {
                                     receiver?.ingest(data)
                                 }
                                 await deliverUDPAudio(callbacks: callbacks)
+                                let batchDecoder = decoder
                                 let readyFrames = receiver?.frames() ?? []
                                 for frame in readyFrames {
                                     let urgentTCP = inbox.drainTCP()
@@ -222,13 +236,16 @@ actor StreamEngine {
                                             try await handle(packet, arrivedAt: arrivedAt, callbacks: callbacks)
                                         }
                                     }
+                                    // A display ACK can replace the decoder while draining
+                                    // this batch. Never feed old frames into the new decoder.
+                                    guard batchDecoder === decoder else { break }
                                     try await decode(frame, callbacks: callbacks)
                                 }
                             }
                             inboxUDPDrops = batch.udpDrops
                             metrics.udpQueueDrops = (udp?.drops.value ?? 0) + inboxUDPDrops
                             if batch.tick {
-                                try await tick(callbacks: callbacks)
+                                try await tick(snapshot: snapshot, callbacks: callbacks)
                             }
                         }
                     }
@@ -238,6 +255,10 @@ actor StreamEngine {
                     group.cancelAll()
                     if let summary = pendingManualReconnect {
                         throw ManualReconnect(summary: summary)
+                    }
+                    // Reached, but closed before it answered: the person there said no.
+                    if oneOff, streamDescription == nil, !(error is CancellationError), !(error is WireError) {
+                        throw ClientError.notAllowed
                     }
                     throw error
                 }
@@ -302,6 +323,7 @@ actor StreamEngine {
         case 8:
             if let sent: UInt64 = packet.payload.unsignedBE(0), sent == lastPing {
                 let now = UInt64(arrivedAt * 1_000_000)
+                pingAnswered = true
                 if now >= sent { metrics.rttMilliseconds = Double(now - sent) / 1000 }
             }
         case 12:
@@ -434,7 +456,7 @@ actor StreamEngine {
             consecutiveErrors += 1
             metrics.decoderResets += 1
             decoder.reset()
-            await callbacks.onNotice("Recovering video…")
+            await callbacks.onNotice(StreamCallbacks.recoveringVideo)
             try await requestKeyframe()
             // A burst of corrupt access units is normal when a few datagrams
             // are lost. Keep the session and keep asking for an IDR; only tear
@@ -458,27 +480,24 @@ actor StreamEngine {
         return sorted[min(max(position, 0), sorted.count - 1)]
     }
 
-    private func tick(callbacks: StreamCallbacks) async throws {
+    private func tick(snapshot: Double, callbacks: StreamCallbacks) async throws {
         let now = ProcessInfo.processInfo.systemUptime
-        // A 2.4 GHz burst normally clears in well under a second. Ask for an
-        // IDR quickly instead of letting a single lost reference freeze the
-        // view for several seconds; only escalate to a reconnect if the path
-        // stays dead through several keyframe attempts. Hosts that send idle
-        // heartbeats can legitimately have no video for a static screen, so use
-        // datagram liveness for those sessions instead of the video watchdog.
-        if now - lastPacket > 5 { throw ClientError.timeout }
-        // Heartbeats prove the UDP path is alive, not that the decoder is.
-        // Keep asking for a keyframe and rebuild a stale decoder before
-        // tearing down a healthy transport. A full reconnect is the last
-        // resort, not the first response to one rejected access unit.
-        let videoStalled = now - lastVideo
-        if videoStalled > 1 { try await requestKeyframe() }
-        if videoStalled > 3, now - lastDecoderReset > 3 {
-            lastDecoderReset = now
-            decoder?.reset()
-            await callbacks.onNotice("Recovering video…")
+        if oneOff, streamDescription == nil {
+            // A person is being asked; hosts give them two minutes at most.
+            if now - lastPacket > 150 { throw ClientError.timeout }
+            return
         }
-        if videoStalled > 10 { throw ClientError.timeout }
+        switch watchdog.check(snapshot: snapshot, lastPacket: lastPacket, lastVideo: lastVideo, paused: videoPaused) {
+        case .none: break
+        case .reconnect: throw ClientError.timeout
+        case .requestKeyframe:
+            try await requestKeyframe()
+            if snapshot - lastVideo > 3, snapshot - lastDecoderReset > 3 {
+                lastDecoderReset = now
+                decoder?.reset()
+                await callbacks.onNotice(StreamCallbacks.recoveringVideo)
+            }
+        }
         if let receiver, streamDescription?.transport == 1 {
             let (keyframe, controls) = receiver.poll()
             let tcpControls = await sendUplink(controls, receiver: receiver)
@@ -504,6 +523,13 @@ actor StreamEngine {
         }
         metrics.udpQueueDrops = (udp?.drops.value ?? 0) + inboxUDPDrops
         metrics.skippedFrames = decoder?.skippedFrames ?? metrics.skippedFrames
+        let missedFrames = metrics.droppedFrames + metrics.skippedFrames
+        // A new decoder restarts its skip count.
+        metrics.missedFPS = Double(max(0, missedFrames - lastMissedFrames)) / elapsed
+        lastMissedFrames = missedFrames
+        // Only a host that has answered before is late; an old one may never answer.
+        metrics.unansweredPingMilliseconds = pingAnswered || metrics.rttMilliseconds == 0
+            ? 0 : (now - Double(lastPing) / 1_000_000) * 1_000
         if settings.adaptiveQuality, !policyActive, let next = quality.update(
             decodeMilliseconds: metrics.decodeMilliseconds,
             fps: Int(streamDescription?.fps ?? 60),
@@ -554,6 +580,7 @@ actor StreamEngine {
         }
         await callbacks.onMetrics(metrics)
         lastPing = UInt64(now * 1_000_000)
+        pingAnswered = false
         var ping = Data(); ping.appendBE(lastPing)
         try await transport.send([OYN1Packet(kind: 7, payload: ping)])
         if let receiver, streamDescription?.transport == 1 {
@@ -615,6 +642,11 @@ actor StreamEngine {
         lastSentFPS = fps
         do { try await transport.send([.control(3, value: UInt32(fps))]) }
         catch { await close() }
+    }
+
+    func setVideoPaused(_ paused: Bool) {
+        videoPaused = paused
+        if !paused { lastVideo = ProcessInfo.processInfo.systemUptime }
     }
 
     func selectDisplay(_ id: UInt32) async throws {

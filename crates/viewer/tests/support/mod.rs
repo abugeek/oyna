@@ -650,6 +650,7 @@ pub(crate) fn backends(
         permissions: None,
         fullscreen: None,
         display_selector: None,
+        drops: None,
         cursor: options
             .cursor
             .clone()

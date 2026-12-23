@@ -16,7 +16,7 @@
     <value>Add {0}?</value>
   </data>
   <data name="pairing.instruction" xml:space="preserve">
-    <value>Check that both screens show the same code.</value>
+    <value>Compare the code and shapes on both screens. Cancel if anything differs.</value>
   </data>
   <data name="pairing.question" xml:space="preserve">
     <value>Same on both screens?</value>
@@ -32,9 +32,6 @@
   </data>
   <data name="pairing.own_device" xml:space="preserve">
     <value>This is my own device</value>
-  </data>
-  <data name="pairing.own_device_desc" xml:space="preserve">
-    <value>Adds it to My Devices: your devices share clipboard, files and more, and learn about each other.</value>
   </data>
   <data name="pairing.once_hint" xml:space="preserve">
     <value>Just this visit lets it in this time only. Nothing is saved.</value>
@@ -56,9 +53,6 @@
   </data>
   <data name="pairing.added_once" xml:space="preserve">
     <value>Connecting to {0} just this once. It is not saved.</value>
-  </data>
-  <data name="pairing.save_this_device" xml:space="preserve">
-    <value>Save this device</value>
   </data>
   <data name="pairing.is_yours" xml:space="preserve">
     <value>Is {0} your own device?</value>
@@ -150,9 +144,6 @@
   <data name="settings.name_saved" xml:space="preserve">
     <value>Saved. Connected devices will see the new name.</value>
   </data>
-  <data name="settings.role" xml:space="preserve">
-    <value>Role on this PC</value>
-  </data>
   <data name="settings.language" xml:space="preserve">
     <value>Language</value>
   </data>
@@ -185,30 +176,6 @@
   </data>
   <data name="onboarding.step.name.preview" xml:space="preserve">
     <value>Appears on other devices as</value>
-  </data>
-  <data name="onboarding.step.role.title" xml:space="preserve">
-    <value>What will you do here?</value>
-  </data>
-  <data name="onboarding.step.role.body" xml:space="preserve">
-    <value>You can change this later in Settings.</value>
-  </data>
-  <data name="onboarding.step.role.share" xml:space="preserve">
-    <value>Share this screen</value>
-  </data>
-  <data name="onboarding.step.role.share_desc" xml:space="preserve">
-    <value>Let your other devices view or control this PC.</value>
-  </data>
-  <data name="onboarding.step.role.view" xml:space="preserve">
-    <value>View other screens</value>
-  </data>
-  <data name="onboarding.step.role.view_desc" xml:space="preserve">
-    <value>Open and control your other devices from this PC.</value>
-  </data>
-  <data name="onboarding.step.role.both" xml:space="preserve">
-    <value>Both</value>
-  </data>
-  <data name="onboarding.step.role.both_desc" xml:space="preserve">
-    <value>Share this PC and open your other devices.</value>
   </data>
   <data name="onboarding.step.connections.title" xml:space="preserve">
     <value>Three ways to connect</value>
@@ -324,18 +291,6 @@
   <data name="quality.disconnected" xml:space="preserve">
     <value>Disconnected</value>
   </data>
-  <data name="devices.search_placeholder" xml:space="preserve">
-    <value>Filter devices or actions (Ctrl+K)…</value>
-  </data>
-  <data name="devices.qr_pair" xml:space="preserve">
-    <value>Pair with QR code</value>
-  </data>
-  <data name="devices.qr_pair_title" xml:space="preserve">
-    <value>Pair your phone or tablet</value>
-  </data>
-  <data name="devices.qr_pair_body" xml:space="preserve">
-    <value>Open Oyna on your phone or tablet and scan this QR code, or pick this PC from Nearby within two minutes.</value>
-  </data>
   <data name="devices.send_files" xml:space="preserve">
     <value>Send files…</value>
   </data>
@@ -347,9 +302,6 @@
   </data>
   <data name="devices.tier_nearby" xml:space="preserve">
     <value>Nearby</value>
-  </data>
-  <data name="devices.filter_empty" xml:space="preserve">
-    <value>No devices match "{0}".</value>
   </data>
   <data name="session.send_files" xml:space="preserve">
     <value>Send files…</value>
@@ -450,6 +402,168 @@
   <data name="history.close" xml:space="preserve">
     <value>Close</value>
   </data>
+  <data name="session.disconnect" xml:space="preserve">
+    <value>End session</value>
+  </data>
+  <data name="session.full_screen" xml:space="preserve">
+    <value>Full screen</value>
+  </data>
+  <data name="session.windowed" xml:space="preserve">
+    <value>Exit full screen</value>
+  </data>
+  <data name="session.disconnecting" xml:space="preserve">
+    <value>Ending…</value>
+  </data>
+  <data name="add.title" xml:space="preserve">
+    <value>Add a device</value>
+  </data>
+  <data name="add.show_code" xml:space="preserve">
+    <value>Show a code to scan</value>
+  </data>
+  <data name="add.scan_caption" xml:space="preserve">
+    <value>Scan this with Oyna on your phone or tablet</value>
+  </data>
+  <data name="add.share_first" xml:space="preserve">
+    <value>Sharing this PC has to be on for this.</value>
+  </data>
+  <data name="add.nobody" xml:space="preserve">
+    <value>No new devices nearby yet.</value>
+  </data>
+  <data name="add.other_ways" xml:space="preserve">
+    <value>Other ways</value>
+  </data>
+  <data name="add.help_once" xml:space="preserve">
+    <value>Help someone once</value>
+  </data>
+  <data name="add.help_once_detail" xml:space="preserve">
+    <value>View only, after they allow it</value>
+  </data>
+  <data name="add.by_address" xml:space="preserve">
+    <value>Open by address</value>
+  </data>
+  <data name="add.address" xml:space="preserve">
+    <value>Address</value>
+  </data>
+  <data name="ui.add" xml:space="preserve">
+    <value>Add</value>
+  </data>
+  <data name="ui.open" xml:space="preserve">
+    <value>Open</value>
+  </data>
+  <data name="ui.cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="ui.done" xml:space="preserve">
+    <value>Done</value>
+  </data>
+  <data name="devices.access" xml:space="preserve">
+    <value>Access…</value>
+  </data>
+  <data name="devices.access_mine" xml:space="preserve">
+    <value>This is one of your own devices. It can view, control, and use the clipboard and files.</value>
+  </data>
+  <data name="settings.general" xml:space="preserve">
+    <value>General</value>
+  </data>
+  <data name="settings.in_session" xml:space="preserve">
+    <value>In a session</value>
+  </data>
+  <data name="settings.startup" xml:space="preserve">
+    <value>Startup</value>
+  </data>
+  <data name="settings.startup_body" xml:space="preserve">
+    <value>With this on and sharing on, Oyna starts in the tray when you sign in to Windows and keeps sharing. Turning sharing off stops that too.</value>
+  </data>
+  <data name="settings.privacy" xml:space="preserve">
+    <value>Privacy</value>
+  </data>
+  <data name="stored.title" xml:space="preserve">
+    <value>What Oyna stores</value>
+  </data>
+  <data name="stored.subtitle" xml:space="preserve">
+    <value>Nothing here leaves this PC unless you send it.</value>
+  </data>
+  <data name="stored.identity" xml:space="preserve">
+    <value>This device's name and keys</value>
+  </data>
+  <data name="stored.identity_detail" xml:space="preserve">
+    <value>How your other devices recognise this one.</value>
+  </data>
+  <data name="stored.devices" xml:space="preserve">
+    <value>My Devices and Saved</value>
+  </data>
+  <data name="stored.devices_detail" xml:space="preserve">
+    <value>The devices you added and what each may use.</value>
+  </data>
+  <data name="stored.sessions" xml:space="preserve">
+    <value>Recent sessions</value>
+  </data>
+  <data name="stored.sessions_detail" xml:space="preserve">
+    <value>Who was on this PC and when.</value>
+  </data>
+  <data name="stored.settings" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="stored.settings_detail" xml:space="preserve">
+    <value>Your choices and the addresses of devices you opened.</value>
+  </data>
+  <data name="stored.logs" xml:space="preserve">
+    <value>Connection log</value>
+  </data>
+  <data name="stored.logs_detail" xml:space="preserve">
+    <value>Technical details of recent connections, to find problems.</value>
+  </data>
+  <data name="stored.forget_button" xml:space="preserve">
+    <value>Forget everything…</value>
+  </data>
+  <data name="stored.forget_title" xml:space="preserve">
+    <value>Forget everything on this PC?</value>
+  </data>
+  <data name="stored.forget_message" xml:space="preserve">
+    <value>This deletes this PC's Oyna name and keys, every device you added, the list of recent sessions and all settings. Your other devices keep this PC in their list until you remove it there.</value>
+  </data>
+  <data name="stored.forget_confirm" xml:space="preserve">
+    <value>Forget everything</value>
+  </data>
+  <data name="stored.unlock_reason" xml:space="preserve">
+    <value>Erase this PC's Oyna name, keys and devices.</value>
+  </data>
+  <data name="stored.forgotten_title" xml:space="preserve">
+    <value>Everything forgotten</value>
+  </data>
+  <data name="stored.forgotten_message" xml:space="preserve">
+    <value>Oyna closes now. Open it again to set it up from the beginning.</value>
+  </data>
+  <data name="stored.partial" xml:space="preserve">
+    <value>Some of it couldn't be deleted. Try again.</value>
+  </data>
+  <data name="session.sound" xml:space="preserve">
+    <value>Sound</value>
+  </data>
+  <data name="session.display" xml:space="preserve">
+    <value>Display</value>
+  </data>
+  <data name="session.game_mode" xml:space="preserve">
+    <value>Game mode</value>
+  </data>
+  <data name="session.pause_picture" xml:space="preserve">
+    <value>Pause picture</value>
+  </data>
+  <data name="session.resume_picture" xml:space="preserve">
+    <value>Resume picture</value>
+  </data>
+  <data name="tray.share" xml:space="preserve">
+    <value>Share this PC</value>
+  </data>
+  <data name="tray.open" xml:space="preserve">
+    <value>Open Oyna</value>
+  </data>
+  <data name="tray.settings" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="tray.quit" xml:space="preserve">
+    <value>Quit Oyna</value>
+  </data>
   <data name="prompt.remember_title" xml:space="preserve">
     <value>Remember this device?</value>
   </data>
@@ -507,20 +621,8 @@
   <data name="main.settings" xml:space="preserve">
     <value>Settings</value>
   </data>
-  <data name="main.quick_filter_a11y" xml:space="preserve">
-    <value>Filter devices</value>
-  </data>
-  <data name="main.help_someone_a11y" xml:space="preserve">
-    <value>Help someone</value>
-  </data>
-  <data name="main.help_someone_a11y_help" xml:space="preserve">
-    <value>See another person's screen once, view only, after they allow it</value>
-  </data>
   <data name="main.open_by_address_a11y" xml:space="preserve">
     <value>Open a device by address</value>
-  </data>
-  <data name="main.open_by_address" xml:space="preserve">
-    <value>Open by address…</value>
   </data>
   <data name="main.open_oyna_on_your" xml:space="preserve">
     <value>Open Oyna on your other device</value>
@@ -619,7 +721,7 @@
     <value>Share this PC again when I sign in</value>
   </data>
   <data name="main.this_pc_asks_you" xml:space="preserve">
-    <value>This PC asks you before anyone sees it. With this on and sharing on, Oyna starts in the tray when you sign in to Windows and keeps sharing. Turning sharing off stops that too.</value>
+    <value>This PC asks you before anyone sees it.</value>
   </data>
   <data name="main.match_screen_a11y" xml:space="preserve">
     <value>Screen matching status</value>
@@ -750,9 +852,6 @@
   <data name="sessionwin.send_files_a11y" xml:space="preserve">
     <value>Send files to the other device</value>
   </data>
-  <data name="sessionwin.sound_tip" xml:space="preserve">
-    <value>Sound</value>
-  </data>
   <data name="sessionwin.mute" xml:space="preserve">
     <value>Mute</value>
   </data>
@@ -775,7 +874,7 @@
     <value>More session actions</value>
   </data>
   <data name="sessionwin.disconnect" xml:space="preserve">
-    <value>End</value>
+    <value>End session</value>
   </data>
   <data name="sessionwin.disconnect_a11y" xml:space="preserve">
     <value>End the session</value>
@@ -829,16 +928,13 @@
     <value>Undo the automatic mode change and stay in desk mode</value>
   </data>
   <data name="sessionwin.drop_files_to_send" xml:space="preserve">
-    <value>Drop files to send them to this Mac</value>
+    <value>Drop files to send them to the other device</value>
   </data>
   <data name="sharebanner.banner_root_a11y" xml:space="preserve">
     <value>Sharing this PC</value>
   </data>
   <data name="common.cancel" xml:space="preserve">
     <value>Cancel</value>
-  </data>
-  <data name="consent.named_wants_to_see" xml:space="preserve">
-    <value>{0} wants to see your screen</value>
   </data>
   <data name="consent.unknown_wants_to_see" xml:space="preserve">
     <value>A device you haven't added wants to see your screen</value>
@@ -872,15 +968,6 @@
   </data>
   <data name="card.adds_hint" xml:space="preserve">
     <value>Adds this device after you compare a code</value>
-  </data>
-  <data name="qr.sharing_failed" xml:space="preserve">
-    <value>Couldn't turn on sharing to create a QR code. Try again from This PC.</value>
-  </data>
-  <data name="qr.create_failed" xml:space="preserve">
-    <value>Couldn't create a pairing QR code right now. Try again in a moment.</value>
-  </data>
-  <data name="common.done" xml:space="preserve">
-    <value>Done</value>
   </data>
   <data name="qr.a_new_device" xml:space="preserve">
     <value>a new device</value>
@@ -930,18 +1017,6 @@
   <data name="tray.off" xml:space="preserve">
     <value>Oyna — Sharing is off</value>
   </data>
-  <data name="tray.open" xml:space="preserve">
-    <value>Open Oyna</value>
-  </data>
-  <data name="tray.resume" xml:space="preserve">
-    <value>Resume sharing</value>
-  </data>
-  <data name="tray.pause" xml:space="preserve">
-    <value>Pause sharing</value>
-  </data>
-  <data name="tray.quit" xml:space="preserve">
-    <value>Quit Oyna</value>
-  </data>
   <data name="viewerpair.asking" xml:space="preserve">
     <value>Asking {0} to show a code…</value>
   </data>
@@ -962,12 +1037,6 @@
   </data>
   <data name="network.blocked" xml:space="preserve">
     <value>Windows Firewall is blocking nearby devices on {0}. Click Allow in Firewall so your other devices can connect.</value>
-  </data>
-  <data name="main.no_one_nearby" xml:space="preserve">
-    <value>No one nearby yet</value>
-  </data>
-  <data name="main.someone_else" xml:space="preserve">
-    <value>Someone else…</value>
   </data>
   <data name="main.beacon_tip" xml:space="preserve">
     <value>{0} — click to manage</value>
@@ -1149,29 +1218,14 @@
   <data name="main.need_long_code" xml:space="preserve">
     <value>Enter the long code shown on the other device.</value>
   </data>
-  <data name="main.added" xml:space="preserve">
-    <value>{0} is added. It is on the Devices page.</value>
-  </data>
   <data name="sessionwin.slower" xml:space="preserve">
     <value>Using a slower connection</value>
-  </data>
-  <data name="sessionwin.resume_a11y" xml:space="preserve">
-    <value>Resume the session</value>
-  </data>
-  <data name="sessionwin.pause_a11y" xml:space="preserve">
-    <value>Pause the session</value>
-  </data>
-  <data name="sessionwin.display" xml:space="preserve">
-    <value>Display</value>
   </data>
   <data name="sessionwin.auto_hide_menu" xml:space="preserve">
     <value>Hide this bar automatically</value>
   </data>
   <data name="sessionwin.display_n" xml:space="preserve">
     <value>Display {0}</value>
-  </data>
-  <data name="sessionwin.disconnecting" xml:space="preserve">
-    <value>Disconnecting…</value>
   </data>
   <data name="sessionwin.unmute" xml:space="preserve">
     <value>Unmute</value>
@@ -1232,9 +1286,6 @@
   </data>
   <data name="sessionwin.desk_mode_chip" xml:space="preserve">
     <value>Desk mode</value>
-  </data>
-  <data name="sessionwin.windowed" xml:space="preserve">
-    <value>Windowed</value>
   </data>
   <data name="sessionwin.tearing_on" xml:space="preserve">
     <value>Tearing on</value>
@@ -1312,11 +1363,5 @@
   </data>
   <data name="devices.remove_named" xml:space="preserve">
     <value>Remove {0}</value>
-  </data>
-  <data name="qr.sharing_turned_on" xml:space="preserve">
-    <value>Sharing is now on so the other device can reach this PC. You can turn it off on This PC.</value>
-  </data>
-  <data name="qr.new_code" xml:space="preserve">
-    <value>New code</value>
   </data>
 </root>

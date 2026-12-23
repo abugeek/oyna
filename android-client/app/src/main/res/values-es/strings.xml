@@ -84,15 +84,14 @@
     <string name="session_firewall_or_unreachable">No se puede conectar con %1$s. Si ya está compartiendo, permite Oyna en el firewall de %1$s o comprueba que ambos dispositivos estén en la misma red.</string>
     <string name="session_try_anyway">Intentar de todos modos</string>
     <string name="scan_qr_button">Escanear QR</string>
-    <string name="scan_qr_code">Escanear código QR</string>
-    <string name="scan_qr_prompt">Escanea el código QR en tu PC o Mac</string>
+    <string name="scan_qr_prompt">Apunta la cámara al código de tu otro dispositivo</string>
     <string name="scan_qr_invalid">No es un código QR de vinculación de Oyna</string>
     <string name="settings_language">Idioma</string>
     <string name="language_system">Predeterminado del sistema</string>
     <string name="session_needs_add">%1$s aún no conoce este teléfono.</string>
     <string name="session_ended">La sesión terminó.</string>
     <string name="add_title">¿Añadir %1$s?</string>
-    <string name="add_message">Comprueba que ambas pantallas muestran el mismo código.</string>
+    <string name="add_message">Compara el código y las figuras en ambas pantallas. Cancela si algo no coincide.</string>
     <string name="add_same">¿Igual en ambas pantallas?</string>
     <string name="add_yes">Sí, confiar</string>
     <string name="add_no">No</string>
@@ -107,8 +106,6 @@
     <string name="add_waiting">Esperando a %1$s…</string>
     <string name="add_cancelled">%1$s no se ha añadido.</string>
     <string name="add_failed">No se pudo añadir %1$s. En %1$s, abre Oyna y elige Añadir un dispositivo; luego inténtalo de nuevo.</string>
-    <string name="add_scan_failed">No se pudo añadir %1$s con el código QR. En %1$s, elige Añadir un dispositivo de nuevo y escanea el código nuevo.</string>
-    <string name="scan_link_invalid">Este código QR no es un código de vinculación de Oyna. Vuelve a mostrar el código en el otro dispositivo y escanéalo.</string>
     <string name="forget_everything_confirm">Esto borra el nombre y las claves de Oyna de este teléfono, todos los dispositivos que añadiste y todos los ajustes guardados, y deja la app como recién instalada. Tus otros dispositivos mantendrán este teléfono en su lista hasta que lo quites allí.</string>
     <string name="forget_everything_confirm_button">Olvidar todo</string>
     <string name="host_channel_sharing">Compartir esta pantalla</string>
@@ -142,9 +139,7 @@
     <string name="pair_type_unknown">Introduce los seis dígitos que muestra el otro dispositivo.</string>
     <string name="pair_cant_see_unknown">Puedes escribir aquí el código del otro dispositivo, o mostrar este código y escribirlo allí.</string>
     <string name="controls_more_description">Más controles de sesión</string>
-    <string name="controls_hide_description">Ocultar controles</string>
     <string name="controls_show_description">Mostrar controles de sesión</string>
-    <string name="controls_sheet_title">Controles de sesión</string>
     <string name="audio_output_title">Salida de audio</string>
     <string name="audio_output_client">Este dispositivo</string>
     <string name="audio_output_client_detail">Este dispositivo (el otro queda en silencio)</string>
@@ -154,12 +149,9 @@
     <string name="audio_output_both_detail">Ambos (este dispositivo y el otro)</string>
     <string name="display_scale_fit">Ajustar a pantalla</string>
     <string name="display_scale_fill">Llenar pantalla</string>
-    <string name="display_scale_row">Pantalla: %1$s</string>
     <string name="zoom_reset_chip">%1$s× · Restablecer</string>
     <string name="zoom_reset_row">Restablecer zoom (%1$s×)</string>
-    <string name="quality_menu_row">Calidad · %1$s</string>
     <string name="quality_bitrate_max">Tasa máxima de bits</string>
-    <string name="audio_menu_row">Audio · %1$s</string>
     <string name="stats_toggle_show">Mostrar estadísticas técnicas</string>
     <string name="stats_toggle_hide">Ocultar estadísticas técnicas</string>
     <string name="hint_three_finger_controls">Consejo: toca la barra superior o toca con tres dedos para los controles; pellizca para hacer zoom.</string>
@@ -182,7 +174,6 @@
     <string name="pair_my_devices_soft_cap">Ya tienes %1$d dispositivos en Mis dispositivos. ¿Todos son tuyos?</string>
     <string name="pair_downgraded_from_mine">Guardado. La otra persona no lo añadió a Mis dispositivos.</string>
     <string name="consent_save_device">Guardar este dispositivo</string>
-    <string name="device_name_edit">Cambiar el nombre de este dispositivo</string>
     <string name="device_name_edit_title">Nombre del dispositivo</string>
     <string name="stale_review_message">No visto en 90 días: %1$s. ¿Sigue siendo tuyo?</string>
     <string name="stale_keep">Conservar</string>
@@ -192,7 +183,6 @@
     <string name="my_device_remove_confirm_message">Lo elimina de todos tus dispositivos.</string>
     <string name="saved_devices_title">Guardados</string>
     <string name="saved_devices_empty">Los dispositivos guardados aparecen aquí.</string>
-    <string name="saved_devices_footer">Los dispositivos guardados se conectan uno a uno y nunca se unen a Mis dispositivos.</string>
     <string name="saved_ask_each_time">Preguntarme cada vez</string>
     <string name="saved_perm_clipboard">Portapapeles</string>
     <string name="saved_perm_files">Archivos</string>
@@ -200,11 +190,10 @@
     <string name="saved_make_mine_confirm_title">¿Añadir %1$s a Mis dispositivos?</string>
     <string name="saved_make_mine_error">No se pudo añadir este dispositivo a Mis dispositivos.</string>
     <string name="saved_update_error">No se pudo actualizar el ajuste del dispositivo.</string>
-    <string name="device_rename_local">Apodo</string>
     <string name="device_rename_local_title">Cambiar el nombre de %1$s en este dispositivo</string>
     <string name="device_rename_local_hint">Déjalo en blanco para usar %1$s</string>
     <string name="hint_first_session">Consejo: toca para hacer clic, desliza dos dedos para desplazarte, ⌨ para el teclado, ✕ para terminar.</string>
-    <string name="home_permissions_banner">Algunos permisos de la función que elegiste están desactivados.</string>
+    <string name="home_permissions_banner">Algunos permisos que Oyna necesita están desactivados.</string>
     <string name="home_permissions_review">Revisar</string>
     <string name="home_permissions_dismiss">Descartar</string>
     <string name="settings_get_to_know">Conoce Oyna</string>
@@ -225,14 +214,6 @@
     <string name="onboarding_name_preview_label">Android</string>
     <string name="onboarding_name_hint">Nombre del dispositivo</string>
     <string name="onboarding_name_error">Escribe un nombre de dispositivo válido.</string>
-    <string name="onboarding_role_title">¿Qué harás aquí?</string>
-    <string name="onboarding_role_body">Puedes cambiarlo cuando quieras en Ajustes.</string>
-    <string name="onboarding_role_both_title">Ambos</string>
-    <string name="onboarding_role_both_body">Comparte esta pantalla y ve tus otros dispositivos.</string>
-    <string name="onboarding_role_view_title">Ver otras pantallas</string>
-    <string name="onboarding_role_view_body">Conéctate desde este dispositivo a tus ordenadores o teléfonos.</string>
-    <string name="onboarding_role_share_title">Compartir esta pantalla</string>
-    <string name="onboarding_role_share_body">Deja que tus otros dispositivos vean o controlen esta pantalla.</string>
     <string name="onboarding_connections_title">Tres formas de conectarse</string>
     <string name="onboarding_connections_body">Elige cuánto comparte cada dispositivo.</string>
     <string name="onboarding_conn_once_title">Solo esta vez</string>
@@ -259,7 +240,6 @@
     <string name="onboarding_pair_first_body">Busca un dispositivo cercano para añadirlo. Para que otro dispositivo añada este teléfono, activa Compartir en Este dispositivo más tarde.</string>
     <string name="onboarding_pair_first_hint">También puedes emparejar cuando quieras desde la pestaña Dispositivos.</string>
     <string name="onboarding_pair_find_nearby">Buscar dispositivos cercanos</string>
-    <string name="onboarding_pair_open_offer">Esperar a que un dispositivo añada este teléfono</string>
     <string name="files_send">Enviar archivos</string>
     <string name="files_waiting">Esperando a que el otro dispositivo acepte %1$s…</string>
     <string name="files_sending">Enviando %1$s · %2$d%%</string>
@@ -286,7 +266,6 @@
     <string name="host_notification_viewing_watch">Puede mirar pero no tocar. Toca Detener para terminar ahora.</string>
     <string name="host_history_guest">Invitado</string>
     <string name="host_history_title">Sesiones recientes</string>
-    <string name="host_history_open">Ver sesiones recientes</string>
     <string name="host_history_empty">Nadie se ha conectado a este teléfono todavía.</string>
     <string name="host_history_control">Usó toques y teclas</string>
     <string name="host_history_watch">Solo miró</string>
@@ -299,6 +278,62 @@
         <item quantity="one">%d min</item>
         <item quantity="other">%d min</item>
     </plurals>
+    <string name="watch_only">Solo ver</string>
+    <string name="watch_only_hint">Puedes ver esta pantalla, pero no controlarla.</string>
+    <string name="session_gesture_guide_watch">Pellizca para cambiar el zoom.\n\nToca la barra superior o la pantalla con tres dedos para mostrar los controles.</string>
+    <string name="session_gestures">Gestos</string>
+    <string name="session_gesture_guide">Toca para hacer clic. Toca con dos dedos para hacer clic derecho.\n\nDesliza dos dedos para desplazarte. Pellizca para cambiar el zoom.\n\nToca la barra superior o la pantalla con tres dedos para mostrar los controles.</string>
+
+    <!-- Drop -->
+    <string name="drop_let_go">Suelta para enviar</string>
+    <string name="drop_push">Empújala hacia arriba para enviarla</string>
+    <string name="drop_to">Para %1$s</string>
+    <string name="drop_from">De %1$s</string>
+    <string name="drop_send_to">Enviar a %1$s</string>
+    <string name="drop_another">Otro dispositivo</string>
+    <string name="drop_looking">Buscando %1$s…</string>
+    <string name="drop_looking_any">Buscando tus dispositivos…</string>
+    <string name="drop_open_any">Abre Oyna en tu otro dispositivo</string>
+    <string name="drop_bring_close">Acerca tus dispositivos</string>
+    <string name="drop_or_choose">O elige uno abajo.</string>
+    <string name="drop_choose_device">Elige un dispositivo</string>
+    <string name="drop_open_there">Abre Oyna en %1$s</string>
+    <string name="drop_open_there_detail">La foto estará lista en cuanto aparezca.</string>
+    <string name="drop_sending">Enviando…</string>
+    <string name="drop_saved_on">Guardada en %1$s</string>
+    <string name="drop_accept">Aceptar</string>
+    <string name="drop_decline">Rechazar</string>
+    <string name="drop_wants_one">%1$s quiere enviarte un archivo</string>
+    <string name="drop_wants_many">%1$s quiere enviarte %2$d archivos</string>
+    <string name="drop_risky">Podría ejecutar un programa. Acéptalo solo si lo esperas.</string>
+    <string name="drop_not_arrived">No llegó</string>
+    <string name="drop_again">Volviendo a conectar con %1$s…</string>
+    <string name="drop_bad_photo">Esta foto no se puede enviar</string>
+    <string name="drop_said_no">%1$s dijo que no</string>
+    <string name="drop_not_allowed">%1$s no acepta archivos de este dispositivo</string>
+    <string name="drop_busy">%1$s está ocupado con otro archivo</string>
+    <string name="drop_busy_detail">Inténtalo de nuevo en un momento.</string>
+    <string name="drop_too_large">Es demasiado grande para %1$s</string>
+    <string name="drop_no_space">%1$s no tiene espacio</string>
+    <string name="drop_done">Listo</string>
+    <string name="drop_ready">Listo para recibir archivos</string>
+    <string name="drop_receiving">Recepción</string>
+    <string name="drop_receiving_known">Mis dispositivos y guardados</string>
+    <string name="drop_receiving_off">Desactivada</string>
+    <string name="drop_receiving_hint">Los archivos llegan mientras Oyna está abierta. Mis dispositivos envían sin preguntar.</string>
+    <string name="drop_saved_gallery">Guardado en la Galería</string>
+    <string name="drop_saved_downloads">Guardado en Descargas</string>
+
+    <!-- Show my screen here -->
+    <string name="card_show_here">Mostrar mi pantalla aquí</string>
+    <string name="show_asking">Preguntando a %1$s…</string>
+    <string name="show_asking_detail">Acéptalo allí para ver esta pantalla.</string>
+    <string name="show_opening">Tu pantalla se está abriendo en %1$s</string>
+    <string name="show_failed">No se pudo mostrar tu pantalla en %1$s</string>
+    <string name="show_failed_detail">Abre Oyna allí e inténtalo de nuevo.</string>
+    <string name="show_wants">%1$s quiere mostrarte su pantalla</string>
+    <string name="add_scan_failed">No se pudo añadir %1$s con el código QR. En %1$s, elige Añadir un dispositivo de nuevo y escanea el código nuevo.</string>
+    <string name="scan_link_invalid">Este código QR no es un código de vinculación de Oyna. Vuelve a mostrar el código en el otro dispositivo y escanéalo.</string>
     <string name="approval_title">¿Dejar que %1$s use %2$s?</string>
     <string name="approval_body">Podrá ver y controlar %1$s esta vez. Permítelo solo a un dispositivo que conozcas.</string>
     <string name="approval_allow">Permitir</string>
@@ -307,7 +342,6 @@
     <string name="link_open_pair_body">Un enlace pide a Oyna emparejarse con este dispositivo y conectarse. Acepta solo si acabas de escanear su código.</string>
     <string name="link_open_body">Un enlace pide a Oyna conectarse a esta dirección. Acepta solo si querías abrirla.</string>
     <string name="link_open_connect">Conectar</string>
-    <string name="settings_copy_paste">Copiar y pegar</string>
     <string name="settings_clipboard_sync">Compartir el portapapeles con mis dispositivos</string>
     <string name="settings_clipboard_sync_on">Activado. Lo que copies aquí o en tu propio ordenador queda listo para pegar en el otro mientras estés conectado.</string>
     <string name="settings_clipboard_sync_off">Desactivado. Usa Portapapeles en el menú de la sesión para enviar o traer texto.</string>
@@ -327,11 +361,7 @@
     <string name="onboarding_pair_scan">Escanear el código del otro dispositivo</string>
     <string name="onboarding_perm_done">Permitido</string>
     <string name="onboarding_name_failed">No se pudo guardar ese nombre. Prueba uno más corto con letras y números.</string>
-    <string name="card_more_named">Más opciones de %1$s</string>
     <string name="empty_help">Asegúrate de que Oyna está abierto en el otro dispositivo y de que ambos están en la misma red Wi-Fi.</string>
     <string name="add_type_hint">Código de seis dígitos</string>
-    <string name="add_type_six_digits">Escribe los seis dígitos.</string>
-    <string name="unlock_title">Confirma que eres tú</string>
-    <string name="forget_everything_unlock_reason">Olvidar el nombre, las claves, los dispositivos y los ajustes de Oyna en este teléfono</string>
     <string name="quality_respect_battery_saver">Gastar menos batería con el Ahorro de batería</string>
 </resources>

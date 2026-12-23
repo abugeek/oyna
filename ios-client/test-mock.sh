@@ -6,7 +6,7 @@ SIMULATOR_ID="${1:?Usage: bash ios-client/test-mock.sh SIMULATOR_ID}"
 shift
 python3 - <<'PY'
 import socket
-for port in (15901, 15902, 15903, 15904, 15905, 15907, 15908, 15909):
+for port in (15901, 15902, 15903, 15904, 15905, 15907, 15908, 15909, 15911, 15912):
     with socket.socket() as sock:
         # Match what a server does: a port with connections in TIME_WAIT is
         # free for the next listener.
@@ -51,13 +51,21 @@ FIXTURE_PIDS+=("$!")
 FIXTURE_PIDS+=("$!")
 python3 scripts/mock-oyn1-host.py "$FIXTURE_DIR/video.h264" 15909 --corrupt-once-at 60 > ios-client/.build/verification/mock-corrupt.log 2>&1 &
 FIXTURE_PIDS+=("$!")
+# One-time visits: 15911 lets a visitor in; 15912 closes the line instead of answering.
+"$HOST_BINARY" --mock-stream "$FIXTURE_DIR/video.h264" --codec h264 --fps 30 --port 15911 --name "Oyna Visit Mock" --device-dir "$FIXTURE_DIR/visit-host" --file-keystore --accept-one-off > ios-client/.build/verification/mock-visit.log 2>&1 &
+FIXTURE_PIDS+=("$!")
+"$HOST_BINARY" --mock-stream "$FIXTURE_DIR/video.h264" --codec h264 --fps 30 --port 15912 --name "Oyna Refusing Mock" --device-dir "$FIXTURE_DIR/refuse-host" --file-keystore > ios-client/.build/verification/mock-refuse.log 2>&1 &
+REFUSING_PID="$!"
+FIXTURE_PIDS+=("$REFUSING_PID")
+(until grep -q "one-off access request" ios-client/.build/verification/mock-refuse.log; do sleep 1; done; sleep 7; kill "$REFUSING_PID") &
+FIXTURE_PIDS+=("$!")
 python3 - "$FIXTURE_DIR/pairing.key" <<'PY'
 import pathlib, socket, sys, time
 for _ in range(100):
     if pathlib.Path(sys.argv[1]).exists(): break
     time.sleep(.1)
 else: raise SystemExit('Paired fixture did not create its credential. See mock-paired.log.')
-for port in (15901, 15902, 15903, 15904, 15905, 15907, 15908, 15909):
+for port in (15901, 15902, 15903, 15904, 15905, 15907, 15908, 15909, 15911, 15912):
     for _ in range(100):
         try:
             with socket.create_connection(('127.0.0.1', port), timeout=.1): break

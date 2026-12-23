@@ -96,7 +96,7 @@ pub(super) async fn accept_cast_transport(
                 tls_resumed: session.resumed,
             })
         }
-        Accepted::OneOff(_) | Accepted::Paired(_) | Accepted::Legacy(_) => {
+        Accepted::OneOff(_) | Accepted::Paired(_) | Accepted::Legacy(_) | Accepted::Drop(_) => {
             Err(ViewerError::Authentication {
                 address: address.to_string(),
                 detail: "inbound cast requires a trusted device session".to_string(),

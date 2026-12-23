@@ -408,10 +408,13 @@ impl SessionStreams {
             };
         };
         let codec = chosen.wire_id();
-        // Same clamping as the hello: never upscale, always even, never below
-        // the smallest window the protocol serves.
-        let width = u32::from(open.width).clamp(320, display_width.max(320)) & !1;
-        let height = u32::from(open.height).clamp(180, display_height.max(180)) & !1;
+        // Same fit as the hello: never upscale, always even, the display's shape.
+        let (width, height) = crate::control::fit_size(
+            display_width,
+            display_height,
+            u32::from(open.width).max(320),
+            u32::from(open.height).max(180),
+        );
         let demand_fps = u32::from(open.fps.max(1)).min(self.host_fps).clamp(1, 240);
         let demand_bitrate_bps = open
             .bitrate_kbps

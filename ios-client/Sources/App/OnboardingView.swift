@@ -15,6 +15,7 @@ struct OnboardingView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var stepIndex = 0
     @State private var deviceNameDraft = ""
     @State private var nameError: String?
@@ -31,7 +32,7 @@ struct OnboardingView: View {
     }
 
     private var isPadLayout: Bool {
-        sizeClass == .regular
+        sizeClass == .regular && !typeSize.isAccessibilitySize
     }
 
     var body: some View {
@@ -39,8 +40,8 @@ struct OnboardingView: View {
             if isPadLayout {
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 24) {
-                        stepHeader
-                        Spacer()
+                        ScrollView { stepHeader }
+                        Spacer(minLength: 0)
                         stepProgress
                     }
                     .padding(36)
@@ -55,6 +56,7 @@ struct OnboardingView: View {
                                 .padding(36)
                                 .frame(maxWidth: 560, alignment: .leading)
                         }
+                        .id(currentStep.id)
                         Divider()
                         navigationFooter
                             .padding(.horizontal, 36)
@@ -74,6 +76,8 @@ struct OnboardingView: View {
                         }
                         .padding(24)
                     }
+                    .id(currentStep.id)
+                    .scrollDismissesKeyboard(.interactively)
                     Divider()
                     navigationFooter
                         .padding(.horizontal, 24)
@@ -81,6 +85,7 @@ struct OnboardingView: View {
                 }
             }
         }
+        .tint(Color.oynaAccent)
         .interactiveDismissDisabled()
         .onAppear {
             deviceNameDraft = session.myDeviceName
@@ -91,8 +96,13 @@ struct OnboardingView: View {
 
     private var stepProgress: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ProgressView(value: Double(stepIndex + 1), total: Double(max(steps.count, 1)))
-                .tint(Color.oynaAccent)
+            HStack(spacing: 5) {
+                ForEach(steps.indices, id: \.self) { index in
+                    Capsule().fill(index <= stepIndex ? Color.oynaAccent : Color.secondary.opacity(0.18))
+                        .frame(height: 4)
+                }
+            }
+            .accessibilityHidden(true)
             Text("Step \(stepIndex + 1) of \(max(steps.count, 1))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -102,9 +112,20 @@ struct OnboardingView: View {
     @ViewBuilder
     private var stepHeader: some View {
         VStack(alignment: .leading, spacing: 14) {
-            OynaMarkView(size: isPadLayout ? 56 : 44)
+            if currentStep.id == "welcome" {
+                OynaMarkView(size: isPadLayout ? 84 : 64)
+            } else {
+                Image(systemName: stepIcon)
+                    .font(.system(size: 32, weight: .medium))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(Color.oynaAccent)
+                    .frame(width: 60, height: 60)
+                    .background(Color.oynaAccent.opacity(0.1), in: .rect(cornerRadius: 18))
+                    .accessibilityHidden(true)
+            }
             Text(stepTitle(for: currentStep.id))
                 .font(OynaFont.largeTitle)
+                .accessibilityAddTraits(.isHeader)
             Text(stepSubtitle(for: currentStep.id))
                 .font(.body)
                 .foregroundStyle(.secondary)
@@ -126,6 +147,15 @@ struct OnboardingView: View {
             pairFirstStep
         default:
             welcomeStep
+        }
+    }
+
+    private var stepIcon: String {
+        switch currentStep.id {
+        case "name": UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        case "connections": "rectangle.connected.to.line.below"
+        case "permissions": "lock.shield"
+        default: "rectangle.on.rectangle"
         }
     }
 
@@ -173,6 +203,7 @@ struct OnboardingView: View {
                         .font(.title2)
                         .foregroundStyle(Color.oynaAccent)
                         .frame(width: 40, height: 40)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .background(Color.oynaAccent.opacity(0.12), in: .rect(cornerRadius: 10))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(previewName)
@@ -240,11 +271,16 @@ struct OnboardingView: View {
 
     private var pairFirstStep: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if session.discovery.hosts.isEmpty {
+            if session.discovery.localNetworkPermission == .denied {
+                Label("Allow Local Network access in Settings to find nearby devices.", systemImage: "wifi.slash")
+                Button("Open Settings", action: openAppSettings)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+            } else if session.discovery.hosts.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
                         ProgressView()
-                        Text("Looking for your devices…")
+                        Text("Looking for nearby devices…")
                             .foregroundStyle(.secondary)
                     }
                     // After 15 s with nothing, say what usually fixes it.
@@ -326,62 +362,51 @@ struct OnboardingView: View {
         }
     }
 
+    @ViewBuilder
     private var navigationFooter: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                if stepIndex > 0 {
-                    Button("Back") {
-                        stepIndex -= 1
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
+        if stepIndex == 0 && !isPadLayout {
+            Button(action: advance) {
+                Text("Continue").frame(maxWidth: .infinity, minHeight: 26)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .accessibilityIdentifier("onboardingContinueButton")
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    backButton
+                    Spacer(minLength: 8)
+                    stepAction
                 }
-                Spacer(minLength: 8)
-                if currentStep.isSkippable {
-                    Button("Skip for now") {
-                        store.completeOnboarding()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .accessibilityIdentifier("onboardingSkipButton")
+                VStack(spacing: 8) {
+                    stepAction
+                    backButton
                 }
-                Button(stepIndex == steps.count - 1 ? "Done" : "Continue") {
-                    advance()
-                }
+                .buttonSizing(.flexible)
+            }
+            .controlSize(.large)
+        }
+    }
+
+    @ViewBuilder
+    private var backButton: some View {
+        if stepIndex > 0 {
+            Button("Back") { stepIndex -= 1 }
+                .buttonStyle(.bordered)
+        }
+    }
+
+    @ViewBuilder
+    private var stepAction: some View {
+        if currentStep.isSkippable && stepIndex == steps.count - 1 {
+            Button("Skip for now") { store.completeOnboarding() }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("onboardingSkipButton")
+        } else {
+            Button(stepIndex == steps.count - 1 ? "Done" : "Continue", action: advance)
                 .buttonStyle(.borderedProminent)
-                .controlSize(.large)
                 .disabled(currentStep.id == "name" && deviceNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityIdentifier("onboardingContinueButton")
-            }
-
-            VStack(spacing: 10) {
-                Button(stepIndex == steps.count - 1 ? "Done" : "Continue") {
-                    advance()
-                }
-                .frame(maxWidth: .infinity)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(currentStep.id == "name" && deviceNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                HStack(spacing: 10) {
-                    if stepIndex > 0 {
-                        Button("Back") {
-                            stepIndex -= 1
-                        }
-                        .frame(maxWidth: .infinity)
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-                    }
-                    if currentStep.isSkippable {
-                        Button("Skip for now") {
-                            store.completeOnboarding()
-                        }
-                        .frame(maxWidth: .infinity)
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-                    }
-                }
-            }
         }
     }
 
@@ -446,6 +471,7 @@ struct OnboardingView: View {
                 .font(.title2)
                 .foregroundStyle(Color.oynaAccent)
                 .frame(width: 36, height: 36)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .background(Color.oynaAccent.opacity(0.12), in: .rect(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline)
@@ -460,6 +486,7 @@ struct OnboardingView: View {
                 .font(.title2)
                 .foregroundStyle(Color.oynaAccent)
                 .frame(width: 40, height: 40)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .background(Color.oynaAccent.opacity(0.12), in: .rect(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline)
@@ -486,6 +513,7 @@ struct OnboardingView: View {
                     .font(.title2)
                     .foregroundStyle(Color.oynaAccent)
                     .frame(width: 40, height: 40)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .background(Color.oynaAccent.opacity(0.12), in: .rect(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
@@ -516,6 +544,7 @@ struct OnboardingView: View {
                 } else {
                     Button(buttonTitle, action: action)
                         .buttonStyle(.bordered)
+                        .controlSize(.large)
                 }
             }
         }
@@ -575,8 +604,10 @@ struct GetToKnowOynaView: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon)
                 .foregroundStyle(Color.oynaAccent)
-                .frame(width: 24)
-                .padding(.top, 2)
+                .frame(width: 36, height: 36)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .background(Color.oynaAccent.opacity(0.1), in: .rect(cornerRadius: 10))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline)
                 Text(body).font(.subheadline).foregroundStyle(.secondary)
@@ -592,20 +623,32 @@ struct WhatsNewCardView: View {
     let onDismiss: () -> Void
 
     var body: some View {
-        VStack(spacing: 20) {
-            OynaMarkView(size: 48)
-            Text("New in Oyna")
-                .font(.title2.weight(.bold))
-            Text(whatsNewBody(for: entry.id))
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button("Continue", action: onDismiss)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+        ScrollView {
+            VStack(spacing: 20) {
+                if entry.id == "drop" {
+                    Image(systemName: "folder.badge.plus")
+                        .font(.system(size: 52))
+                        .foregroundStyle(Color.oynaAccent)
+                        .accessibilityHidden(true)
+                } else {
+                    OynaMarkView(size: 52)
+                }
+                Text("New in Oyna")
+                    .font(OynaFont.title2)
+                    .accessibilityAddTraits(.isHeader)
+                Text(whatsNewBody(for: entry.id))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("Continue", action: onDismiss)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(28)
         }
-        .padding(28)
-        .presentationDetents([.medium])
+        .defaultScrollAnchor(.center, for: .alignment)
+        .tint(Color.oynaAccent)
+        .presentationDetents([.medium, .large])
     }
 
     private func whatsNewBody(for id: String) -> LocalizedStringKey {

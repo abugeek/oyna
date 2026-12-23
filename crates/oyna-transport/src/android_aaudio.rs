@@ -172,7 +172,10 @@ struct AAudioEngine {
     /// Silence frames emitted by the callback before/between real audio so
     /// hardware timestamps map back onto logical written frame indices.
     silence_frames: AtomicU64,
+    /// Times the sound ran out, not callbacks without sound: a quiet stretch is
+    /// one, or it would look like thousands and grow the device buffer.
     ring_underruns: AtomicU32,
+    ran_dry: AtomicBool,
     started_draining: AtomicBool,
     disconnected: AtomicBool,
 }
@@ -244,9 +247,11 @@ unsafe extern "C" fn data_callback(
         engine
             .silence_frames
             .fetch_add(missing as u64, Ordering::Relaxed);
-        if draining {
+        if draining && !engine.ran_dry.swap(true, Ordering::Relaxed) {
             engine.ring_underruns.fetch_add(1, Ordering::Relaxed);
         }
+    } else {
+        engine.ran_dry.store(false, Ordering::Relaxed);
     }
     AAUDIO_CALLBACK_RESULT_CONTINUE
 }
@@ -337,6 +342,7 @@ pub extern "system" fn Java_oyna_abugeek_mobile_NativeAAudioOutput_nativeOpen(
         read_frame: AtomicU64::new(0),
         silence_frames: AtomicU64::new(0),
         ring_underruns: AtomicU32::new(0),
+        ran_dry: AtomicBool::new(false),
         started_draining: AtomicBool::new(false),
         disconnected: AtomicBool::new(false),
     });

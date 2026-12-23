@@ -1,0 +1,18 @@
+# Throwaway: see ../README.md. Its own workspace, so the product never builds it.
+[workspace]
+
+[package]
+name = "drop-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+oyna-core = { path = "../../../crates/core" }
+oyna-device = { path = "../../../crates/device" }
+oyna-protocol = { path = "../../../crates/protocol" }
+ring = "0.17"
+tokio = { version = "1.40", features = ["rt-multi-thread", "net", "io-util", "time", "macros"] }

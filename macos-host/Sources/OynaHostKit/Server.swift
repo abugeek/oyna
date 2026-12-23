@@ -1637,9 +1637,9 @@ final class ClientSession {
             return false
         }
         if result == 1 {
-            // The bounded transport queue is full. Dropping the newest frame
-            // keeps latency bounded; the next keyframe resynchronizes the
-            // decoder instead of letting an ever-growing queue add delay.
+            // The network is behind. The transport refuses frames until the next
+            // keyframe, so that no growing queue adds delay.
+            encoder?.requestKeyframe()
             return false
         }
         if result != 0 {

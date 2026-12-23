@@ -9,9 +9,34 @@
 //! with key code 0 and its unicode string set to the character instead.
 #![allow(unsafe_code)]
 
-use objc2_core_graphics::{
-    CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
-};
+use objc2_core_graphics::{CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID};
+
+/// The only path from the injector to the live desktop. A test runner can
+/// inherit Accessibility access from the terminal that launched it.
+#[cfg(not(test))]
+pub(crate) fn post(event: &CGEvent) {
+    CGEvent::post(
+        objc2_core_graphics::CGEventTapLocation::HIDEventTap,
+        Some(event),
+    );
+}
+
+#[cfg(test)]
+thread_local! {
+    static EVENTS: std::cell::RefCell<Vec<objc2_core_graphics::CGEventType>> = const {
+        std::cell::RefCell::new(Vec::new())
+    };
+}
+
+#[cfg(test)]
+pub(crate) fn post(event: &CGEvent) {
+    EVENTS.with_borrow_mut(|events| events.push(CGEvent::r#type(Some(event))));
+}
+
+#[cfg(test)]
+pub(crate) fn take_events() -> Vec<objc2_core_graphics::CGEventType> {
+    EVENTS.take()
+}
 
 /// Keysym prefix X11 uses for "this is a unicode code point".
 const KEYSYM_UNICODE_MARK: u32 = 0x0100_0000;
@@ -46,7 +71,7 @@ pub fn post_unicode(keysym: u32, down: bool, flags: CGEventFlags) {
         );
     }
     CGEvent::set_flags(Some(&event), flags);
-    CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
+    post(&event);
 }
 
 #[cfg(test)]

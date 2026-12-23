@@ -5,13 +5,8 @@ import android.content.ClipboardManager
 import android.app.DownloadManager
 import android.content.Intent
 import android.content.Context
-import androidx.appcompat.app.AlertDialog
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.SurfaceTexture
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -39,112 +34,112 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
-import android.widget.ArrayAdapter
-import com.google.android.material.button.MaterialButton as Button
-import com.google.android.material.checkbox.MaterialCheckBox as CheckBox
-import androidx.appcompat.widget.AppCompatEditText as EditText
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Spinner
-import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.widget.AppCompatEditText as EditText
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
+import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.oyna_viewer_ffi.DecodeBudgetHandle
 import uniffi.oyna_viewer_ffi.PhoneFileReceiver
 import uniffi.oyna_viewer_ffi.PhoneFilesRefusal
 import uniffi.oyna_viewer_ffi.PhoneReceiveEvent
 import uniffi.oyna_viewer_ffi.LinkGradeFfi
 import uniffi.oyna_viewer_ffi.LinkHealthHandle
-import uniffi.oyna_viewer_ffi.LinkSampleFfi
 import uniffi.oyna_viewer_ffi.ModePolicyHandle
-import uniffi.oyna_viewer_ffi.OrientationFfi
 import uniffi.oyna_viewer_ffi.ModeSourceFfi
+import uniffi.oyna_viewer_ffi.OrientationFfi
 import uniffi.oyna_viewer_ffi.SessionModeFfi
 import uniffi.oyna_viewer_ffi.TouchLayoutHandle
-import kotlin.math.abs
-import kotlin.math.hypot
-import kotlin.math.max
-import kotlin.math.roundToInt
 
 /**
- * Full-screen Compose-free Android presenter: a TextureView, a MediaCodec
+ * Full-screen Android presenter with Compose controls, a native surface, a MediaCodec
  * decoder, and an IME bridge for remote text input.
  */
 class MainActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
+    private var opening by mutableStateOf(true)
     /** What the person calls the other device; never its address (§3). */
-    private var deviceName = ""
+    private var deviceName by mutableStateOf("")
     private var serviceName: String? = null
     private var addAttempted = false
     /** Technical details on (N6): protocol status, quality and pairing controls. */
     private var developer = false
     private val showUnreachable = Runnable {
         if (!developer && client?.phase?.value == StreamClient.Phase.RECONNECTING) {
-            statusView.text = getString(R.string.session_unreachable, deviceName)
+            statusText = getString(R.string.session_unreachable, deviceName)
         }
     }
-    private val hideStatus = Runnable { if (!developer) statusView.visibility = View.GONE }
+    private val hideStatus = Runnable { if (!developer) statusVisible = false }
     private val autoHideControls = Runnable {
-        if (client?.phase?.value == StreamClient.Phase.LIVE && !editingPad && !menuOpen) {
-            setControlsVisible(false)
+        if (client?.phase?.value == StreamClient.Phase.LIVE && !editingPad && !menuOpen && !trackpadShowing()) {
+            showControls(false)
         }
     }
     private lateinit var videoContainer: FrameLayout
     private lateinit var surfaceView: View
-    private lateinit var controlsContainer: FrameLayout
-    private lateinit var controlsCapsule: LinearLayout
-    private lateinit var controlsHandle: FrameLayout
-    private lateinit var statusDot: View
-    private lateinit var capsuleTitle: TextView
-    private lateinit var resetZoomChip: TextView
-    private lateinit var statusView: TextView
-    private lateinit var fileRowView: TextView
+    private var linkColor by mutableIntStateOf(0xFFFF9F0A.toInt())
+    /** One word for the picture's quality; null until there is a live picture. */
+    private var linkWord by mutableStateOf<String?>(null)
+    private var zoomLabel by mutableStateOf<String?>(null)
+    private var statusText by mutableStateOf("")
+    private var statusVisible by mutableStateOf(true)
+    private var fileLabel by mutableStateOf<String?>(null)
+    private var fileDescription by mutableStateOf<String?>(null)
     private lateinit var files: PhoneFileTransfer
     private val pickFiles = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
-        if (uris.isEmpty()) return@registerForActivityResult
-        // The file picker covers this screen, which ends the session (its
-        // video surface goes away), so the result usually arrives with no
-        // session. The files wait for the one that opens when the person
-        // comes back, instead of failing as "not allowed".
-        val stream = client
-        val limits = stream?.filesLimits?.value
-        if (stream != null && limits != null) {
-            files.send(uris, limits, stream)
-        } else {
-            pendingFiles = uris
-        }
+        // The picker covers this screen, which ends the session. The files wait
+        // for the next one, which starts as soon as this screen is back.
+        if (uris.isNotEmpty()) pendingFiles = uris
+        // Opened from a device card only to send files, and none were picked.
+        else if (intent.getBooleanExtra("sendFiles", false) && !hasBeenLive) finish()
     }
-
-    /** Files picked while no session was open; sent once the next one can take them. */
-    private var pendingFiles: List<Uri> = emptyList()
-    private lateinit var statsView: TextView
-    private lateinit var relativeButton: Button
-    private lateinit var keyboardButton: Button
-    private lateinit var modeButton: Button
-    private lateinit var moreButton: Button
-    private lateinit var minimizeButton: Button
-    private lateinit var disconnectButton: Button
-    private lateinit var modeChip: TextView
+    private var pendingFiles: List<android.net.Uri> = emptyList()
+    private var hasBeenLive = false
+    private var statsVisible by mutableStateOf(false)
+    private var statsText by mutableStateOf("waiting for stream...")
+    private var modeLabel by mutableStateOf<String?>(null)
+    private var gameAvailable by mutableStateOf(false)
+    private var pointerAvailable by mutableStateOf(false)
+    /** The host ignores this device's input, so the controls for it are hidden. */
+    private var watchOnly by mutableStateOf(false)
+    private var captured by mutableStateOf(false)
+    private var keysVisible by mutableStateOf(false)
     private lateinit var touchPad: TouchPadOverlay
-    private var controlsVisible = true
+    private var controlsVisible by mutableStateOf(true)
     private var menuOpen = false
+    /** The rows of the open More sheet; null while it is closed. */
+    private var moreItems by mutableStateOf<List<MoreItem>?>(null)
+    private class MoreItem(val title: String, val value: String? = null, val action: () -> Unit)
     private var audioRoute = AudioOutputRoute.THIS_DEVICE
     private var scaleMode = DisplayScaleMode.FIT
     private var zoomScale = SessionViewport.MIN_ZOOM
@@ -161,15 +156,11 @@ class MainActivity : ComponentActivity() {
     private var decodeBudget: DecodeBudgetHandle? = null
 
     /** Whether the on-screen gamepad is being arranged (plan 06 M4). */
-    private var editingPad = false
+    private var editingPad by mutableStateOf(false)
 
-    private lateinit var editPadButton: Button
-    private lateinit var hidePadButton: Button
-    private lateinit var resetPadButton: Button
-    private lateinit var pointerButton: Button
     private val pointerCapture = PointerCapture()
     private lateinit var keyboardInput: RemoteEditText
-    private lateinit var keyRow: KeyRowView
+    private val keyRow = RemoteKeys { down, keysym -> client?.sendKey(down, keysym) }
     private var audioPlayer: AudioPlayer? = null
     private var clipboardFetchPending = false
 
@@ -212,8 +203,6 @@ class MainActivity : ComponentActivity() {
     private var udp = true
     private var quality = StreamQuality()
     private var pairingCode: String? = null
-    /** The scanned QR link, used once to pair when the host asks. */
-    private var scanUrl: String? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var telemetry: StreamTelemetry? = null
     /** How the link feels, graded in Rust so every app agrees. One per session. */
@@ -233,7 +222,7 @@ class MainActivity : ComponentActivity() {
     private var client: StreamClient? = null
     private var pads: ControllerInput? = null
     private val modePolicy = ModePolicyHandle()
-    private var mode = SessionModeFfi.DESK
+    private var mode by mutableStateOf(SessionModeFfi.DESK)
     private var modePinned = false
     private var modeClock: Job? = null
     private var modeChipJob: Job? = null
@@ -264,10 +253,10 @@ class MainActivity : ComponentActivity() {
 
     private enum class TwoFingerMode { NONE, UNDECIDED, SCROLL, ZOOM_PAN }
 
-    private var relativeMode = false
+    private var relativeMode by mutableStateOf(false)
     /** One finger moves the pointer, tap clicks, two-finger tap right-clicks. */
-    private var trackpadMode = false
-    private val trackpad by lazy { TrackpadGestures(slopPx = 8.dp.toFloat()) }
+    private var trackpadMode by mutableStateOf(false)
+    private val trackpad by lazy { TrackpadGestures(slopPx = 8.px.toFloat()) }
     private var trackpadButtons = 0
     private var trackpadRemainderX = 0f
     private var trackpadRemainderY = 0f
@@ -301,7 +290,10 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onLost(network: Network) {
-            noteNetwork(null)
+            // A late callback for the previous route must not tear down its replacement.
+            if (networkKey?.startsWith("${network.networkHandle}:") == true) {
+                noteNetwork(null)
+            }
         }
     }
 
@@ -318,7 +310,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val Int.dp: Int
+    private val Int.px: Int
         get() = (this * resources.displayMetrics.density).roundToInt()
 
     override fun attachBaseContext(newBase: Context) {
@@ -366,11 +358,18 @@ class MainActivity : ComponentActivity() {
         pairingCode = (intent.getStringExtra("pairing") ?: intent.getStringExtra("pairingCode"))
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-        // A scanned QR link pairs by its secret when the host asks this phone
-        // to be added; it is not an old long code (see ConnectActivity).
-        scanUrl = intent.getStringExtra("scanUrl")?.trim()?.takeIf { ScanLink.isScanLink(it) }
         audioRoute = AudioOutputRoute.load(this)
         scaleMode = DisplayScaleMode.load(this)
+        if (!intent.getBooleanExtra("oneOff", false)) {
+            val touch = TouchMode.load(this)
+            trackpadMode = touch == TouchMode.TRACKPAD
+            relativeMode = touch == TouchMode.LOOK
+        }
+        // Only a yes or no: this activity is exported, so it never takes files
+        // from an intent. The person picks them here.
+        if (savedInstanceState == null && intent.getBooleanExtra("sendFiles", false)) {
+            pickFiles.launch(arrayOf("*/*"))
+        }
 
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -413,6 +412,7 @@ class MainActivity : ComponentActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
+        // A separate layer so the video remains on the decoder surface.
         videoContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             applyViewportTransform()
         }
@@ -457,83 +457,14 @@ class MainActivity : ComponentActivity() {
             ),
         )
 
-        statusView = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 12.5f
-            setPadding(16.dp, 8.dp, 16.dp, 8.dp)
-            background = pillDrawable(0xCC14171E.toInt(), 18.dp, 0x26FFFFFF)
-            text = getString(R.string.session_opening, deviceName)
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-        fileRowView = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            setPadding(16.dp, 8.dp, 16.dp, 8.dp)
-            background = pillDrawable(0xCC14171E.toInt(), 18.dp, 0x26FFFFFF)
-            visibility = View.GONE
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            setOnClickListener {
-                when {
-                    incomingActive -> client?.cancelIncomingFiles()
-                    incomingSavedRow -> {
-                        incomingSavedRow = false
-                        visibility = View.GONE
-                        runCatching {
-                            startActivity(
-                                Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }
-                    }
-                    files.isBusy -> files.cancel()
-                    else -> {
-                        files.dismiss()
-                        visibility = View.GONE
-                    }
-                }
-            }
-        }
+        statusText = getString(R.string.session_opening, deviceName)
+        statsVisible = intent.getBooleanExtra("showStats", false)
         files = PhoneFileTransfer(contentResolver, lifecycleScope) { id, args -> getString(id, *args) }
         lifecycleScope.launch { files.phase.collect { phase -> showFilePhase(phase) } }
         // The latency probe's barcode starts in the top-left corner. Keep the
         // status text from covering it in diagnostic runs.
         if (latencyProbe != null) {
-            statusView.visibility = View.GONE
-        }
-
-        statsView = TextView(this).apply {
-            setTextColor(0xFFE8E8E8.toInt())
-            textSize = 9.5f
-            typeface = Typeface.MONOSPACE
-            setPadding(12.dp, 8.dp, 12.dp, 8.dp)
-            background = pillDrawable(0xB80E1015.toInt(), 12.dp, 0x22FFFFFF)
-            maxLines = 5
-            text = "waiting for stream..."
-            visibility = if (intent.getBooleanExtra("showStats", false)) View.VISIBLE else View.GONE
-            setOnClickListener { visibility = View.GONE }
-            setOnLongClickListener {
-                getSystemService(ClipboardManager::class.java)
-                    ?.setPrimaryClip(ClipData.newPlainText("Oyna stats", text))
-                Toast.makeText(
-                    this@MainActivity,
-                    R.string.stats_copied,
-                    Toast.LENGTH_SHORT,
-                ).show()
-                true
-            }
-        }
-        root.addView(
-            statsView,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.START,
-            ).apply { setMargins(16.dp, 16.dp, 16.dp, 16.dp) },
-        )
-        statusView.setOnLongClickListener {
-            statsView.visibility =
-                if (statsView.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            true
+            statusVisible = false
         }
 
         keyboardInput = RemoteEditText(this).apply {
@@ -542,305 +473,16 @@ class MainActivity : ComponentActivity() {
         }
         root.addView(
             keyboardInput,
-            FrameLayout.LayoutParams(2.dp, 2.dp, Gravity.BOTTOM or Gravity.START),
+            FrameLayout.LayoutParams(2.px, 2.px, Gravity.BOTTOM or Gravity.START),
         )
-        keyRow = KeyRowView(this, StickyModifiers()) { down, keysym ->
-            client?.sendKey(down, keysym)
-        }.apply { visibility = View.GONE }
-        root.addView(
-            keyRow,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM,
-            ),
-        )
-        // The row rides on top of the phone keyboard: lift it by the
-        // keyboard's height, or by the navigation bar when that is taller.
-        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(keyRow) { view, insets ->
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            (view.layoutParams as FrameLayout.LayoutParams).bottomMargin = maxOf(ime.bottom, bars.bottom)
-            view.requestLayout()
-            insets
-        }
         keyboardInput.setOnFocusChangeListener { _, focused ->
-            keyRow.visibility = if (focused) View.VISIBLE else View.GONE
-            if (!focused) {
-                keyRow.reset()
-            }
+            keysVisible = focused
+            if (!focused) keyRow.reset()
         }
-
-        // Floating iOS-parity top glass capsule: compact single row, auto-hides
-        // into a tiny translucent top grabber handle once live so 100% of the
-        // screen stays unobstructed.
-        statusDot = View(this).apply {
-            background = circleDrawable(0xFFFF9F0A.toInt())
-            layoutParams = LinearLayout.LayoutParams(8.dp, 8.dp).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                marginEnd = 6.dp
-            }
-        }
-        capsuleTitle = TextView(this).apply {
-            text = deviceName
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            maxWidth = 104.dp
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                marginEnd = 6.dp
-            }
-            setOnLongClickListener {
-                if (developer) {
-                    statsView.visibility =
-                        if (statsView.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-                }
-                true
-            }
-        }
-        val capsuleDivider = View(this).apply {
-            setBackgroundColor(0x2EFFFFFF)
-            layoutParams = LinearLayout.LayoutParams(1.dp, 18.dp).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                marginEnd = 4.dp
-            }
-        }
-        relativeButton = capsuleButton(
-            R.drawable.ic_sym_touch_app,
-            getString(R.string.pointer_mode_description, getString(R.string.pointer_direct)),
-        ) {
-            showPointerModeMenu()
-            bumpControlsAutoHide()
-        }
-        keyboardButton = capsuleButton(
-            R.drawable.ic_sym_keyboard,
-            getString(R.string.keyboard_description),
-        ) {
-            toggleKeyboard()
-            bumpControlsAutoHide()
-        }
-        modeButton = capsuleButton(
-            R.drawable.ic_sym_desktop_windows,
-            getString(R.string.mode_description),
-        ) {
-            showModeMenu()
-            bumpControlsAutoHide()
-        }.apply {
-            visibility = View.GONE
-        }
-        pointerButton = capsuleButton(
-            R.drawable.ic_sym_mouse_lock_off,
-            getString(R.string.pointer_capture_description),
-        ) {
-            togglePointerCapture()
-            bumpControlsAutoHide()
-        }.apply {
-            visibility = View.GONE
-        }
-        editPadButton = capsuleButton(
-            R.drawable.ic_sym_check,
-            getString(R.string.touch_edit),
-        ) {
-            togglePadEditor()
-            bumpControlsAutoHide()
-        }.apply {
-            visibility = View.GONE
-        }
-        hidePadButton = capsuleButton(
-            R.drawable.ic_sym_left_panel_close,
-            getString(R.string.touch_pad_hide),
-        ) {
-            toggleTouchPadSetting()
-            bumpControlsAutoHide()
-        }.apply {
-            visibility = View.GONE
-        }
-        resetPadButton = capsuleButton(
-            R.drawable.ic_sym_restart_alt,
-            getString(R.string.touch_edit_reset),
-        ) {
-            touchPad.resetLayout()
-            bumpControlsAutoHide()
-        }.apply {
-            visibility = View.GONE
-        }
-        moreButton = capsuleButton(
-            R.drawable.ic_sym_more_horiz,
-            getString(R.string.controls_more_description),
-        ) {
-            showMoreMenu()
-        }
-        minimizeButton = capsuleButton(
-            R.drawable.ic_sym_keyboard_arrow_up,
-            getString(R.string.controls_hide_description),
-        ) {
-            setControlsVisible(false)
-        }
-        // Vector symbols render the same on every ROM; text glyphs did not
-        // (U+23FB left an empty pill on Honor, 2026-11-01).
-        disconnectButton = capsuleButton(
-            R.drawable.ic_sym_close,
-            getString(R.string.console_disconnect),
-            fillColor = 0xE6D93838.toInt(),
-        ) { finish() }
-
-        controlsCapsule = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = pillDrawable(0xD9161920.toInt(), 24.dp, 0x2EFFFFFF)
-            elevation = 8.dp.toFloat()
-            setPadding(12.dp, 4.dp, 6.dp, 4.dp)
-            addView(statusDot)
-            addView(capsuleTitle)
-            addView(capsuleDivider)
-            addView(keyboardButton)
-            addView(relativeButton)
-            addView(modeButton)
-            addView(pointerButton)
-            addView(editPadButton)
-            addView(resetPadButton)
-            addView(moreButton)
-            addView(minimizeButton)
-            addView(disconnectButton)
-        }
-
-        val capsuleScroll = android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-            addView(
-                controlsCapsule,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-        }
-
-        // Tiny unobtrusive grabber pill when minimized (< 0.5% screen area, generous touch zone).
-        val grabberBar = View(this).apply {
-            background = pillDrawable(0x99FFFFFF.toInt(), 3.dp, 0x33000000)
-        }
-        controlsHandle = FrameLayout(this).apply {
-            contentDescription = getString(R.string.controls_show_description)
-            isClickable = true
-            isFocusable = true
-            visibility = View.GONE
-            addView(
-                grabberBar,
-                FrameLayout.LayoutParams(44.dp, 5.dp, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply {
-                    topMargin = 6.dp
-                },
-            )
-            setOnClickListener { setControlsVisible(true) }
-        }
-
-        val topOverlayColumn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            addView(
-                capsuleScroll,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { setMargins(8.dp, 6.dp, 8.dp, 0) },
-            )
-            addView(
-                statusView,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { setMargins(16.dp, 6.dp, 16.dp, 0) },
-            )
-            addView(
-                fileRowView,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { setMargins(16.dp, 6.dp, 16.dp, 0) },
-            )
-        }
-
-        controlsContainer = FrameLayout(this).apply {
-            addView(
-                topOverlayColumn,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.TOP or Gravity.CENTER_HORIZONTAL,
-                ),
-            )
-            addView(
-                controlsHandle,
-                // 48 dp tall so it's easy to hit; the visible bar stays small.
-                FrameLayout.LayoutParams(96.dp, 48.dp, Gravity.TOP or Gravity.CENTER_HORIZONTAL),
-            )
-        }
-        root.addView(
-            controlsContainer,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP,
-            ),
-        )
-
-        // Floating Reset Zoom pill at bottom-center whenever zoomed > 1.02x (parity with iOS).
-        resetZoomChip = TextView(this).apply {
-            visibility = View.GONE
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setPadding(16.dp, 8.dp, 16.dp, 8.dp)
-            background = pillDrawable(0xCC161920.toInt(), 20.dp, 0x33FFFFFF)
-            elevation = 6.dp.toFloat()
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { resetZoom() }
-        }
-        root.addView(
-            resetZoomChip,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
-            ).apply { bottomMargin = 20.dp },
-        )
-
-        // The automatic-switch chip: a small pill under the capsule that names
-        // the mode for three seconds and offers a way back.
-        modeChip = TextView(this).apply {
-            visibility = View.GONE
-            setTextColor(Color.WHITE)
-            background = pillDrawable(0xD9161920.toInt(), 18.dp, 0x2EFFFFFF)
-            textSize = 13.5f
-            setPadding(16.dp, 8.dp, 16.dp, 8.dp)
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                setMode(if (mode == SessionModeFfi.GAME) SessionModeFfi.DESK else SessionModeFfi.GAME)
-                visibility = View.GONE
-            }
-        }
-        root.addView(
-            modeChip,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL,
-            ).apply { topMargin = 64.dp },
-        )
+        root.addView(androidx.compose.ui.platform.ComposeView(this).apply {
+            setContent { MaterialTheme(colorScheme = darkColorScheme()) { SessionOverlay() } }
+        })
         setContentView(root)
-        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(controlsContainer) { view, insets ->
-            val safe = insets.getInsets(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars())
-            view.setPadding(safe.left, safe.top, safe.right, 0)
-            insets
-        }
         hideSystemBars()
         // The connect screen's fields leave the IME up. With
         // `adjustNothing` the keyboard then sits over the stream for the whole
@@ -905,106 +547,151 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun pillDrawable(fillColor: Int, radiusPx: Int, strokeColor: Int): GradientDrawable =
-        GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = radiusPx.toFloat()
-            setColor(fillColor)
-            setStroke(1.dp, strokeColor)
-        }
-
-    private fun circleDrawable(fillColor: Int): GradientDrawable =
-        GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(fillColor)
-        }
-
-    /**
-     * One capsule control: a Material Symbols icon on a 48 dp touch target
-     * (40 dp pill). The name is the content description and the long-press
-     * tooltip. The button never takes key focus, so keystrokes keep going to
-     * the remote screen; TalkBack still reaches it by its description.
-     */
-    private fun capsuleButton(
-        @androidx.annotation.DrawableRes iconRes: Int,
-        description: String,
-        fillColor: Int = 0x1FFFFFFF,
-        onClick: () -> Unit,
-    ): Button = Button(this).apply {
-        text = null
-        icon = androidx.core.content.ContextCompat.getDrawable(context, iconRes)
-        iconTint = ColorStateList.valueOf(Color.WHITE)
-        iconSize = 20.dp
-        iconPadding = 0
-        iconGravity = Button.ICON_GRAVITY_TEXT_START
-        backgroundTintList = ColorStateList.valueOf(fillColor)
-        cornerRadius = 20.dp
-        insetTop = 4.dp
-        insetBottom = 4.dp
-        contentDescription = description
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            tooltipText = description
-        }
-        minWidth = 48.dp
-        minHeight = 48.dp
-        minimumWidth = 48.dp
-        minimumHeight = 48.dp
-        setPadding(12.dp, 0, 12.dp, 0)
-        isFocusable = false
-        layoutParams = LinearLayout.LayoutParams(48.dp, 48.dp).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            marginStart = 2.dp
-        }
-        setOnClickListener { onClick() }
-    }
-
-    private fun setCapsuleIcon(button: Button, @androidx.annotation.DrawableRes iconRes: Int) {
-        button.icon = androidx.core.content.ContextCompat.getDrawable(this, iconRes)
-    }
-
-    private fun setControlsVisible(visible: Boolean) {
-        controlsVisible = visible
-        root.removeCallbacks(autoHideControls)
-        val capsuleHost = controlsCapsule.parent as? View ?: controlsCapsule
-        if (visible) {
-            controlsHandle.visibility = View.GONE
-            capsuleHost.visibility = View.VISIBLE
-            capsuleHost.animate().cancel()
-            capsuleHost.alpha = 0f
-            capsuleHost.translationY = -12.dp.toFloat()
-            capsuleHost.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setDuration(180L)
-                .start()
-            bumpControlsAutoHide()
-        } else {
-            capsuleHost.animate().cancel()
-            capsuleHost.animate()
-                .alpha(0f)
-                .translationY(-12.dp.toFloat())
-                .setDuration(160L)
-                .withEndAction {
-                    if (!controlsVisible) {
-                        capsuleHost.visibility = View.GONE
-                        controlsHandle.visibility = View.VISIBLE
-                        controlsHandle.alpha = 0f
-                        controlsHandle.animate().alpha(1f).setDuration(150L).start()
+    @Composable
+    private fun SessionOverlay() {
+        val game = mode == SessionModeFfi.GAME
+        val oneOff = intent.getBooleanExtra("oneOff", false)
+        Box(Modifier.fillMaxSize()) {
+            OpeningCurtain(opening)
+            touchPad.Controls()
+            Column(Modifier.align(Alignment.TopCenter).safeDrawingPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (controlsVisible) {
+                    // The shared order (§4): name and quality, Keyboard, Touch mode, More, End session.
+                    Row(Modifier.background(Glass, Pill).padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f, fill = false).padding(start = 14.dp, end = 8.dp).combinedClickable(
+                            onLongClick = { if (developer) statsVisible = !statsVisible },
+                            onClick = { bumpControlsAutoHide() })
+                            .semantics(mergeDescendants = true) {}) {
+                            Text(deviceName, Modifier.widthIn(max = 160.dp), color = Ink, maxLines = 1,
+                                fontSize = 14.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            val quality = listOfNotNull(linkWord, if (watchOnly) getString(R.string.watch_only) else null)
+                            if (quality.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.size(8.dp).background(androidx.compose.ui.graphics.Color(linkColor), Pill))
+                                Text(quality.joinToString(" · "), color = Ink.copy(alpha = 0.8f), fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
+                        if (!oneOff && !watchOnly) {
+                            Tool(R.drawable.ic_sym_keyboard, getString(R.string.keyboard_description)) {
+                                toggleKeyboard()
+                                bumpControlsAutoHide()
+                            }
+                            Tool(when (touchMode()) {
+                                TouchMode.TRACKPAD -> R.drawable.ic_sym_mouse
+                                TouchMode.LOOK -> R.drawable.ic_sym_stadia_controller
+                                TouchMode.DIRECT -> R.drawable.ic_sym_touch_app
+                            }, getString(R.string.pointer_mode_description, getString(touchMode().label)),
+                                active = touchMode() != TouchMode.DIRECT) { showPointerModeMenu() }
+                            if (editingPad) {
+                                Tool(R.drawable.ic_sym_check, getString(R.string.touch_edit_done)) { togglePadEditor() }
+                                Tool(R.drawable.ic_sym_restart_alt, getString(R.string.touch_edit_reset)) { touchPad.resetLayout() }
+                            }
+                        }
+                        Tool(R.drawable.ic_sym_more_horiz, getString(R.string.controls_more_description)) { showMoreMenu() }
+                        Tool(R.drawable.ic_sym_close, getString(R.string.console_disconnect), danger = true) { finish() }
+                    }
+                } else {
+                    Box(Modifier.size(88.dp, 32.dp).clickable { showControls(true) }
+                        .semantics { contentDescription = getString(R.string.controls_show_description) },
+                        contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(44.dp, 5.dp).background(Ink.copy(alpha = 0.65f), Pill))
                     }
                 }
-                .start()
+                if (statusVisible) ChipText(statusText, Modifier.combinedClickable(
+                    onClick = {}, onLongClick = { statsVisible = !statsVisible }))
+                fileLabel?.let {
+                    ChipText(it, Modifier.clickable { onFileRow() }
+                        .semantics { contentDescription = fileDescription.orEmpty() })
+                }
+                modeLabel?.let {
+                    ChipText(it, Modifier.clickable {
+                        selectMode(if (game) SessionModeFfi.DESK else SessionModeFfi.GAME)
+                        modeLabel = null
+                    })
+                }
+            }
+            Column(Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                if (statsVisible) Text(statsText,
+                    Modifier.background(Glass).combinedClickable(onClick = { statsVisible = false }, onLongClick = {
+                        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Oyna stats", statsText))
+                        Toast.makeText(this@MainActivity, R.string.stats_copied, Toast.LENGTH_SHORT).show()
+                    }).padding(10.dp), color = Ink, fontSize = 10.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                zoomLabel?.let { ChipText(it, Modifier.clickable { resetZoom() }) }
+                if (keysVisible) keyRow.Bar()
+            }
+            moreItems?.let { MoreSheet(it) }
         }
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun MoreSheet(items: List<MoreItem>) {
+        fun close() {
+            moreItems = null
+            menuOpen = false
+            bumpControlsAutoHide()
+        }
+        ModalBottomSheet(onDismissRequest = ::close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                items.forEach { item ->
+                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { close(); item.action() }
+                        .heightIn(min = 48.dp).padding(horizontal = 24.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(item.title, Modifier.weight(1f))
+                        item.value?.let {
+                            Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun touchMode() = when {
+        trackpadMode -> TouchMode.TRACKPAD
+        relativeMode -> TouchMode.LOOK
+        else -> TouchMode.DIRECT
+    }
+
+    /** Held upright, a trackpad leaves room above the picture, so the bar stays (§4). */
+    private fun trackpadShowing() = trackpadMode && !watchOnly &&
+        resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+
+    private fun showControls(visible: Boolean) {
+        controlsVisible = visible
+        root.removeCallbacks(autoHideControls)
+        if (visible) bumpControlsAutoHide()
     }
 
     private fun bumpControlsAutoHide() {
+        // The bar may have hidden while the mode list was open.
+        if (trackpadShowing()) controlsVisible = true
         root.removeCallbacks(autoHideControls)
         if (controlsVisible &&
+            getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled != true &&
             !editingPad &&
             !menuOpen &&
+            !trackpadShowing() &&
             client?.phase?.value == StreamClient.Phase.LIVE
         ) {
             root.postDelayed(autoHideControls, AUTO_HIDE_CONTROLS_MS)
         }
+    }
+
+    /** The stream's shape, or the same one turned: a shared phone turns while it is watched. */
+    private fun shapePicture(wide: Boolean) {
+        val turned = streamWidth != streamHeight && wide != (streamWidth > streamHeight)
+        val width = if (turned) streamHeight else streamWidth
+        val height = if (turned) streamWidth else streamHeight
+        when (val view = surfaceView) {
+            is AspectSurfaceView -> view.setVideoAspect(width, height)
+            is AspectTextureView -> view.setVideoAspect(width, height)
+        }
+        applyViewportTransform()
     }
 
     private fun applyViewportTransform() {
@@ -1039,17 +726,9 @@ class MainActivity : ComponentActivity() {
         surfaceView.translationX = t.panX
         surfaceView.translationY = t.panY
 
-        if (::resetZoomChip.isInitialized) {
-            if (zoomScale > SessionViewport.ZOOM_EPSILON) {
-                resetZoomChip.text = getString(
-                    R.string.zoom_reset_chip,
-                    String.format(Locale.US, "%.1f", zoomScale),
-                )
-                resetZoomChip.visibility = View.VISIBLE
-            } else {
-                resetZoomChip.visibility = View.GONE
-            }
-        }
+        zoomLabel = if (zoomScale > SessionViewport.ZOOM_EPSILON)
+            getString(R.string.zoom_reset_chip, String.format(Locale.US, "%.1f", zoomScale))
+        else null
     }
 
     private fun resetZoom() {
@@ -1076,12 +755,6 @@ class MainActivity : ComponentActivity() {
         audioPlayer?.setEnabled(audioAvailable && next.playsOnClient)
     }
 
-    private fun audioRouteLabel(route: AudioOutputRoute): String = when (route) {
-        AudioOutputRoute.THIS_DEVICE -> getString(R.string.audio_output_client)
-        AudioOutputRoute.HOST -> getString(R.string.audio_output_host)
-        AudioOutputRoute.BOTH -> getString(R.string.audio_output_both)
-    }
-
     private fun showAudioOutputPicker() {
         val routes = AudioOutputRoute.entries
         val labels = arrayOf(
@@ -1092,7 +765,7 @@ class MainActivity : ComponentActivity() {
         val checked = routes.indexOf(audioRoute).coerceAtLeast(0)
         menuOpen = true
         root.removeCallbacks(autoHideControls)
-        MaterialAlertDialogBuilder(this)
+        OynaDialog(this)
             .setTitle(R.string.audio_output_title)
             .setSingleChoiceItems(labels, checked) { dialog, which ->
                 setAudioRoute(routes[which])
@@ -1106,8 +779,32 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-    /** Unified iOS-parity session controls menu (Audio output, Fit/Fill, Zoom, Quality, etc.). */
-    /** The row under the session bar while files go to the other device. Tap: cancel or dismiss. */
+    /** Sends what was picked once this session is live and the other device says what it takes. */
+    private suspend fun sendPendingFiles(stream: StreamClient) {
+        if (pendingFiles.isEmpty()) return
+        stream.phase.first { it == StreamClient.Phase.LIVE }
+        val limits = withTimeoutOrNull(FILE_LIMITS_WAIT_MS) { stream.filesLimits.filterNotNull().first() }
+        val picked = pendingFiles
+        pendingFiles = emptyList()
+        // No limits means the other device takes no files from this one; send() says so.
+        files.send(picked, limits, stream)
+    }
+
+    /** A tap on the file row: stop what is moving, open what arrived, or put the row away. */
+    private fun onFileRow() {
+        when {
+            incomingActive -> client?.cancelIncomingFiles()
+            files.isBusy -> files.cancel()
+            else -> {
+                if (incomingSavedRow) runCatching { startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) }
+                incomingSavedRow = false
+                files.dismiss()
+                fileLabel = null
+            }
+        }
+    }
+
+    /** The row under the session bar while files go to the other device. */
     private fun showFilePhase(phase: PhoneFileTransfer.Phase) {
         // Files coming from the computer own the row until they finish.
         if (incomingActive) return
@@ -1120,130 +817,81 @@ class MainActivity : ComponentActivity() {
                 resources.getQuantityString(R.plurals.files_sent, phase.saved, phase.saved)
             is PhoneFileTransfer.Phase.Failed -> phase.message
         }
-        fileRowView.visibility = if (text == null) View.GONE else View.VISIBLE
-        fileRowView.text = text
-        fileRowView.contentDescription = when (phase) {
+        fileLabel = text
+        fileDescription = when (phase) {
             is PhoneFileTransfer.Phase.Waiting, is PhoneFileTransfer.Phase.Sending ->
                 getString(R.string.files_row_cancel_description, text)
             else -> text
         }
-        if (text != null && !controlsVisible) setControlsVisible(true)
+        if (text != null && !controlsVisible) showControls(true)
     }
 
+    /** The shared order of More (§4). What the other device does not offer is left out. */
     private fun showMoreMenu() {
         val stream = client
         val features = stream?.features?.value
-        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        val items = mutableListOf<MoreItem>()
+        fun add(title: Int, value: String? = null, action: () -> Unit) { items += MoreItem(getString(title), value, action) }
 
-        if (features?.audio == true) {
-            actions.add(
-                getString(R.string.audio_menu_row, audioRouteLabel(audioRoute)) to {
-                    showAudioOutputPicker()
-                },
-            )
+        if (!watchOnly && !intent.getBooleanExtra("oneOff", false)) {
+            add(R.string.touch_mode, getString(touchMode().label)) { showPointerModeMenu() }
         }
-
-        val scaleLabel = getString(
-            if (scaleMode == DisplayScaleMode.FILL) R.string.display_scale_fill else R.string.display_scale_fit,
-        )
-        actions.add(
-            getString(R.string.display_scale_row, scaleLabel) to {
-                setScaleMode(
-                    if (scaleMode == DisplayScaleMode.FIT) DisplayScaleMode.FILL else DisplayScaleMode.FIT,
-                )
-            },
-        )
-
+        if (stream?.filesLimits?.value != null && !files.isBusy) {
+            add(R.string.files_send) { pickFiles.launch(arrayOf("*/*")) }
+        }
+        if (features?.clipboard == true && !watchOnly) add(R.string.clipboard_title) { showClipboard() }
+        if (features != null && features.displays.size > 1 && !watchOnly) {
+            add(R.string.more_display, features.displays.size.toString()) { showDisplays() }
+        }
+        val fits = scaleMode == DisplayScaleMode.FIT
+        add(R.string.more_screen, getString(if (fits) R.string.display_scale_fit else R.string.display_scale_fill)) {
+            setScaleMode(if (fits) DisplayScaleMode.FILL else DisplayScaleMode.FIT)
+        }
         if (zoomScale > SessionViewport.ZOOM_EPSILON) {
-            actions.add(
-                getString(R.string.zoom_reset_row, String.format(Locale.US, "%.1f", zoomScale)) to {
-                    resetZoom()
-                },
-            )
+            items += MoreItem(getString(R.string.zoom_reset_row, String.format(Locale.US, "%.1f", zoomScale))) { resetZoom() }
         }
-
-        val qualityText = if (quality.automaticQuality) {
-            getString(R.string.quality_auto_button, quality.intent.label)
+        if (features?.audio == true && !watchOnly) {
+            add(R.string.settings_sound, getString(audioRoute.label)) { showAudioOutputPicker() }
+        }
+        add(R.string.settings_picture, if (quality.automaticQuality) {
+            getString(R.string.quality_auto_button, getString(quality.intent.title))
         } else {
             "${quality.height}p @ ${quality.fps} · ${quality.bitrateKbps / 1000}M"
+        }) { showQuality() }
+        if (gameAvailable && !watchOnly) {
+            add(R.string.more_game_mode, getString(when {
+                !modePinned -> R.string.mode_auto
+                mode == SessionModeFfi.GAME -> R.string.mode_game
+                else -> R.string.mode_desk
+            })) { showModeMenu() }
         }
-        actions.add(
-            getString(R.string.quality_menu_row, qualityText) to { showQuality() },
-        )
-
-        if (features != null && features.displays.size > 1) {
-            actions.add(
-                "${getString(R.string.display_title)} (${features.displays.size})" to { showDisplays() },
-            )
-        }
-
-        if (features?.clipboard == true) {
-            actions.add(getString(R.string.clipboard_title) to { showClipboard() })
-        }
-
-        if (stream?.filesLimits?.value != null && !files.isBusy) {
-            actions.add(getString(R.string.files_send) to { pickFiles.launch(arrayOf("*/*")) })
-        }
-
         val landscape = resources.configuration.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        if (touchLayout != null && landscape) {
+        if (touchLayout != null && landscape && !watchOnly) {
             val padOn = TouchPadSetting.isOn(this)
-            actions.add(
-                getString(if (padOn) R.string.touch_pad_hide else R.string.touch_pad_show) to {
-                    toggleTouchPadSetting()
-                },
-            )
-            if (padOn) {
-                actions.add(
-                    getString(if (editingPad) R.string.touch_edit_done else R.string.touch_edit) to {
-                        togglePadEditor()
-                    },
-                )
+            add(if (padOn) R.string.touch_pad_hide else R.string.touch_pad_show) { toggleTouchPadSetting() }
+            if (padOn) add(if (editingPad) R.string.touch_edit_done else R.string.touch_edit) { togglePadEditor() }
+        }
+        if (pointerAvailable && !watchOnly) {
+            add(if (captured) R.string.pointer_capture_on_description else R.string.pointer_capture_description) {
+                togglePointerCapture()
             }
         }
-
-        if (hasPointer()) {
-            actions.add(
-                getString(
-                    if (pointerCapture.isCaptured) {
-                        R.string.pointer_capture_on_description
-                    } else {
-                        R.string.pointer_capture_description
-                    },
-                ) to { togglePointerCapture() },
-            )
+        add(R.string.session_gestures) {
+            OynaDialog(this)
+                .setTitle(R.string.session_gestures)
+                .setMessage(getString(if (watchOnly) R.string.session_gesture_guide_watch else R.string.session_gesture_guide))
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
         }
-
         if (developer) {
-            actions.add(
-                getString(
-                    if (statsView.visibility == View.VISIBLE) {
-                        R.string.stats_toggle_hide
-                    } else {
-                        R.string.stats_toggle_show
-                    },
-                ) to {
-                    statsView.visibility =
-                        if (statsView.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-                },
-            )
-            actions.add(getString(R.string.pairing_title) to { showPairing() })
+            add(if (statsVisible) R.string.stats_toggle_hide else R.string.stats_toggle_show) { statsVisible = !statsVisible }
+            add(R.string.pairing_title) { showPairing() }
         }
 
         menuOpen = true
         root.removeCallbacks(autoHideControls)
-        MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.controls_sheet_title)
-            .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
-                actions[which].second.invoke()
-            }
-            .setNegativeButton(R.string.close, null)
-            .setOnDismissListener {
-                menuOpen = false
-                bumpControlsAutoHide()
-            }
-            .show()
+        moreItems = items
     }
 
     /**
@@ -1303,6 +951,10 @@ class MainActivity : ComponentActivity() {
             runCatching { if (it.isHeld) it.release() }
             wifiLock = null
         }
+    }
+
+    private fun revealSession() {
+        opening = false
     }
 
     private fun startSession() {
@@ -1369,6 +1021,8 @@ class MainActivity : ComponentActivity() {
             telemetry = stats,
             onKeyframeNeeded = { stream.requestKeyframe() },
             onDecoderUnsupported = { runOnUiThread { handleDecoderUnsupported() } },
+            onFirstFrame = { runOnUiThread { if (client === stream) revealSession() } },
+            onShape = { wide -> runOnUiThread { if (client === stream) shapePicture(wide) } },
             onWarmUp = { codec, width, height, fps -> recordDecodeWarmUp(codec, width, height, fps) },
         )
         stats.setExtra {
@@ -1428,12 +1082,13 @@ class MainActivity : ComponentActivity() {
         sessionJob = lifecycleScope.launch {
             launch {
                 stream.status.collect { status ->
-                    if (developer) statusView.text = getString(R.string.status_generic, status)
+                    if (developer) statusText = getString(R.string.status_generic, status)
                 }
             }
             launch {
                 stream.phase.collect { phase -> showPhase(stream, phase) }
             }
+            launch { sendPendingFiles(stream) }
             launch {
                 stream.failure.filterNotNull().collect { failure ->
                     // A typed refusal: show the exact message, keep the saved
@@ -1442,8 +1097,8 @@ class MainActivity : ComponentActivity() {
                         StreamFailure.HostTooOld -> getString(R.string.host_too_old, deviceName)
                     }
                     root.removeCallbacks(hideStatus)
-                    statusView.visibility = View.VISIBLE
-                    statusView.text = text
+                    statusVisible = true
+                    statusText = text
                 }
             }
             launch {
@@ -1455,18 +1110,14 @@ class MainActivity : ComponentActivity() {
                     streamHeight = size.height
                     inputWidth = size.pointWidth
                     inputHeight = size.pointHeight
-                    when (val view = surfaceView) {
-                        is AspectSurfaceView -> view.setVideoAspect(size.width, size.height)
-                        is AspectTextureView -> view.setVideoAspect(size.width, size.height)
-                    }
-                    applyViewportTransform()
+                    shapePicture(size.width > size.height)
                     if (!pointerKnown) {
                         lastPointerX = inputWidth / 2
                         lastPointerY = inputHeight / 2
                         pointerKnown = true
                     }
                     if (developer) {
-                        statusView.text = getString(
+                        statusText = getString(
                             R.string.status_stream,
                             size.codec.label,
                             size.width,
@@ -1519,19 +1170,25 @@ class MainActivity : ComponentActivity() {
             }
             launch {
                 stream.features.collect { features ->
+                    if (features.viewOnly && !watchOnly) {
+                        Toast.makeText(this@MainActivity, R.string.watch_only_hint, Toast.LENGTH_LONG).show()
+                    }
+                    if (watchOnly != features.viewOnly) {
+                        watchOnly = features.viewOnly
+                        updateTouchPadVisibility()
+                    }
                     // Without the capability the switch is hidden and no
                     // SET_MODE is sent: a command nothing would answer is worse
                     // than no command.
-                    modeButton.visibility = if (features.game) View.VISIBLE else View.GONE
+                    gameAvailable = features.game
                     if (features.game &&
                         intent.getBooleanExtra("gameMode", false) &&
                         mode != SessionModeFfi.GAME
                     ) {
-                        setMode(SessionModeFfi.GAME)
+                        selectMode(SessionModeFfi.GAME)
                     }
-                    updateModeButton()
                     // A pointer is only worth capturing when there is one.
-                    pointerButton.visibility = if (hasPointer()) View.VISIBLE else View.GONE
+                    pointerAvailable = hasPointer()
                     updatePointerCaptureButton()
                     player.setEnabled(features.audio && audioRoute.playsOnClient)
                 }
@@ -1548,9 +1205,9 @@ class MainActivity : ComponentActivity() {
                     if (report.sourceFps > 0) {
                         playbackClock?.setSourceFrameRate(report.sourceFps)
                     }
-                    if (statsView.visibility == View.VISIBLE) {
+                    if (statsVisible) {
                         val extraHud = policyHud + avHud
-                        runOnUiThread { statsView.text = report.hud + extraHud }
+                        runOnUiThread { statsText = report.hud + extraHud }
                     }
                     val maxGapMs = report.maxGapMs
                     if (maxGapMs < 0) continue
@@ -1597,7 +1254,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            launch {
+            // Off the main thread: a busy screen must not hold the sound back.
+            launch(Dispatchers.Default) {
                 for (packet in stream.audioPackets) {
                     player.submit(packet)
                 }
@@ -1617,15 +1275,6 @@ class MainActivity : ComponentActivity() {
             }
             launch {
                 stream.approvalAsk.collect { ask -> if (ask != null) showApprovalAsk(stream, ask) }
-            }
-            launch {
-                stream.filesLimits.collect { limits ->
-                    val waiting = pendingFiles
-                    if (limits != null && waiting.isNotEmpty() && !files.isBusy) {
-                        pendingFiles = emptyList()
-                        files.send(waiting, limits, stream)
-                    }
-                }
             }
             launch {
                 stream.notice.collect { notice ->
@@ -1714,7 +1363,6 @@ class MainActivity : ComponentActivity() {
         // change to what the person asked for. Saving it made a brief bad
         // patch permanent — the next launch started at 540p30 and took minutes
         // to climb back (rig, 2026-11-01).
-        updateQualityButton()
         Log.i("Oyna", "policy start ${mode.summary}")
     }
 
@@ -1773,7 +1421,6 @@ class MainActivity : ComponentActivity() {
             ).normalized()
             policyStartMode = decision.mode
             // Not saved; see the note in `startPolicySession`.
-            updateQualityButton()
             runOnUiThread { restartSession() }
             return
         }
@@ -1887,7 +1534,7 @@ class MainActivity : ComponentActivity() {
         sessionJob?.cancel()
         sessionJob = null
         touchPad.releaseAll()
-        touchPad.visibility = View.GONE
+        touchPad.showControls(false)
         // A press that was held when the app went away must not stay held: send
         // a neutral snapshot before the detach, so the host sees the release
         // even if the detach frame is the one that is lost.
@@ -1903,7 +1550,8 @@ class MainActivity : ComponentActivity() {
         if (incomingActive) {
             // The receiver already removed the partial files.
             incomingActive = false
-            fileRowView.text = getString(R.string.files_incoming_stopped)
+            fileLabel = getString(R.string.files_incoming_stopped)
+            fileDescription = fileLabel
         }
         client?.stop()
         client = null
@@ -1958,7 +1606,7 @@ class MainActivity : ComponentActivity() {
     /**
      * A person chose Desk or Game. This pins the mode for the session.
      */
-    private fun setMode(next: SessionModeFfi) {
+    private fun selectMode(next: SessionModeFfi) {
         val active = client ?: return
         if (!active.features.value.game) return
         applyMode(next, ModeSourceFfi.MANUAL)
@@ -1975,7 +1623,6 @@ class MainActivity : ComponentActivity() {
         }
         modePinned = modePolicy.pinned()
         updateClockMode()
-        updateModeButton()
     }
 
     /**
@@ -1995,7 +1642,6 @@ class MainActivity : ComponentActivity() {
         modePinned = modePolicy.pinned()
         mode = modePolicy.mode()
         updateClockMode()
-        updateModeButton()
     }
 
     /**
@@ -2011,7 +1657,6 @@ class MainActivity : ComponentActivity() {
         mode = confirmed
         modePinned = modePolicy.pinned()
         updateClockMode()
-        updateModeButton()
         if (changed && source != ModeSourceFfi.MANUAL) {
             showModeChip(confirmed)
         }
@@ -2031,7 +1676,6 @@ class MainActivity : ComponentActivity() {
                 val confirmed = modePolicy.tick(nowMs()) ?: continue
                 client?.sendMode(confirmed, ModeSourceFfi.AUTO)
                 mode = confirmed
-                updateModeButton()
                 showModeChip(confirmed)
             }
         }
@@ -2042,34 +1686,18 @@ class MainActivity : ComponentActivity() {
         modeClock = null
         modeChipJob?.cancel()
         modeChipJob = null
-        if (::modeChip.isInitialized) modeChip.visibility = View.GONE
-    }
-
-    private fun updateModeButton() {
-        if (!::modeButton.isInitialized) return
-        setCapsuleIcon(
-            modeButton,
-            if (mode == SessionModeFfi.GAME) R.drawable.ic_sym_stadia_controller else R.drawable.ic_sym_desktop_windows,
-        )
-        modeButton.contentDescription = getString(
-            if (mode == SessionModeFfi.GAME) R.string.mode_game_description else R.string.mode_desk_description,
-        )
+        modeLabel = null
     }
 
     private fun showModeMenu() {
-        val popup = android.widget.PopupMenu(this, modeButton)
-        popup.menu.add(0, 1, 0, getString(R.string.mode_desk))
-        popup.menu.add(0, 2, 1, getString(R.string.mode_game))
-        popup.menu.add(0, 3, 2, getString(R.string.mode_auto))
-        popup.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
-                1 -> setMode(SessionModeFfi.DESK)
-                2 -> setMode(SessionModeFfi.GAME)
-                3 -> setModeAuto()
-            }
-            true
-        }
-        popup.show()
+        OynaDialog(this).setTitle(R.string.mode_description)
+            .setItems(arrayOf(getString(R.string.mode_desk), getString(R.string.mode_game), getString(R.string.mode_auto))) { _, index ->
+                when (index) {
+                    0 -> selectMode(SessionModeFfi.DESK)
+                    1 -> selectMode(SessionModeFfi.GAME)
+                    2 -> setModeAuto()
+                }
+            }.setOnDismissListener { bumpControlsAutoHide() }.show()
     }
 
     /**
@@ -2079,15 +1707,13 @@ class MainActivity : ComponentActivity() {
      * An automatic switch is never something that happened without a way back.
      */
     private fun showModeChip(confirmed: SessionModeFfi) {
-        if (!::modeChip.isInitialized) return
         modeChipJob?.cancel()
-        modeChip.text = getString(
+        modeLabel = getString(
             if (confirmed == SessionModeFfi.GAME) R.string.mode_chip_game else R.string.mode_chip_desk,
         )
-        modeChip.visibility = View.VISIBLE
         modeChipJob = lifecycleScope.launch {
             delay(3_000)
-            modeChip.visibility = View.GONE
+            modeLabel = null
         }
     }
 
@@ -2142,21 +1768,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun updatePointerCaptureButton() {
-        if (!::pointerButton.isInitialized) return
-        pointerButton.backgroundTintList = ColorStateList.valueOf(
-            if (pointerCapture.isCaptured) ConsoleStyle.accent(this) else 0x1FFFFFFF,
-        )
-        setCapsuleIcon(
-            pointerButton,
-            if (pointerCapture.isCaptured) R.drawable.ic_sym_mouse_lock else R.drawable.ic_sym_mouse_lock_off,
-        )
-        pointerButton.contentDescription = getString(
-            if (pointerCapture.isCaptured) {
-                R.string.pointer_capture_on_description
-            } else {
-                R.string.pointer_capture_description
-            },
-        )
+        captured = pointerCapture.isCaptured
     }
 
     /**
@@ -2203,7 +1815,6 @@ class MainActivity : ComponentActivity() {
         stored.setScale(TouchPadLayoutStore.scale(this).toUShort())
         touchLayout = stored
         touchPad.setLayout(stored)
-        updateEditPadButton()
     }
 
     /** Stores the layout the overlay is drawing, after an edit. */
@@ -2222,14 +1833,13 @@ class MainActivity : ComponentActivity() {
         editingPad = !editingPad
         touchPad.setEditing(editingPad)
         if (editingPad) {
-            touchPad.visibility = View.VISIBLE
-            setControlsVisible(true)
+            touchPad.showControls(true)
+            showControls(true)
             Toast.makeText(this, R.string.touch_edit_hint, Toast.LENGTH_LONG).show()
         } else {
             updateTouchPadVisibility()
             bumpControlsAutoHide()
         }
-        updateEditPadButton()
     }
 
     /** Hides or shows the on-screen gamepad for this and later sessions. */
@@ -2237,23 +1847,12 @@ class MainActivity : ComponentActivity() {
         if (editingPad) return
         TouchPadSetting.set(this, !TouchPadSetting.isOn(this))
         updateTouchPadVisibility()
-        updateEditPadButton()
-    }
-
-    /** Shows the pad editor's done/reset buttons in the capsule only while editing. */
-    private fun updateEditPadButton() {
-        if (!::editPadButton.isInitialized) return
-        hidePadButton.visibility = View.GONE
-        editPadButton.visibility = if (editingPad) View.VISIBLE else View.GONE
-        setCapsuleIcon(editPadButton, R.drawable.ic_sym_check)
-        editPadButton.contentDescription = getString(R.string.touch_edit_done)
-        resetPadButton.visibility = if (editingPad) View.VISIBLE else View.GONE
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         updateTouchPadVisibility()
-        updateEditPadButton()
+        bumpControlsAutoHide()
     }
 
     /**
@@ -2272,29 +1871,27 @@ class MainActivity : ComponentActivity() {
         val landscape = resources.configuration.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE
         val wanted = active != null &&
+            client?.phase?.value == StreamClient.Phase.LIVE &&
             landscape &&
+            !watchOnly &&
             TouchPadSetting.isOn(this) &&
             active.physicalCount == 0 &&
             touchPad.hasLayout
         if (wanted) {
             if (active?.attachTouchPad() != null) {
-                touchPad.visibility = View.VISIBLE
+                touchPad.showControls(true)
             }
         } else {
             touchPad.releaseAll()
-            touchPad.visibility = View.GONE
+            touchPad.showControls(false)
             active?.detachTouchPad()
         }
     }
-
-    private fun updatePairingButton() = Unit
 
     private fun restartSession() {
         stopSession()
         startSession()
     }
-
-    private fun updateQualityButton() = Unit
 
     /** Applies a host/playout/display frame-rate change without reconnecting. */
     private fun applyLiveFps(fps: Int) {
@@ -2303,7 +1900,7 @@ class MainActivity : ComponentActivity() {
         telemetry?.updateFps(fps)
         applySurfaceCadence(fps)
         lastVideoSize?.takeIf { developer }?.let { size ->
-            statusView.text = getString(
+            statusText = getString(
                 R.string.status_stream,
                 size.codec.label,
                 size.width,
@@ -2432,7 +2029,6 @@ class MainActivity : ComponentActivity() {
             policyStartMode = null
             quality = nextQuality
             StreamQuality.save(this, nextQuality)
-            updateQualityButton()
             Toast.makeText(
                 this,
                 getString(R.string.decoder_fallback, rejected, nextQuality.summary),
@@ -2462,7 +2058,6 @@ class MainActivity : ComponentActivity() {
         policyStartMode = null
         quality = nextQuality
         StreamQuality.save(this, nextQuality)
-        updateQualityButton()
         Toast.makeText(
             this,
             getString(R.string.decoder_fallback, rejected, nextQuality.summary),
@@ -2525,82 +2120,20 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32.dp, 8.dp, 32.dp, 8.dp)
-        }
-        fun addLabel(text: String) {
-            column.addView(
-                TextView(this).apply {
-                    this.text = text
-                    textSize = 13f
-                    setPadding(0, 14.dp, 0, 4.dp)
-                },
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-        }
-        fun addRow(view: View) {
-            column.addView(
-                view,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-        }
-        fun spinner(labels: List<String>, selected: Int): Spinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_item,
-                labels,
-            ).apply {
-                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            }
-            setSelection(selected.coerceIn(0, labels.lastIndex))
-        }
-
-        val automatic = CheckBox(this).apply {
-            isChecked = quality.automaticQuality
-            text = getString(R.string.quality_automatic)
-        }
-        addRow(automatic)
-        val respectBattery = CheckBox(this).apply {
-            isChecked = quality.respectBatterySaver
-            text = getString(R.string.quality_respect_battery_saver)
-        }
-        addRow(respectBattery)
-        addLabel(getString(R.string.quality_profile))
+        var automatic by mutableStateOf(quality.automaticQuality)
+        var respectBattery by mutableStateOf(quality.respectBatterySaver)
         val intentValues = StreamIntent.entries
-        val profileSpinner = spinner(
-            intentValues.map { it.label },
-            intentValues.indexOf(quality.intent),
-        )
-        addRow(profileSpinner)
-
-        addLabel(getString(R.string.quality_resolution))
-        val resolutionSpinner = spinner(resolutionLabels, resolutionIndex)
-        addRow(resolutionSpinner)
-        addLabel(getString(R.string.quality_fps_display, maxDisplayHz()))
-        val fpsSpinner = spinner(fpsLabels, fpsValues.indexOf(selectedFps))
-        addRow(fpsSpinner)
+        val profile = QualityChoice(intentValues.map { getString(it.title) }, intentValues.indexOf(quality.intent))
+        val resolutionChoice = QualityChoice(resolutionLabels, resolutionIndex)
+        val fpsChoice = QualityChoice(fpsLabels, fpsValues.indexOf(selectedFps))
         val bitrateValues = (listOf(4_000, 8_000, 12_000, 20_000, 35_000, 50_000) + quality.bitrateKbps)
             .distinct()
             .sorted()
         val bitrateLabels = bitrateValues.map { kbps ->
             if (kbps % 1_000 == 0) "${kbps / 1_000} Mbps" else "${kbps} kbps"
         }
-        addLabel(getString(R.string.quality_bitrate_max))
-        val bitrateSpinner = spinner(
-            bitrateLabels,
-            bitrateValues.indexOf(quality.bitrateKbps).coerceAtLeast(0),
-        )
-        addRow(bitrateSpinner)
-        addLabel(getString(R.string.quality_cq))
-        val qualitySpinner = spinner(qualityLabels, qualityValues.indexOf(quality.qualityPercent))
-        addRow(qualitySpinner)
+        val rate = QualityChoice(bitrateLabels, bitrateValues.indexOf(quality.bitrateKbps))
+        val cq = QualityChoice(qualityLabels, qualityValues.indexOf(quality.qualityPercent))
         val jitterValues = (listOf(70, 150, 300) + quality.maxJitterMs).distinct().sorted()
         fun jitterLabel(value: Int): String = when (value) {
             70 -> getString(R.string.quality_jitter_low)
@@ -2608,200 +2141,136 @@ class MainActivity : ComponentActivity() {
             300 -> getString(R.string.quality_jitter_smooth)
             else -> getString(R.string.quality_jitter_value, value)
         }
-        addLabel(getString(R.string.quality_jitter))
-        val jitterSpinner = spinner(
-            jitterValues.map(::jitterLabel),
-            jitterValues.indexOf(quality.maxJitterMs),
-        )
-        addRow(jitterSpinner)
-        addLabel(getString(R.string.quality_codec))
-        val codecSpinner = spinner(codecLabels, codecOptions.indexOf(quality.codec).coerceAtLeast(0))
-        addRow(codecSpinner)
-        fun setManualEnabled(enabled: Boolean) {
-            resolutionSpinner.isEnabled = enabled
-            fpsSpinner.isEnabled = enabled
-            bitrateSpinner.isEnabled = enabled
-            qualitySpinner.isEnabled = enabled
-            codecSpinner.isEnabled = enabled
-            profileSpinner.isEnabled = !enabled
-        }
-        setManualEnabled(!automatic.isChecked)
-        automatic.setOnCheckedChangeListener { _, checked -> setManualEnabled(!checked) }
-        addLabel(getString(R.string.quality_help))
-        addRow(
-            TextView(this).apply {
-                setTextColor(0xFFB0B0B0.toInt())
-                textSize = 12f
-                this.text = getString(R.string.quality_note)
-            },
-        )
-
+        val jitter = QualityChoice(jitterValues.map(::jitterLabel), jitterValues.indexOf(quality.maxJitterMs))
+        val codecChoice = QualityChoice(codecLabels, codecOptions.indexOf(quality.codec))
         menuOpen = true
         root.removeCallbacks(autoHideControls)
-        val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.quality_title)
-            .setView(ScrollView(this).apply {
-                isFillViewport = true
-                addView(column)
-            })
-            .setPositiveButton(R.string.quality_apply, null)
+        val dialog = OynaDialog(this).setTitle(R.string.quality_title)
+            .content {
+                Option(getString(R.string.quality_automatic), automatic) { automatic = it }
+                Option(getString(R.string.quality_respect_battery_saver), respectBattery) { respectBattery = it }
+                profile.Picker(getString(R.string.quality_profile), automatic)
+                resolutionChoice.Picker(getString(R.string.quality_resolution), !automatic)
+                fpsChoice.Picker(getString(R.string.quality_fps_display, maxDisplayHz()), !automatic)
+                rate.Picker(getString(R.string.quality_bitrate_max), !automatic)
+                cq.Picker(getString(R.string.quality_cq), !automatic)
+                jitter.Picker(getString(R.string.quality_jitter), !automatic)
+                codecChoice.Picker(getString(R.string.quality_codec), !automatic)
+                Text(getString(R.string.quality_help))
+                Text(getString(R.string.quality_note))
+            }
             .setNegativeButton(android.R.string.cancel, null)
             .setOnDismissListener {
                 menuOpen = false
                 bumpControlsAutoHide()
             }
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-                val automaticMode = automatic.isChecked
-                val selectedIntent = intentValues[profileSpinner.selectedItemPosition]
-                val bitrate = bitrateValues[bitrateSpinner.selectedItemPosition]
-                val resolution = resolutions[resolutionSpinner.selectedItemPosition]
-                val selectedCodec = codecOptions[codecSpinner.selectedItemPosition]
-                if (!automaticMode && !DecoderCapabilities.manualSupports(
-                        selectedCodec,
-                        resolution.width,
-                        resolution.height,
-                    )
-                ) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        getString(R.string.quality_codec_unavailable, selectedCodec.label),
-                        Toast.LENGTH_LONG,
-                    ).show()
-                    return@setOnClickListener
-                }
-                val updated = if (automaticMode) {
-                    quality.copy(
-                        automaticQuality = true,
-                        intent = selectedIntent,
-                        respectBatterySaver = respectBattery.isChecked,
-                    )
-                } else {
-                    StreamQuality(
-                        width = resolution.width,
-                        height = resolution.height,
-                        fps = fpsValues[fpsSpinner.selectedItemPosition],
-                        bitrateKbps = bitrate,
-                        qualityPercent = qualityValues[qualitySpinner.selectedItemPosition],
-                        codec = selectedCodec,
-                        maxJitterMs = jitterValues[jitterSpinner.selectedItemPosition],
-                        automaticQuality = false,
-                        intent = selectedIntent,
-                        respectBatterySaver = respectBattery.isChecked,
-                    ).normalized()
-                }
-                val previous = quality
-                val modeChanged = updated.automaticQuality != previous.automaticQuality ||
-                    updated.intent != previous.intent
-                quality = updated
-                StreamQuality.save(this@MainActivity, updated)
-                updateQualityButton()
-                dialog.dismiss()
-                if (sessionStarted) {
-                    if (automaticMode) {
-                        if (modeChanged) {
-                            policyStartMode = null
-                            restartSession()
-                        }
-                    } else if (modeChanged) {
+        dialog.validate(R.string.quality_apply) {
+            val automaticMode = automatic
+            val selectedIntent = intentValues[profile.index]
+            val bitrate = bitrateValues[rate.index]
+            val resolution = resolutions[resolutionChoice.index]
+            val selectedCodec = codecOptions[codecChoice.index]
+            if (!automaticMode && !DecoderCapabilities.manualSupports(
+                    selectedCodec,
+                    resolution.width,
+                    resolution.height,
+                )
+            ) {
+                Toast.makeText(
+                    this@MainActivity,
+                    getString(R.string.quality_codec_unavailable, selectedCodec.label),
+                    Toast.LENGTH_LONG,
+                ).show()
+                return@validate
+            }
+            val updated = if (automaticMode) {
+                quality.copy(
+                    automaticQuality = true,
+                    intent = selectedIntent,
+                    respectBatterySaver = respectBattery,
+                )
+            } else {
+                StreamQuality(
+                    width = resolution.width,
+                    height = resolution.height,
+                    fps = fpsValues[fpsChoice.index],
+                    bitrateKbps = bitrate,
+                    qualityPercent = qualityValues[cq.index],
+                    codec = selectedCodec,
+                    maxJitterMs = jitterValues[jitter.index],
+                    automaticQuality = false,
+                    intent = selectedIntent,
+                    respectBatterySaver = respectBattery,
+                ).normalized()
+            }
+            val previous = quality
+            val modeChanged = updated.automaticQuality != previous.automaticQuality ||
+                updated.intent != previous.intent
+            quality = updated
+            StreamQuality.save(this@MainActivity, updated)
+            dialog.dismiss()
+            if (sessionStarted) {
+                if (automaticMode) {
+                    if (modeChanged) {
                         policyStartMode = null
                         restartSession()
-                    } else {
-                        val liveFieldsOnly = updated.copy(
-                            fps = previous.fps,
-                            bitrateKbps = previous.bitrateKbps,
-                        ) == previous
-                        val live = liveFieldsOnly &&
-                            (updated.fps == previous.fps ||
-                                client?.setHostFrameRate(updated.fps) == true) &&
-                            (updated.bitrateKbps == previous.bitrateKbps ||
-                                client?.setHostBitrate(updated.bitrateKbps) == true)
-                        if (live) {
-                            if (updated.fps != previous.fps) {
-                                applyLiveFps(updated.fps)
-                            }
-                            Toast.makeText(
-                                this@MainActivity,
-                                if (updated.fps != previous.fps) {
-                                    getString(R.string.frame_rate_applied, updated.fps)
-                                } else {
-                                    getString(R.string.settings_applied)
-                                },
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        } else {
-                            restartSession()
+                    }
+                } else if (modeChanged) {
+                    policyStartMode = null
+                    restartSession()
+                } else {
+                    val liveFieldsOnly = updated.copy(
+                        fps = previous.fps,
+                        bitrateKbps = previous.bitrateKbps,
+                    ) == previous
+                    val live = liveFieldsOnly &&
+                        (updated.fps == previous.fps ||
+                            client?.setHostFrameRate(updated.fps) == true) &&
+                        (updated.bitrateKbps == previous.bitrateKbps ||
+                            client?.setHostBitrate(updated.bitrateKbps) == true)
+                    if (live) {
+                        if (updated.fps != previous.fps) {
+                            applyLiveFps(updated.fps)
                         }
+                        Toast.makeText(
+                            this@MainActivity,
+                            if (updated.fps != previous.fps) {
+                                getString(R.string.frame_rate_applied, updated.fps)
+                            } else {
+                                getString(R.string.settings_applied)
+                            },
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        restartSession()
                     }
                 }
             }
-        }
-        dialog.show()
+        }.show()
     }
 
     private fun showPairing() {
-        val input = EditText(this).apply {
-            setText(pairingCode.orEmpty())
-            hint = getString(R.string.pairing_hint)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            isSingleLine = true
-            textSize = 13f
-            setPadding(32.dp, 12.dp, 32.dp, 12.dp)
-        }
-        var dialog: AlertDialog? = null
-        val pairButton = Button(this).apply {
-            text = getString(R.string.add_title, deviceName)
-            setOnClickListener {
-                dialog?.dismiss()
-                pairThisDevice()
-            }
-        }
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32.dp, 12.dp, 32.dp, 12.dp)
-            addView(input)
-            addView(pairButton)
-        }
-        val created = MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.pairing_title)
+        val input = FormField(pairingCode.orEmpty())
+        val dialog = OynaDialog(this).setTitle(R.string.pairing_title)
             .setMessage(R.string.pairing_help)
-            .setView(layout)
-            .setPositiveButton(R.string.pairing_apply, null)
-            .setNeutralButton(R.string.pairing_clear, null)
             .setNegativeButton(android.R.string.cancel, null)
-            .create()
-        dialog = created
-        created.setOnShowListener {
-            created.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-                val code = input.text.toString().trim()
-                if (PairingKey.parse(code) == null) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        getString(R.string.pairing_invalid),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    return@setOnClickListener
-                }
+        dialog.content {
+            input.Input(getString(R.string.pairing_hint), secret = true)
+            OutlinedButton({ dialog.dismiss(); pairThisDevice() }) { Text(getString(R.string.add_title, deviceName)) }
+        }
+        if (pairingCode != null) dialog.setNeutralButton(R.string.pairing_clear) { _, _ ->
+            pairingCode = null
+            restartSession()
+        }
+        dialog.validate(R.string.pairing_apply) {
+            val code = input.value.trim()
+            if (PairingKey.parse(code) == null) input.error = getString(R.string.pairing_invalid)
+            else {
                 pairingCode = code
-                updatePairingButton()
-                created.dismiss()
-                Log.i("Oyna", "pinned TLS pairing enabled")
+                dialog.dismiss()
                 restartSession()
             }
-            if (pairingCode == null) {
-                created.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).visibility = View.GONE
-            } else {
-                created.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener {
-                    pairingCode = null
-                    updatePairingButton()
-                    created.dismiss()
-                    Log.i("Oyna", "pinned TLS pairing cleared")
-                    restartSession()
-                }
-            }
-        }
-        created.show()
+        }.show()
     }
 
     private fun gradeColor(grade: LinkGradeFfi): Int = when (grade) {
@@ -2810,33 +2279,27 @@ class MainActivity : ComponentActivity() {
         LinkGradeFfi.POOR -> 0xFFFF453A.toInt()
     }
 
+    private fun gradeWord(grade: LinkGradeFfi): String = getString(
+        when (grade) {
+            LinkGradeFfi.GOOD -> R.string.link_good
+            LinkGradeFfi.FAIR -> R.string.link_fair
+            LinkGradeFfi.POOR -> R.string.link_poor
+        },
+    )
+
     /** One second of numbers into the shared grader; the dot and a once-a-session hint follow it. */
     private fun gradeLink(report: StreamTelemetry.Report) {
         val stream = client ?: return
         if (stream.phase.value != StreamClient.Phase.LIVE) return
-        val rtt = stream.policyRttMs()
-        val grade = linkHealth.sample(
-            LinkSampleFfi(
-                rttMs = if (rtt > 0) rtt.toDouble() else -1.0,
-                targetFps = currentHostFps.toDouble(),
-                presentedFps = report.presentedFps.toDouble(),
-                longestGapMs = report.maxGapMs.coerceAtLeast(0).toDouble(),
-            ),
-        )
+        val grade = linkHealth.sample(stream.takeLinkSample(report.presentedFps, report.droppedFrames))
         val hint = linkHealth.takeSlowHint()
         runOnUiThread {
             if (client !== stream) return@runOnUiThread
             val changed = grade != linkGrade
             linkGrade = grade
             if (changed && stream.phase.value == StreamClient.Phase.LIVE) {
-                statusDot.background = circleDrawable(gradeColor(grade))
-                statusDot.contentDescription = getString(
-                    when (grade) {
-                        LinkGradeFfi.GOOD -> R.string.link_good
-                        LinkGradeFfi.FAIR -> R.string.link_fair
-                        LinkGradeFfi.POOR -> R.string.link_poor
-                    },
-                )
+                linkColor = gradeColor(grade)
+                linkWord = gradeWord(grade)
             }
             if (hint) {
                 Toast.makeText(this, R.string.link_slow_hint, Toast.LENGTH_LONG).show()
@@ -2847,6 +2310,7 @@ class MainActivity : ComponentActivity() {
     /** Plain words for where the session is (§3, F8). Technical text only with details on. */
     private fun showPhase(stream: StreamClient, phase: StreamClient.Phase) {
         if (client !== stream) return
+        updateTouchPadVisibility()
         root.removeCallbacks(hideStatus)
         if (phase != StreamClient.Phase.RECONNECTING) root.removeCallbacks(showUnreachable)
         if (phase == StreamClient.Phase.RECONNECTING) {
@@ -2863,20 +2327,21 @@ class MainActivity : ComponentActivity() {
             StreamClient.Phase.UNREACHABLE,
             StreamClient.Phase.ENDED -> 0xFFFF453A.toInt()
         }
-        statusDot.background = circleDrawable(dotColor)
-        capsuleTitle.text = deviceName
+        linkColor = dotColor
+        linkWord = if (phase == StreamClient.Phase.LIVE) gradeWord(linkGrade) else null
         if (phase != StreamClient.Phase.LIVE) {
-            if (!controlsVisible) setControlsVisible(true)
+            if (!controlsVisible) showControls(true)
             root.removeCallbacks(autoHideControls)
-            statusView.visibility = View.VISIBLE
+            statusVisible = true
         }
         when (phase) {
-            StreamClient.Phase.CONNECTING -> if (!developer) statusView.text = getString(R.string.session_opening, deviceName)
+            StreamClient.Phase.CONNECTING -> if (!developer) statusText = getString(R.string.session_opening, deviceName)
             StreamClient.Phase.LIVE -> {
+                hasBeenLive = true
                 if (developer) {
-                    statusView.visibility = View.VISIBLE
+                    statusVisible = true
                 } else {
-                    statusView.visibility = View.GONE
+                    statusVisible = false
                 }
                 bumpControlsAutoHide()
                 if (!OnboardingPrefs.hasSeenHint(this, OnboardingPrefs.HINT_FIRST_SESSION)) {
@@ -2886,18 +2351,18 @@ class MainActivity : ComponentActivity() {
             }
             StreamClient.Phase.RECONNECTING -> {
                 // F8: after 5 s say so plainly; the session stays open and keeps trying.
-                if (!developer) statusView.text = getString(R.string.session_reconnecting)
+                if (!developer) statusText = getString(R.string.session_reconnecting)
                 root.removeCallbacks(showUnreachable)
                 root.postDelayed(showUnreachable, 5_000)
             }
             StreamClient.Phase.SHARING_OFF -> {
-                if (!developer) statusView.text = getString(R.string.session_sharing_off, deviceName)
+                if (!developer) statusText = getString(R.string.session_sharing_off, deviceName)
             }
             StreamClient.Phase.UNREACHABLE -> {
-                if (!developer) statusView.text = getString(R.string.session_firewall_or_unreachable, deviceName)
+                if (!developer) statusText = getString(R.string.session_firewall_or_unreachable, deviceName)
             }
             StreamClient.Phase.NEEDS_ADD -> {
-                if (!developer) statusView.text = getString(R.string.session_needs_add, deviceName)
+                if (!developer) statusText = getString(R.string.session_needs_add, deviceName)
                 if (!addAttempted) {
                     addAttempted = true
                     addThisDevice(stream)
@@ -2905,7 +2370,7 @@ class MainActivity : ComponentActivity() {
             }
             // A typed failure (an old version) already says what happened and what to do.
             StreamClient.Phase.ENDED -> if (!developer && stream.failure.value == null) {
-                statusView.text = getString(R.string.session_ended)
+                statusText = getString(R.string.session_ended)
             }
         }
     }
@@ -2916,17 +2381,13 @@ class MainActivity : ComponentActivity() {
      */
     private fun addThisDevice(stream: StreamClient) {
         lifecycleScope.launch {
-            statusView.visibility = View.VISIBLE
-            statusView.text = getString(R.string.add_waiting, deviceName)
-            val scanned = scanUrl
-            scanUrl = null
-            val result = runCatching {
-                if (scanned != null) {
-                    stream.pairByScan(scanned)
-                } else {
-                    stream.pairDevice { comparison -> askPairingComparison(comparison) }
-                }
-            }
+            statusVisible = true
+            statusText = getString(R.string.add_waiting, deviceName)
+            // A scanned code needs no digits compared, and a web page or another
+            // app can open the same link, so one from outside Oyna asks first.
+            val scanned = intent.getStringExtra("scanned")
+            if (scanned != null && !ScannedHere.has(scanned) && !confirmScanned()) return@launch finish()
+            val result = runCatching { stream.pairDevice(scanned) { comparison -> askPairingComparison(comparison) } }
             result.exceptionOrNull()?.let { Log.e("Oyna", "device pairing failed", it) }
             val outcome = result.getOrNull()
             val pairResult = outcome?.result
@@ -2956,7 +2417,7 @@ class MainActivity : ComponentActivity() {
                             ),
                         )
                     }
-                    statusView.text = getString(R.string.session_opening, deviceName)
+                    statusText = getString(R.string.session_opening, deviceName)
                     restartSession()
                 }
                 else -> {
@@ -2967,8 +2428,8 @@ class MainActivity : ComponentActivity() {
                     } else {
                         getString(R.string.add_cancelled, deviceName)
                     }
-                    statusView.text = message
-                    MaterialAlertDialogBuilder(this@MainActivity)
+                    statusText = message
+                    OynaDialog(this@MainActivity)
                         .setTitle(getString(R.string.add_title, deviceName))
                         .setMessage(message)
                         .setPositiveButton(android.R.string.ok) { _, _ -> finish() }
@@ -2977,6 +2438,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private suspend fun confirmScanned(): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        OynaDialog(this)
+            .setTitle(getString(R.string.add_title, deviceName))
+            .setMessage(R.string.add_scanned_message)
+            .setPositiveButton(R.string.card_add) { _, _ -> answer.complete(true) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener { answer.complete(false) }
+            .show()
+        return answer.await()
     }
 
     /** Developer path: the pairing control in the session toolbar. */
@@ -3043,14 +2516,14 @@ class MainActivity : ComponentActivity() {
                 MotionEvent.ACTION_MOVE -> {
                     val cx = averageX(event)
                     val cy = averageY(event)
-                    if (hypot((cx - threeFingerStartX).toDouble(), (cy - threeFingerStartY).toDouble()) > 24.dp) {
+                    if (hypot((cx - threeFingerStartX).toDouble(), (cy - threeFingerStartY).toDouble()) > 24.px) {
                         threeFingerMoved = true
                     }
                 }
                 MotionEvent.ACTION_UP -> {
                     val elapsed = SystemClock.uptimeMillis() - threeFingerDownAtMs
                     if (!threeFingerMoved && elapsed <= 450L) {
-                        setControlsVisible(!controlsVisible)
+                        showControls(!controlsVisible)
                     }
                     threeFingerDown = false
                     scrolling = false
@@ -3125,9 +2598,9 @@ class MainActivity : ComponentActivity() {
                     val spanDelta = abs(span - twoFingerStartSpan)
                     val yDelta = abs(cy - twoFingerStartY)
                     val xDelta = abs(cx - twoFingerLastX)
-                    if (spanDelta > 16.dp || (scaleMode == DisplayScaleMode.FILL && xDelta > 16.dp)) {
+                    if (spanDelta > 16.px || (scaleMode == DisplayScaleMode.FILL && xDelta > 16.px)) {
                         twoFingerMode = TwoFingerMode.ZOOM_PAN
-                    } else if (yDelta > 12.dp) {
+                    } else if (yDelta > 12.px) {
                         twoFingerMode = TwoFingerMode.SCROLL
                     }
                 }
@@ -3553,22 +3026,12 @@ class MainActivity : ComponentActivity() {
      * to toggle on its own.
      */
     private fun showPointerModeMenu() {
-        val popup = android.widget.PopupMenu(this, relativeButton)
-        popup.menu.add(0, 1, 0, getString(R.string.pointer_direct)).isCheckable = true
-        popup.menu.add(0, 2, 1, getString(R.string.pointer_trackpad)).isCheckable = true
-        popup.menu.add(0, 3, 2, getString(R.string.pointer_look)).isCheckable = true
-        popup.menu.findItem(
-            when {
-                trackpadMode -> 2
-                relativeMode -> 3
-                else -> 1
-            },
-        ).isChecked = true
-        popup.setOnMenuItemClickListener { item ->
-            setPointerMode(trackpad = item.itemId == 2, look = item.itemId == 3)
-            true
-        }
-        popup.show()
+        OynaDialog(this).setTitle(R.string.touch_mode)
+            .setSingleChoiceItems(TouchMode.entries.map { getString(it.label) }.toTypedArray(), touchMode().ordinal) { _, index ->
+                val next = TouchMode.entries[index]
+                TouchMode.save(this, next)
+                setPointerMode(trackpad = next == TouchMode.TRACKPAD, look = next == TouchMode.LOOK)
+            }.setOnDismissListener { bumpControlsAutoHide() }.show()
     }
 
     private fun setPointerMode(trackpad: Boolean, look: Boolean) {
@@ -3578,35 +3041,10 @@ class MainActivity : ComponentActivity() {
         }
         this.trackpad.cancel()
         trackpadMode = trackpad
-        if (relativeMode != look) toggleRelativeMode() else updatePointerModeButton()
+        if (relativeMode != look) toggleRelativeMode()
         if (trackpad) {
             Toast.makeText(this, R.string.pointer_trackpad_hint, Toast.LENGTH_SHORT).show()
         }
-    }
-
-    private fun updatePointerModeButton() {
-        setCapsuleIcon(
-            relativeButton,
-            when {
-                trackpadMode -> R.drawable.ic_sym_mouse
-                relativeMode -> R.drawable.ic_sym_stadia_controller
-                else -> R.drawable.ic_sym_touch_app
-            },
-        )
-        relativeButton.contentDescription = getString(
-            R.string.pointer_mode_description,
-            getString(
-                when {
-                    trackpadMode -> R.string.pointer_trackpad
-                    relativeMode -> R.string.pointer_look
-                    else -> R.string.pointer_direct
-                },
-            ),
-        )
-        relativeButton.tooltipText = relativeButton.contentDescription
-        relativeButton.backgroundTintList = ColorStateList.valueOf(
-            if (trackpadMode || relativeMode) ConsoleStyle.accent(this) else 0x1FFFFFFF,
-        )
     }
 
     /** Sends what a trackpad gesture means, moving the cursor the host draws. */
@@ -3657,7 +3095,6 @@ class MainActivity : ComponentActivity() {
         scrolling = false
         twoFingerMode = TwoFingerMode.NONE
         swallowUntilUp = false
-        updatePointerModeButton()
         hideKeyboard()
         client?.sendRelative(0, 0, 0)
     }
@@ -3679,7 +3116,7 @@ class MainActivity : ComponentActivity() {
         if (!stream.features.value.clipboard) {
             return
         }
-        MaterialAlertDialogBuilder(this)
+        OynaDialog(this)
             .setTitle(R.string.clipboard_title)
             .setMessage(R.string.clipboard_help)
             .setPositiveButton(R.string.clipboard_send) { _, _ ->
@@ -3705,7 +3142,7 @@ class MainActivity : ComponentActivity() {
     /** Names who asks for which device; only Allow lets the request through. */
     private fun showApprovalAsk(stream: StreamClient, ask: ApprovalAsk) {
         var answered = false
-        MaterialAlertDialogBuilder(this)
+        OynaDialog(this)
             .setTitle(getString(R.string.approval_title, ask.requester, ask.host))
             .setMessage(getString(R.string.approval_body, ask.host))
             .setPositiveButton(R.string.approval_allow) { _, _ ->
@@ -3842,14 +3279,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showIncomingRow(text: String) {
-        fileRowView.visibility = View.VISIBLE
-        fileRowView.text = text
-        fileRowView.contentDescription = if (incomingActive) {
-            getString(R.string.files_row_cancel_description, text)
-        } else {
-            text
-        }
-        if (!controlsVisible) setControlsVisible(true)
+        fileLabel = text
+        fileDescription = if (incomingActive) getString(R.string.files_row_cancel_description, text) else text
+        if (!controlsVisible) showControls(true)
     }
 
     private fun showDisplays() {
@@ -3858,7 +3290,7 @@ class MainActivity : ComponentActivity() {
         if (displays.size <= 1) {
             return
         }
-        MaterialAlertDialogBuilder(this)
+        OynaDialog(this)
             .setTitle(R.string.display_title)
             .setItems(displays.map { it.name }.toTypedArray()) { _, which ->
                 val display = displays[which]
@@ -3928,39 +3360,6 @@ class MainActivity : ComponentActivity() {
             }
         }
         return super.onKeyUp(keyCode, event)
-    }
-
-    private fun keysymFor(event: KeyEvent): Int {
-        val unicode = event.getUnicodeChar(event.metaState)
-        if (unicode > 0) {
-            return unicode
-        }
-        return when (event.keyCode) {
-            KeyEvent.KEYCODE_ENTER -> 0xFF0D
-            KeyEvent.KEYCODE_DEL -> 0xFF08
-            KeyEvent.KEYCODE_FORWARD_DEL -> 0xFFFF
-            KeyEvent.KEYCODE_ESCAPE -> 0xFF1B
-            KeyEvent.KEYCODE_TAB -> 0xFF09
-            KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> 0xFFE1
-            KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT -> 0xFFE3
-            KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT -> 0xFFE9
-            KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT -> 0xFFE7
-            KeyEvent.KEYCODE_DPAD_LEFT -> 0xFF51
-            KeyEvent.KEYCODE_DPAD_UP -> 0xFF52
-            KeyEvent.KEYCODE_DPAD_RIGHT -> 0xFF53
-            KeyEvent.KEYCODE_DPAD_DOWN -> 0xFF54
-            KeyEvent.KEYCODE_MOVE_HOME -> 0xFF50
-            KeyEvent.KEYCODE_MOVE_END -> 0xFF57
-            KeyEvent.KEYCODE_PAGE_UP -> 0xFF55
-            KeyEvent.KEYCODE_PAGE_DOWN -> 0xFF56
-            else -> {
-                if (event.keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12) {
-                    0xFFBE + (event.keyCode - KeyEvent.KEYCODE_F1)
-                } else {
-                    0
-                }
-            }
-        }
     }
 
     override fun onResume() {
@@ -4174,7 +3573,8 @@ class MainActivity : ComponentActivity() {
         private const val DEFAULT_PORT = RememberedDevices.DEFAULT_PORT
         private const val RELATIVE_SENSITIVITY = 1.75f
         private const val GAMEPAD_SENSITIVITY = 14f
-        private const val AUTO_HIDE_CONTROLS_MS = 3_500L
+        private const val AUTO_HIDE_CONTROLS_MS = 2_000L
+        private const val FILE_LIMITS_WAIT_MS = 5_000L
 
         /** On a first session, a phone copy this recent beats the computer's clipboard. */
         private const val FRESH_COPY_MS = 120_000L
@@ -4185,5 +3585,43 @@ class MainActivity : ComponentActivity() {
         private const val COEX_STALL_MS = 150
         private const val COEX_WINDOW_SECONDS = 8
         private const val COEX_STALLED_SECONDS = 5
+    }
+}
+
+/** The X11 key code the hosts expect for a phone or hardware key, or 0. */
+internal fun keysymFor(event: KeyEvent): Int {
+    // Enter and Tab have control characters (10, 9) that no host knows, so
+    // only printable ones pass. With Ctrl, Alt or Meta held a letter has no
+    // character at all: send the plain letter, the host holds the modifier.
+    val shift = event.metaState and (KeyEvent.META_SHIFT_MASK or KeyEvent.META_CAPS_LOCK_ON)
+    val unicode = event.getUnicodeChar(event.metaState).takeIf { it != 0 } ?: event.getUnicodeChar(shift)
+    if (unicode >= 0x20) {
+        return unicode
+    }
+    return when (event.keyCode) {
+        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> 0xFF0D
+        KeyEvent.KEYCODE_DEL -> 0xFF08
+        KeyEvent.KEYCODE_FORWARD_DEL -> 0xFFFF
+        KeyEvent.KEYCODE_ESCAPE -> 0xFF1B
+        KeyEvent.KEYCODE_TAB -> 0xFF09
+        KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> 0xFFE1
+        KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT -> 0xFFE3
+        KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT -> 0xFFE9
+        KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT -> 0xFFE7
+        KeyEvent.KEYCODE_DPAD_LEFT -> 0xFF51
+        KeyEvent.KEYCODE_DPAD_UP -> 0xFF52
+        KeyEvent.KEYCODE_DPAD_RIGHT -> 0xFF53
+        KeyEvent.KEYCODE_DPAD_DOWN -> 0xFF54
+        KeyEvent.KEYCODE_MOVE_HOME -> 0xFF50
+        KeyEvent.KEYCODE_MOVE_END -> 0xFF57
+        KeyEvent.KEYCODE_PAGE_UP -> 0xFF55
+        KeyEvent.KEYCODE_PAGE_DOWN -> 0xFF56
+        else -> {
+            if (event.keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12) {
+                0xFFBE + (event.keyCode - KeyEvent.KEYCODE_F1)
+            } else {
+                0
+            }
+        }
     }
 }

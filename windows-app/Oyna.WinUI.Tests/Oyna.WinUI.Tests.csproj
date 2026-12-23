@@ -34,6 +34,7 @@
     <Compile Include="..\Oyna.WinUI\WindowsFirewallPolicy.cs" Link="WindowsFirewallPolicy.cs" />
     <Compile Include="..\Oyna.WinUI\LaunchArguments.cs" Link="LaunchArguments.cs" />
     <Compile Include="..\Oyna.WinUI\SessionHistoryFile.cs" Link="SessionHistoryFile.cs" />
+    <Compile Include="..\Oyna.WinUI\StoredData.cs" Link="StoredData.cs" />
   </ItemGroup>
 
   <ItemGroup>

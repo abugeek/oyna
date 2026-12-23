@@ -115,28 +115,6 @@ internal static class ConsoleExperience
         return "\uE7F4";
     }
 
-    internal static bool MatchesDeviceFilter(
-        string? query,
-        string displayName,
-        string canonicalName,
-        string statusLine,
-        string host,
-        bool showDetails)
-    {
-        if (string.IsNullOrWhiteSpace(query))
-        {
-            return true;
-        }
-        var needle = query.Trim();
-        if (displayName.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
-            canonicalName.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
-            statusLine.Contains(needle, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-        return showDetails && host.Contains(needle, StringComparison.OrdinalIgnoreCase);
-    }
-
     private static bool ContainsAny(string haystack, params string[] needles)
     {
         foreach (var needle in needles)

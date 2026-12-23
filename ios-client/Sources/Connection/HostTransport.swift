@@ -16,17 +16,20 @@ actor HostTransport {
     private var timedOut = false
     private let paired: Bool
     private let legacyCode: String?
+    /// Asks a person at a host outside the trusted group for a one-time visit.
+    private let oneOff: Bool
     private var link: AsyncCoreTls?
     private var pinnedLegacyToken: Data?
     private var prefetchedRaw = Data()
 
-    init(settings: ConnectionSettings, legacyCode: String? = nil) throws {
+    init(settings: ConnectionSettings, legacyCode: String? = nil, oneOff: Bool = false) throws {
         guard settings.isValid, NWEndpoint.Port(rawValue: UInt16(settings.port)) != nil else {
             throw ClientError.message("Enter a host and a port from 1 to 65535.")
         }
         self.settings = settings
         self.paired = settings.paired
         self.legacyCode = legacyCode
+        self.oneOff = oneOff
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         self.connection = Self.makeConnection(settings: settings, parameters: NWParameters(tls: nil, tcp: tcp))
@@ -47,7 +50,11 @@ actor HostTransport {
         )
     }
 
-    func open() async throws {
+    /// `reconnecting`: this host already streamed to us over TLS in this session.
+    /// A line that drops during its handshake is then a host going away, not an
+    /// old host or a refused identity, so the caller may try again. Every try
+    /// still uses the same authenticated transport.
+    func open(reconnecting: Bool = false) async throws {
         let transport: ViewerTransport
         do {
             transport = try ViewerSecurity.transport(
@@ -87,13 +94,14 @@ actor HostTransport {
                     try await openPinnedLegacyOPA1(credential: credential)
                 }
             case .deviceTLS:
-                link = try await AsyncCoreTls.connect(
-                    core: CoreDevice.shared,
-                    readRecord: { [weak self] in
+                let start = oneOff ? AsyncCoreTls.connectOnce : AsyncCoreTls.connect
+                link = try await start(
+                    CoreDevice.shared,
+                    { [weak self] in
                         guard let self else { throw CancellationError() }
                         return try await self.receiveRecord()
                     },
-                    writeRecord: { [weak self] data in
+                    { [weak self] data in
                         guard let self else { throw CancellationError() }
                         try await self.sendRaw(data)
                     }
@@ -101,11 +109,14 @@ actor HostTransport {
             @unknown default:
                 throw ClientError.insecureHost
             }
+        } catch let error as NWError where reconnecting {
+            DebugLog.write("transport lost during handshake: \(error)")
+            throw error
         } catch let error as ClientError {
             // A plaintext OYN1 listener reads the ClientHello as a bad header
             // and closes; that is the removed transport, not a transient
             // network error. Trust failures stay authentication errors.
-            if case .message(let text) = error,
+            if !reconnecting, case .message(let text) = error,
                text == "The host closed the stream." || text == "The host returned an empty read." {
                 throw ClientError.insecureHost
             }
@@ -182,19 +193,31 @@ actor HostTransport {
     /// Runs scan-to-pair after scanning the host's QR code (Phase 2 N8).
     func pairScan(qrUrl: String) async throws -> PairingOutcome {
         try await waitReady()
+        // The host's person has to tap Add, so wait as long as the host does
+        // (PAIRING_TIMEOUT in crates/device). Closing the connection is what
+        // ends a pending read, for the deadline and for Cancel alike.
+        let deadline = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(150)); await self?.expire() }
+            catch { return }
+        }
+        defer { deadline.cancel() }
         do {
-            let tls = try await AsyncCoreTls.pairScan(
-                qrUrl: qrUrl,
-                core: CoreDevice.shared,
-                readRecord: { [weak self] in
-                    guard let self else { throw CancellationError() }
-                    return try await self.receiveRecord()
-                },
-                writeRecord: { [weak self] data in
-                    guard let self else { throw CancellationError() }
-                    try await self.sendRaw(data)
-                }
-            )
+            let tls = try await withTaskCancellationHandler {
+                try await AsyncCoreTls.pairScan(
+                    qrUrl: qrUrl,
+                    core: CoreDevice.shared,
+                    readRecord: { [weak self] in
+                        guard let self else { throw CancellationError() }
+                        return try await self.receiveRecord()
+                    },
+                    writeRecord: { [weak self] data in
+                        guard let self else { throw CancellationError() }
+                        try await self.sendRaw(data)
+                    }
+                )
+            } onCancel: {
+                Task { await self.close() }
+            }
             return PairingOutcome(
                 resolvedTier: tls.resolvedPairingTier,
                 downgradedFromMine: tls.pairingDowngradedFromMine,

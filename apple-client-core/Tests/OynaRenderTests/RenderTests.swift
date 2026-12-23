@@ -2,6 +2,7 @@ import CoreVideo
 import Foundation
 import Metal
 import OynaStreamCore
+import QuartzCore
 import XCTest
 
 @testable import OynaRender
@@ -58,6 +59,30 @@ final class RenderTests: XCTestCase {
         XCTAssertFalse(renderer.render(interFrame, to: texture))
         XCTAssertEqual(renderer.counters.dropped, 1)
         XCTAssertEqual(renderer.counters.frames, 0)
+    }
+
+    /// A phone turned on its side: the stream started tall and is now wide.
+    func testTheLayerFollowsAPictureThatTurns() throws {
+        let renderer = try OynaRenderer()
+        let layer = CAMetalLayer()
+        renderer.attach(to: layer)
+        renderer.configure(codec: .h264, width: Self.height, height: Self.width)
+        renderer.push(try fixture("red", extension: "h264", codec: .h264)[0])
+        XCTAssertEqual(layer.drawableSize, CGSize(width: Self.width, height: Self.height))
+    }
+
+    /// Whoever shows the pictures hears of it, so a new key picture can be asked for.
+    func testAnUndecodablePictureIsReported() throws {
+        let renderer = try OynaRenderer()
+        var reports = 0
+        renderer.onUndecodable = { _ in reports += 1 }
+        renderer.configure(codec: .h264, width: Self.width, height: Self.height)
+        let whole = try fixture("red", extension: "h264", codec: .h264)[0]
+        renderer.push(VideoAccessUnit(ptsMicroseconds: 0, isKeyframe: false, data: whole.data))
+        XCTAssertEqual(reports, 1)
+        renderer.push(whole)
+        XCTAssertEqual(reports, 1)
+        XCTAssertEqual(renderer.counters.frames, 1)
     }
 
     func testPercentileIsNearestRank() {

@@ -20,8 +20,8 @@ use oyna_mac_input_bridge::keymap;
 
 use objc2_core_foundation::CGPoint;
 use objc2_core_graphics::{
-    CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
-    CGEventType, CGMouseButton, CGScrollEventUnit,
+    CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventType,
+    CGMouseButton, CGScrollEventUnit,
 };
 
 use crate::displays;
@@ -324,7 +324,7 @@ impl MacInputSink {
             return;
         };
         CGEvent::set_flags(Some(&event), flags);
-        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
+        crate::ffi_event::post(&event);
     }
 
     fn post_mouse(event_type: CGEventType, point: CGPoint, button: CGMouseButton) {
@@ -345,7 +345,7 @@ impl MacInputSink {
                 i64::from(button.0),
             );
         }
-        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
+        crate::ffi_event::post(&event);
     }
 
     fn post_scroll(scroll_x: i16, scroll_y: i16, point: CGPoint) {
@@ -362,7 +362,7 @@ impl MacInputSink {
             tracing::warn!("CGEventCreateScrollWheelEvent2 returned nothing");
             return;
         };
-        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
+        crate::ffi_event::post(&event);
     }
 
     /// Applies a button-mask transition and a position in one call.
@@ -536,7 +536,7 @@ impl InputSink for MacInputSink {
         // macOS has no synthetic digitizer injection API (D5): map pen to pointer.
         let point = self.host_point(event.x, event.y);
         let button = if event.buttons & oyna_protocol::PEN_BUTTON_BARREL != 0 {
-            2 // right button
+            4 // VNC right button (2 is middle)
         } else {
             u8::from(event.buttons & oyna_protocol::PEN_BUTTON_ERASER == 0)
         };
@@ -546,6 +546,14 @@ impl InputSink for MacInputSink {
             _ /* Up, Hover */ => 0,
         };
         self.apply_pointer(buttons, point);
+    }
+}
+
+impl Drop for MacInputSink {
+    fn drop(&mut self) {
+        // A cancelled session can skip the engine's normal release_all.
+        // Only release inputs this sink still owns.
+        self.release_all();
     }
 }
 
@@ -709,8 +717,35 @@ mod tests {
             action: oyna_protocol::PenAction::Down.wire_id(),
         };
         sink.pen(&pen_down);
-        assert_eq!(sink.pressed_buttons, 2);
+        assert_eq!(sink.pressed_buttons, 4);
         assert_eq!(sink.last_point.x, 300.0);
         assert_eq!(sink.last_point.y, 200.0);
+        sink.pen(&oyna_protocol::PenEvent {
+            action: oyna_protocol::PenAction::Up.wire_id(),
+            pressure: 0,
+            ..pen_down
+        });
+        assert_eq!(sink.pressed_buttons, 0);
+        drop(sink);
+        assert_eq!(
+            crate::ffi_event::take_events(),
+            [
+                CGEventType::LeftMouseDown,
+                CGEventType::LeftMouseUp,
+                CGEventType::RightMouseDown,
+                CGEventType::RightMouseUp,
+            ]
+        );
+    }
+
+    #[test]
+    fn dropping_a_sink_releases_a_held_middle_button_exactly_once() {
+        let mut sink = MacInputSink::new(DisplayBounds::pixels(100, 100), 100, 100);
+        sink.pointer(2, 50, 50);
+        drop(sink);
+        assert_eq!(
+            crate::ffi_event::take_events(),
+            [CGEventType::OtherMouseDown, CGEventType::OtherMouseUp]
+        );
     }
 }

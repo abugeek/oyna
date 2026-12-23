@@ -1,6 +1,7 @@
 package oyna.abugeek.mobile
 
 import android.content.Context
+import android.content.Intent
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
@@ -21,6 +22,8 @@ import uniffi.oyna_core_ffi.Core
 import uniffi.oyna_core_ffi.KeyStoreFailure
 import uniffi.oyna_core_ffi.Platform
 import uniffi.oyna_core_ffi.PlatformKeyStore
+
+private const val FORGET_REASON = "Forget everything"
 
 /**
  * The core's wrapping key in Android Keystore.
@@ -57,6 +60,15 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
     }
 
     override fun authenticate(reason: String) = authenticate(reason, reuseGrace = true)
+
+    /** The core gives its reasons in English; what the person approves is shown in their language. */
+    private fun promptTitle(context: Context, reason: String): String = when (reason) {
+        "Add a device", "Save this device" -> context.getString(R.string.this_device_add)
+        "Add to My Devices" -> context.getString(R.string.saved_make_mine)
+        "Remove a device" -> context.getString(R.string.trusted_remove)
+        FORGET_REASON -> context.getString(R.string.forget_everything)
+        else -> reason
+    }
 
     /**
      * Asks for the unlock, or reuses a recent one.
@@ -99,9 +111,7 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
         var verified = false
         val cancellation = CancellationSignal()
         val prompt = BiometricPrompt.Builder(activity)
-            // Localised: the same title for every unlock; the reason says what it's for.
-            .setTitle(activity.getString(R.string.unlock_title))
-            .setSubtitle(reason)
+            .setTitle(promptTitle(activity, reason))
             .setAllowedAuthenticators(allowed)
             .build()
         val callback = object : BiometricPrompt.AuthenticationCallback() {
@@ -262,11 +272,13 @@ object DeviceCore {
     fun forgetEverything(context: Context): Boolean {
         val keyStore = AndroidPlatformKeyStore()
         try {
-            keyStore.authenticate(context.getString(R.string.forget_everything_unlock_reason), reuseGrace = false)
+            keyStore.authenticate(FORGET_REASON, reuseGrace = false)
         } catch (denied: KeyStoreFailure) {
             Log.i(TAG, "forget everything cancelled: ${denied.message}")
             return false
         }
+        // Sharing keeps the keys in memory and writes the session list.
+        context.stopService(Intent(context, ScreenHostService::class.java))
         synchronized(this) {
             core = null
         }
@@ -275,7 +287,9 @@ object DeviceCore {
         runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             .takeIf { it.containsAlias("oyna-host-identity-v2") }
             ?.deleteEntry("oyna-host-identity-v2") }
-        for (name in listOf("oyna_connect", "stream_quality", "oyna_pairing", "oyna_settings", "oyna_onboarding")) {
+        HostSessionHistory.clear(context)
+        for (name in listOf("oyna_connect", "stream_quality", "oyna_pairing", "oyna_settings", "oyna_onboarding",
+            "session_controls", HostActivity.PREFS)) {
             context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
         }
         unlockTimestamp = 0

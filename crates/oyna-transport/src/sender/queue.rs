@@ -7,9 +7,13 @@ use super::command::Command;
 use super::{SenderError, SenderStats};
 
 /// A slow network or encoder must not make the viewer replay a backlog of
-/// stale frames. Controls stay ordered and are retained when possible; when
-/// the queue fills, the oldest video frame is evicted. Dropping a frame leaves
-/// a frame-id gap, which makes the receiver request a fresh keyframe.
+/// stale frames. Controls stay ordered and are retained when possible.
+///
+/// Nothing after a dropped frame can be decoded until the next keyframe, so when
+/// the queue fills, everything waiting is dropped and frames are refused until a
+/// keyframe comes. The host has to make one then: the receiver sees no gap, and
+/// its own request may be stuck on the same bad link. A keyframe also replaces
+/// whatever still waits, which nobody needs any more.
 #[derive(Debug)]
 pub(super) struct CommandQueue {
     state: Mutex<QueueState>,
@@ -24,6 +28,8 @@ const CONTROL_QUEUE_CAPACITY: usize = 256;
 struct QueueState {
     controls: VecDeque<Command>,
     frames: VecDeque<Command>,
+    /// A frame was dropped and no keyframe has come since.
+    broken: bool,
     closed: bool,
 }
 
@@ -53,9 +59,16 @@ impl CommandQueue {
         if queue.closed {
             return Err(SenderError::Closed);
         }
-        if queue.frames.len() >= self.capacity {
-            queue.frames.pop_front();
+        let keyframe = matches!(command, Command::Frame { keyframe: true, .. });
+        if keyframe || queue.frames.len() >= self.capacity {
+            let waiting = u64::try_from(queue.frames.len()).unwrap_or(u64::MAX);
+            stats.dropped_frames.fetch_add(waiting, Ordering::Relaxed);
+            queue.frames.clear();
+            queue.broken = !keyframe;
+        }
+        if queue.broken {
             stats.dropped_frames.fetch_add(1, Ordering::Relaxed);
+            return Err(SenderError::QueueFull);
         }
         queue.frames.push_back(command);
         self.wake.notify_one();
@@ -136,6 +149,17 @@ impl CommandQueue {
                 Err(_) => return PopTimeout::Closed,
             };
         }
+    }
+
+    /// Whether the next frame is a keyframe. It is always the first one: it
+    /// replaced what waited before it.
+    pub(super) fn keyframe_waits(&self) -> bool {
+        self.state.lock().is_ok_and(|state| {
+            matches!(
+                state.frames.front(),
+                Some(Command::Frame { keyframe: true, .. })
+            )
+        })
     }
 
     pub(super) fn close(&self) {

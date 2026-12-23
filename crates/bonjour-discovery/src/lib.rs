@@ -1,7 +1,11 @@
 //! OynaStream host discovery (Bonjour mDNS + /24 port probe) with a local loopback guard.
 
+#[cfg(feature = "mdns")]
 pub mod advertiser;
 pub mod broadcast;
+#[cfg(feature = "mdns")]
+pub mod drop;
+#[cfg(feature = "mdns")]
 pub use advertiser::{Advertisement, HostAdvertiser, TXT_VERSION};
 pub use broadcast::{
     BroadcastAdvertisement, BroadcastResponder, OYNA_DISCOVERY_PORT, PROBE_MAGIC,
@@ -9,18 +13,26 @@ pub use broadcast::{
 };
 
 use std::collections::HashSet;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream as StdTcpStream, UdpSocket};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 
-use mdns_sd::{ServiceDaemon, ServiceEvent};
+#[cfg(feature = "mdns")]
+use mdns_sd::{ServiceDaemon, ServiceEvent, instance_name_unescaped};
 use oyna_core::{neutral_label, rid_from_hex};
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "mdns")]
+use std::{
+    net::TcpStream as StdTcpStream,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
 
 pub const OYNA_MDNS_SERVICE: &str = "_oyna._tcp.local.";
 
+#[cfg(feature = "mdns")]
 /// Stop a daemon and wait for its shutdown acknowledgement.
 ///
 /// `ServiceDaemon::shutdown` sends an ack on a channel whose receiver must stay
@@ -228,6 +240,10 @@ pub struct OynaHost {
     /// must never reach a serialized scan, a log or another app's UI.
     #[serde(default)]
     pub device_id: Option<String>,
+    /// From the broadcast fallback: takes Drops, and whether from everyone
+    /// nearby. `None` from Bonjour, where [`drop::scan_drop_targets`] looks.
+    #[serde(default)]
+    pub drop: Option<bool>,
 }
 
 /// Turns anonymous scans into the names this device already knows (plan 14 A).
@@ -299,6 +315,31 @@ pub(crate) fn is_self_host<S: std::hash::BuildHasher>(
     self_port == Some(port) && (ip.is_loopback() || local_ips.contains(&ip))
 }
 
+/// Select an address returned by the platform Bonjour resolver. Apply the
+/// same loopback opt-in and self-port exclusion as the broadcast fallback.
+pub fn service_address<S: std::hash::BuildHasher>(
+    addresses: &[String],
+    port: u16,
+    local_ips: &HashSet<IpAddr, S>,
+) -> Option<IpAddr> {
+    let allow_local = allow_localhost_discovery();
+    let self_port = self_port_from_env();
+    let eligible: Vec<IpAddr> = addresses
+        .iter()
+        .filter_map(|address| address.parse::<IpAddr>().ok())
+        .filter(|ip| !ip.is_unspecified() && !ip.is_multicast())
+        .filter(|ip| {
+            if allow_local {
+                !is_self_host(*ip, port, local_ips, self_port)
+            } else {
+                !ip.is_loopback() && !local_ips.contains(ip)
+            }
+        })
+        .collect();
+    pick_primary_ip(&eligible)
+}
+
+#[cfg(feature = "mdns")]
 /// Browses `_oyna._tcp`, the service OynaStream hosts advertise, and sends UDP broadcast probes.
 pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
     let local_ips = get_local_ip_set();
@@ -329,7 +370,7 @@ pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
                         let remote_addrs: Vec<IpAddr> = info
                             .get_addresses()
                             .iter()
-                            .copied()
+                            .map(mdns_sd::ScopedIp::to_ip_addr)
                             .filter(|ip| allow_localhost || !local_ips.contains(ip))
                             .collect();
                         let Some(ip) = pick_primary_ip(&remote_addrs) else {
@@ -353,7 +394,7 @@ pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
                             .map(str::trim)
                             .filter(|s| !s.is_empty())
                             .map(str::to_owned);
-                        let instance = clean_service_fullname(info.get_fullname());
+                        let instance = instance_name_unescaped(info.get_fullname());
                         let name = advertised_name.unwrap_or_else(|| {
                             if instance.is_empty() {
                                 scanned_name(rid.as_ref(), "Oyna")
@@ -391,6 +432,7 @@ pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
                             rid: rid.map(|rid| oyna_core::rid_hex(&rid)),
                             state,
                             device_id: None,
+                            drop: None,
                         });
                     }
                 }
@@ -425,6 +467,7 @@ pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
     hosts
 }
 
+#[cfg(feature = "mdns")]
 fn probe_oyna_ports(
     local_ips: &HashSet<IpAddr>,
     existing: &[OynaHost],
@@ -510,6 +553,7 @@ fn probe_oyna_ports(
                             rid: None,
                             state: None,
                             device_id: None,
+                            drop: None,
                         });
                     }
                 }
@@ -522,6 +566,7 @@ fn probe_oyna_ports(
     hosts
 }
 
+#[cfg(feature = "mdns")]
 fn detect_local_ipv4_prefix() -> Option<String> {
     let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
     sock.connect("8.8.8.8:80").ok()?;
@@ -618,6 +663,7 @@ mod tests {
             rid: Some(oyna_core::rid_hex(&rid)),
             state: Some("ready".to_owned()),
             device_id: None,
+            drop: None,
         };
 
         // A viewer that does not trust the host keeps the neutral label.

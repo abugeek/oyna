@@ -161,6 +161,9 @@ decreases took 8 Mbps to 1.57 Mbps with 0 dropped frames:
   and only once 3 reports are in. A queue the sender builds keeps every ping
   high. A run of single slow pings (71, 46, 88 ms in a row on the rig) does
   not.
+- Since 2026-12-22 the window is the last 4 pings, not reports. A client
+  repeats its last ping in every report until the next one returns, so one slow
+  ping used to fill the window by itself.
 - "Clean" RTT bound 15 -> 30 ms.
 - `ReceiverReport::lost_packets` is documented as pre-repair loss.
 - Tests: one slow ping, a run of slow pings, sustained RTT (cuts on the 4th

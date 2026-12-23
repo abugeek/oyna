@@ -1584,3 +1584,52 @@ fn forgetting_ends_once_trust() {
     assert!(!host.store.is_trusted_peer(&visitor.key()));
     assert!(!host.store.forget_once(&visitor.key()));
 }
+
+/// The Mac app removes a device through its own handle while the host runs.
+#[test]
+fn a_device_removed_through_another_handle_is_no_longer_trusted() {
+    use std::sync::Mutex;
+
+    let (a, b, c) = trio();
+    let mut settings = a.reload();
+    let guest = [7; PUBLIC_KEY_LEN];
+    let host = Mutex::new(a.store);
+    let one_time = PairedPeer {
+        public_key: guest,
+        ..b.peer("Guest")
+    };
+    host.lock()
+        .unwrap()
+        .add_once(
+            &one_time,
+            Platform::Ios,
+            NOW,
+            std::time::Duration::from_mins(1),
+        )
+        .unwrap();
+    assert!(lock_trust(&host).unwrap().is_trusted_peer(&b.key()));
+
+    settings.revoke(&b.key(), &a.identity, NOW).unwrap();
+    // The host saves its own news next, which must not bring the device back.
+    let later = NOW + 10_000;
+    lock_trust(&host).unwrap().touch(&c.key(), later).unwrap();
+    let store = lock_trust(&host).unwrap();
+    assert!(!store.is_trusted_peer(&b.key()) && store.is_revoked(&b.key()));
+    assert!(store.is_trusted_peer(&c.key()));
+    assert!(store.is_trusted_peer(&guest), "a one-time visit goes on");
+    drop(store);
+    let saved = TrustStore::load_or_create(&a.identity, a.keystore.clone(), a.dir.path()).unwrap();
+    assert!(saved.is_revoked(&b.key()));
+    assert_eq!(saved.device(&c.key()).unwrap().last_seen, later);
+
+    // A file that can't be read trusts no one, and is not overwritten.
+    let path = a.dir.path().join(TRUST_FILE);
+    std::fs::write(&path, b"damaged").unwrap();
+    assert!(lock_trust(&host).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"damaged");
+
+    // "Forget everything" deletes the file.
+    std::fs::remove_file(&path).unwrap();
+    let store = lock_trust(&host).unwrap();
+    assert!(store.devices().is_empty() && !store.is_trusted_peer(&guest));
+}

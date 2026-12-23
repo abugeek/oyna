@@ -74,8 +74,9 @@ class AudioPlayer(
     private var startupDrained = false
     /** Consecutive packets exceeding the device buffer ceiling. */
     private var highBufferStreak = 0
-    /** Consecutive packets exceeding the soft ring ceiling (gentle 1-frame trim). */
+    /** Consecutive packets exceeding the soft ceiling (gentle 1-frame trim). */
     private var softTrimStreak = 0
+    private val reserve = AudioReserve()
     @Volatile private var lastTargetLeadMs = 0L
     @Volatile private var resyncs = 0L
     @Volatile private var packetsReceived = 0L
@@ -398,22 +399,28 @@ class AudioPlayer(
         } else {
             highBufferStreak = 0
         }
-        // Gentle backlog drain before the hard resync ceiling: after a 2.4 GHz
-        // Wi-Fi burst fills the AAudio ring to 80-115 ms, packets arriving on
-        // time still append to the tail forever until a second spike hits
-        // 140 ms and tears down the stream. Skipping a single 20 ms frame once
-        // the ring stays above the soft ceiling pulls latency smoothly back
-        // down without a track teardown or audible dropout.
-        val softCeilingNs = maxOf(SOFT_TRIM_MIN_NS, latencyNs * 2 + SOFT_TRIM_HEADROOM_NS)
-        if (!priming && playheadStarted && currentBufferedNs > softCeilingNs) {
-            softTrimStreak += 1
-            if (softTrimStreak >= SOFT_TRIM_STREAK_PACKETS) {
-                softTrimStreak = 0
-                packetsDropped += 1
-                return
-            }
+        // Trim one packet when the reserve has gone unused for a while, or when
+        // it nears the resync ceiling. A burst after a Wi-Fi gap is not a
+        // backlog: it is the reserve the next gap will need, and trimming it
+        // straight away made every gap audible twice.
+        val waitingNs = aaudio?.let { it.ringFrames() * NANOS_PER_SECOND / activePacket.sampleRate }
+            ?: (currentBufferedNs - latencyNs)
+        // What piled up while the device was starting is a backlog, though.
+        val starting = writtenFrames < STARTUP_SECONDS * activePacket.sampleRate
+        val softCeilingNs = if (starting || activeDurationNs <= GAME_PACKET_MAX_NS) {
+            maxOf(LOW_SOFT_TRIM_NS, latencyNs * 2 + SOFT_TRIM_HEADROOM_NS)
         } else {
+            DESK_SOFT_TRIM_NS
+        }
+        softTrimStreak = if (!priming && playheadStarted && currentBufferedNs > softCeilingNs) {
+            softTrimStreak + 1
+        } else {
+            0
+        }
+        if (reserve.isSpare(waitingNs, now) || softTrimStreak >= SOFT_TRIM_STREAK_PACKETS) {
             softTrimStreak = 0
+            packetsDropped += 1
+            return
         }
         priming = false
         // Pace by the audio actually queued, not by a fixed lead: the packet
@@ -786,6 +793,8 @@ class AudioPlayer(
         playheadStarted = false
         startupDrained = false
         highBufferStreak = 0
+        softTrimStreak = 0
+        reserve.reset()
         synchronized(frameMarks) {
             frameMarks.clear()
             writtenFrames = 0L
@@ -823,8 +832,12 @@ class AudioPlayer(
         private const val MAX_TIMESTAMP_EXTRAPOLATE_NS = 250 * NANOS_PER_MILLI
         /** Consecutive over-limit packets required before recreating AudioTrack. */
         private const val RESYNC_STREAK_PACKETS = 5
-        /** Soft ring-backlog ceiling above which single frames are trimmed smoothly. */
-        private const val SOFT_TRIM_MIN_NS = 70 * NANOS_PER_MILLI
+        /** Game packets are 10 ms, desk packets 20 ms. */
+        private const val GAME_PACKET_MAX_NS = 12 * NANOS_PER_MILLI
+        private const val STARTUP_SECONDS = 2L
+        /** Soft ceilings above which single frames are trimmed: low at the start and in games. */
+        private const val LOW_SOFT_TRIM_NS = 70 * NANOS_PER_MILLI
+        private const val DESK_SOFT_TRIM_NS = 120 * NANOS_PER_MILLI
         private const val SOFT_TRIM_HEADROOM_NS = 45 * NANOS_PER_MILLI
         private const val SOFT_TRIM_STREAK_PACKETS = 3
         /** Initial active AudioTrack write threshold for 10 ms game chunks. */

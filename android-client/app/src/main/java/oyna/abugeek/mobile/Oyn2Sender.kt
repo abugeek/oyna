@@ -28,7 +28,7 @@ class Oyn2Sender(
     /** UDP port the host sends from; the client's NAT/firewall must accept it. */
     val localPort: Int get() = handle.let { if (it == 0L) 0 else nativeLocalPort(it) }
 
-    /** Queues one Annex-B access unit. 0 ok, 1 queue full, 2 closed, -1 invalid. */
+    /** Queues one Annex-B access unit. 0 ok, 1 dropped until the next keyframe, 2 closed, -1 invalid. */
     fun sendFrame(data: ByteArray, ptsUs: Long, keyframe: Boolean): Int {
         val current = handle
         return if (current == 0L) 2 else nativeSendFrame(current, data, data.size, ptsUs.toInt(), keyframe)

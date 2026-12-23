@@ -16,6 +16,9 @@ public struct HostFeatures: Codable, Equatable, Sendable {
     /// and the viewer hides the Desk/Game switch rather than sending a command
     /// nothing would answer.
     public var game: GameCapability?
+    /// This viewer may watch but not control. Absent means it may control, or
+    /// the host is too old to say.
+    public var viewOnly: Bool?
 
     public init(version: Int = 1, audio: Bool = false, clipboard: Bool = false, displays: [RemoteDisplay] = [], frameRateControl: Bool? = nil, heartbeat: Bool? = nil, audioCodecs: [String]? = nil, game: GameCapability? = nil) {
         self.version = version

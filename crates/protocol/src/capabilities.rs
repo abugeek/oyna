@@ -325,6 +325,7 @@ pub fn capabilities_packet_with_files(
 /// Every optional capabilities object, so call sites do not grow a parameter
 /// per plan. An absent field keeps the document byte-identical to the older
 /// functions' output.
+#[allow(clippy::struct_excessive_bools)] // one flag per wire capability
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -356,6 +357,9 @@ pub struct CapabilityExtras<'a> {
     pub touch: bool,
     /// Phase 2 D5: pause control support.
     pub pause: bool,
+    /// This viewer may watch but not control. Informational: the host refuses
+    /// the input either way, this only lets the viewer say so.
+    pub view_only: bool,
     /// Automatic clipboard sync (`CONTROL_CLIPBOARD_SYNC`); only for a paired
     /// device that may read and write this host's clipboard.
     pub clipboard_sync: bool,
@@ -433,6 +437,12 @@ pub fn capabilities_packet_with_extras(
             map.insert(
                 alloc::string::String::from("multiDisplay"),
                 multi_display.json(),
+            );
+        }
+        if extras.view_only {
+            map.insert(
+                alloc::string::String::from("viewOnly"),
+                serde_json::json!(true),
             );
         }
         if extras.clipboard_sync {
@@ -538,6 +548,7 @@ pub fn capabilities_packet_with_options(
             adv_key,
             touch: false,
             pause: false,
+            view_only: false,
             clipboard_sync: false,
             send_files: false,
         },

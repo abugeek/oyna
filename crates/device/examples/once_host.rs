@@ -74,6 +74,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ),
                 Ok(Accepted::OneOff(_)) => println!("{peer}: one-off request"),
                 Ok(Accepted::Legacy(_)) => println!("{peer}: legacy client"),
+                Ok(Accepted::Drop(_)) => println!("{peer}: a Drop, which this example refuses"),
                 Err(error) => println!("{peer}: refused: {error}"),
             }
         });

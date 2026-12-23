@@ -144,6 +144,10 @@ public sealed class DeviceCard
 
     public string CardKey => string.IsNullOrEmpty(CanonicalName) ? Name : CanonicalName;
 
+    // Assigned before the card is published to the grid.
+    internal bool Featured { get; set; }
+    public double ArtworkSize => Featured ? 54 : 38;
+    public double CardHeight => IsKnown ? 174 : 132;
     /// <summary>
     /// Your devices that aren't around right now have a faded picture (§6).
     /// Only the picture fades: the name and status line stay at full contrast,
@@ -151,7 +155,7 @@ public sealed class DeviceCard
     /// </summary>
     public double PictureOpacity => IsKnown && !IsNearby ? 0.6 : 1.0;
 
-    public double ThumbnailOpacity => IsKnown ? 0.85 : 0.3;
+    public double ThumbnailOpacity => Featured ? 0.30 : 0.10;
 
     /// <summary>
     /// The live picture for cards in "My devices"; every other card keeps
@@ -162,9 +166,6 @@ public sealed class DeviceCard
 
     /// <summary>Segoe Fluent Icons: Lock for the login screen, or device silhouette.</summary>
     public string Glyph => ConsoleExperience.ClassifyDeviceGlyph(Name, Role);
-
-    public bool MatchesFilter(string? query) =>
-        ConsoleExperience.MatchesDeviceFilter(query, Name, CanonicalName, StatusLine, Host, ShowDetails);
 
     /// <summary>One spoken label for the card: name first, then the status line.</summary>
     public string AccessibleName => $"{Name}, {StatusLine}";
@@ -180,5 +181,5 @@ public sealed class DeviceCard
         Role == other.Role && Security == other.Security &&
         IsKnown == other.IsKnown && Paired == other.Paired &&
         IsNearby == other.IsNearby && ShowDetails == other.ShowDetails &&
-        LastUsedUnix == other.LastUsedUnix;
+        Featured == other.Featured && LastUsedUnix == other.LastUsedUnix;
 }

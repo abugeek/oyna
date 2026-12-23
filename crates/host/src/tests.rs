@@ -92,6 +92,7 @@ impl std::fmt::Debug for SinkSlot {
 
 #[derive(Debug, Default)]
 struct FakeState {
+    codec_probes: AtomicUsize,
     opened: AtomicUsize,
     keyframes: AtomicUsize,
     reconfigured: AtomicUsize,
@@ -113,6 +114,7 @@ struct FakeDisplay(Arc<FakeState>);
 
 impl DisplaySource for FakeDisplay {
     fn codecs(&self) -> CodecSet {
+        self.0.codec_probes.fetch_add(1, Ordering::Relaxed);
         CodecSet::EMPTY.with(Codec::H264)
     }
 
@@ -440,6 +442,7 @@ fn test_backends(state: &Arc<FakeState>, prompter: FakePrompter) -> Backends {
         fullscreen: None,
         display_selector: None,
         cursor: None,
+        drops: None,
         coordinator: None,
     }
 }
@@ -468,8 +471,26 @@ fn test_backends_with_files(
         fullscreen: None,
         display_selector: None,
         cursor: None,
+        drops: None,
         coordinator: None,
     }
+}
+
+#[tokio::test]
+async fn idle_listener_skips_media_and_stops_when_its_owner_is_dropped() {
+    let state = Arc::new(FakeState::default());
+    let backends = test_backends(&state, FakePrompter::control());
+    let (owner, shutdown) = tokio::sync::watch::channel(false);
+    drop(owner);
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        crate::engine::run_with_shutdown(test_config(), backends, shutdown),
+    )
+    .await
+    .expect("listener stopped when the owner exited")
+    .expect("listener ran on an ephemeral loopback port");
+    assert_eq!(state.codec_probes.load(Ordering::Relaxed), 0);
+    assert_eq!(state.opened.load(Ordering::Relaxed), 0);
 }
 
 /// Two grants missing, for the startup probe test.
@@ -594,6 +615,16 @@ fn abr_resolution_ladder_matches_720p_rungs() {
     assert_eq!(scaled_dimension(720, 50), 360);
 }
 
+#[test]
+fn a_requested_size_is_a_box_and_never_changes_the_shape() {
+    // A MacBook screen on a phone that asks for 1080p: 16:9 would add bars.
+    assert_eq!(crate::fit_size(2056, 1328, 1920, 1080), (1672, 1080));
+    assert_eq!(crate::fit_size(1920, 1080, 1280, 720), (1280, 720));
+    // A portrait screen, and a screen smaller than the request.
+    assert_eq!(crate::fit_size(1080, 1920, 1920, 1080), (608, 1080));
+    assert_eq!(crate::fit_size(1280, 720, 3840, 2160), (1280, 720));
+}
+
 #[tokio::test]
 async fn timing_packet_cannot_leave_before_the_ack_gate_opens() {
     let (tx, mut rx) = mpsc::channel(8);
@@ -640,6 +671,84 @@ async fn timing_packet_cannot_leave_before_the_ack_gate_opens() {
         rx.recv().await.expect("timing")[4],
         oyna_protocol::TYPE_TIMING
     );
+}
+
+#[test]
+fn a_drop_inside_the_rate_limit_still_gets_its_keyframe() {
+    let socket = std::net::UdpSocket::bind(("127.0.0.1", 0)).expect("bind");
+    let sender = Arc::new(
+        oyna_transport::ThreadedSender::new(oyna_transport::SenderConfig {
+            session_id: 1,
+            peer: socket.local_addr().expect("address"),
+            target_bitrate_bps: 8_000_000,
+            data_shards: 10,
+            parity_shards: 1,
+            queue_frames: 1,
+            max_datagram_size: 1_200,
+            heartbeat_interval: Duration::from_mins(1),
+            delay_gradient: false,
+        })
+        .expect("sender"),
+    );
+    let force = Arc::new(AtomicBool::new(false));
+    let (tx, _rx) = mpsc::channel(8);
+    let sink = MediaSink::new(
+        Some(Arc::clone(&sender)),
+        tx,
+        Codec::H264.wire_id(),
+        Arc::clone(&force),
+        Arc::new(AtomicU64::new(0)),
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(crate::input_tag::InputTag::new()),
+    );
+    let mut queued = 0;
+    let mut encode = |keyframe, now_us, size| {
+        sink.on_encoded(EncodedFrame {
+            data: &vec![7; size],
+            keyframe,
+            pts_us: now_us,
+            capture_host_us: now_us,
+            send_host_us: now_us,
+        });
+        queued += 1;
+        queued
+    };
+    let dropped = || sender.stats().dropped_frames;
+
+    // Overflow the one-frame queue: the first drop asks at once.
+    while dropped() == 0 {
+        encode(false, 1_000_000, 60_000);
+    }
+    assert!(force.swap(false, Ordering::Relaxed));
+
+    // More drops 100 ms later are rate-limited.
+    let before = dropped();
+    let mut total = 0;
+    while dropped() == before {
+        total = encode(false, 1_100_000, 60_000);
+    }
+    assert!(!force.load(Ordering::Relaxed));
+
+    // Even with an empty queue, nothing goes out before the keyframe.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sender.stats().frames_sent + dropped() < total {
+        assert!(Instant::now() < deadline, "the sender never drained");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let settled = dropped();
+    encode(false, 1_600_000, 100);
+    assert_eq!(dropped(), settled + 1);
+    assert!(
+        force.swap(false, Ordering::Relaxed),
+        "the rate-limited drop was forgotten"
+    );
+
+    // The keyframe repairs it, so nothing more is asked for.
+    encode(true, 1_700_000, 100);
+    let repaired = dropped();
+    encode(false, 3_000_000, 100);
+    assert!(!force.load(Ordering::Relaxed) || dropped() > repaired);
 }
 
 #[test]
@@ -875,6 +984,19 @@ fn capabilities_advertise_the_host_frame_rate_ceiling() {
     }
 }
 
+/// `viewOnly` is additive and appears only for a watch-only viewer.
+#[test]
+fn capabilities_tell_a_watch_only_viewer_that_it_is_one() {
+    let plain = Capabilities::new(1920, 1080, true, true, "Windows desktop");
+    assert_eq!(
+        String::from_utf8(plain.clone().with_view_only(false).payload()).expect("UTF-8"),
+        CAPABILITIES_GOLDEN
+    );
+    let json: serde_json::Value =
+        serde_json::from_slice(&plain.with_view_only(true).payload()).expect("JSON");
+    assert_eq!(json["viewOnly"], true);
+}
+
 /// A host with no virtual pad never advertises one, so a viewer never attaches
 /// a pad that nothing would inject.
 #[test]
@@ -996,7 +1118,7 @@ async fn a_declined_viewer_also_gets_the_busy_ack() {
 #[tokio::test]
 async fn view_only_comes_from_the_policy_or_the_device_permission() {
     let policy = AdmissionPolicy::from_config(&test_config());
-    let allowed = authorize_viewer(peer(), policy, &FakePrompter::control())
+    let allowed = authorize_viewer(peer(), policy, None, &FakePrompter::control())
         .await
         .expect("served");
     assert!(!allowed.view_only());
@@ -1004,7 +1126,7 @@ async fn view_only_comes_from_the_policy_or_the_device_permission() {
 
     let mut view_only_policy = AdmissionPolicy::from_config(&test_config());
     view_only_policy.view_only = true;
-    let watch_only = authorize_viewer(peer(), view_only_policy, &FakePrompter::control())
+    let watch_only = authorize_viewer(peer(), view_only_policy, None, &FakePrompter::control())
         .await
         .expect("served");
     assert!(watch_only.view_only());
@@ -1014,9 +1136,10 @@ async fn view_only_comes_from_the_policy_or_the_device_permission() {
     // `force_view_only`, which the consent answer must not undo.
     let mut consent_policy = AdmissionPolicy::from_config(&test_config());
     consent_policy.require_consent = true;
-    let mut device_view_only = authorize_viewer(peer(), consent_policy, &FakePrompter::control())
-        .await
-        .expect("served");
+    let mut device_view_only =
+        authorize_viewer(peer(), consent_policy, None, &FakePrompter::control())
+            .await
+            .expect("served");
     device_view_only.force_view_only();
     assert!(device_view_only.view_only());
 }
@@ -1345,6 +1468,68 @@ async fn without_the_refresh_flag_the_requested_fps_stands() {
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
 }
 
+/// How many keyframes a flood of requests from `access` causes at once, and
+/// after the held ones came due.
+async fn keyframes_from_a_flood(access: ViewerAccess) -> (usize, usize) {
+    let state = Arc::new(FakeState::default());
+    let config = Arc::new(test_config());
+    let backends = Arc::new(test_backends(&state, FakePrompter::control()));
+    let (mut client, host_side) = tokio::io::duplex(64 * 1_024);
+    let server = tokio::spawn(async move {
+        crate::session::serve_client(
+            host_side,
+            peer(),
+            &config,
+            &backends,
+            access,
+            MediaKeys::default(),
+            None,
+        )
+        .await
+    });
+    client.write_all(&hello_packet()).await.expect("hello");
+    client.write_all(&ping_packet(1)).await.expect("ping");
+    sync(&mut client).await;
+    let before = state.keyframes.load(Ordering::Relaxed);
+
+    for _ in 0..20 {
+        client
+            .write_all(&control(CONTROL_REQUEST_KEYFRAME, 0))
+            .await
+            .expect("keyframe");
+    }
+    client.write_all(&ping_packet(2)).await.expect("ping");
+    sync(&mut client).await;
+    let at_once = state.keyframes.load(Ordering::Relaxed) - before;
+    tokio::time::sleep(crate::control::LIMITED_KEYFRAME_INTERVAL * 3).await;
+    let settled = state.keyframes.load(Ordering::Relaxed) - before;
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+    (at_once, settled)
+}
+
+#[tokio::test]
+async fn every_viewer_without_control_gets_rate_limited_keyframes() {
+    let now = Instant::now();
+    let mut waiting = ViewerAccess::new(false, now);
+    waiting.mark_one_off();
+    waiting.delay_control_at(now, ONE_OFF_CONTROL_DELAY);
+    let mut controller = ViewerAccess::new(false, now);
+    controller.mark_controller_only();
+
+    let (watching, waiting, controller, controlling) = tokio::join!(
+        keyframes_from_a_flood(ViewerAccess::new(true, now)),
+        keyframes_from_a_flood(waiting),
+        keyframes_from_a_flood(controller),
+        keyframes_from_a_flood(ViewerAccess::new(false, now)),
+    );
+    assert_eq!(watching, (1, 2), "watch-only");
+    assert_eq!(waiting, (1, 2), "one-off visitor before its delay ends");
+    assert_eq!(controller, (1, 2), "controller-only guest");
+    assert_eq!(controlling, (20, 20), "control is not limited");
+}
+
 #[tokio::test]
 async fn a_view_only_session_ignores_input_and_clipboard() {
     let state = Arc::new(FakeState::default());
@@ -1391,7 +1576,7 @@ async fn a_view_only_session_ignores_input_and_clipboard() {
         .expect("clipboard write");
     // SEC3: control-driven actions are refused too, not just input and the
     // clipboard. A watch-only viewer must not retarget the encoder or switch
-    // the audio stream on.
+    // the audio stream on. It may ask for a keyframe, to repair its picture.
     let keyframes = state.keyframes.load(Ordering::Relaxed);
     let bitrate_bps = state.bitrate_bps.load(Ordering::Relaxed);
     let fps = state.fps.load(Ordering::Relaxed);
@@ -1422,8 +1607,8 @@ async fn a_view_only_session_ignores_input_and_clipboard() {
     );
     assert_eq!(
         state.keyframes.load(Ordering::Relaxed),
-        keyframes,
-        "a watch-only viewer must not request an IDR"
+        keyframes + 1,
+        "a watch-only viewer may repair its picture"
     );
     assert_eq!(
         state.bitrate_bps.load(Ordering::Relaxed),
@@ -2159,6 +2344,7 @@ fn spawn_display_session_with(
         fullscreen: None,
         display_selector,
         cursor,
+        drops: None,
         coordinator: None,
     });
     let config = Arc::new(config);
@@ -4691,6 +4877,143 @@ async fn unsolicited_tier_upgrade_accept_cannot_self_promote_saved_peer() {
     let _ = server.await;
     let _ = std::fs::remove_dir_all(&host_path);
     let _ = std::fs::remove_dir_all(&peer_path);
+}
+
+/// Task 29: the port that serves screens also takes Drops, and only when the
+/// app gave the host a receiver. Without one it hangs up, as an older Oyna does.
+mod drops {
+    use oyna_core::testing::MemoryKeyStore;
+    use oyna_core::{DeviceKind, PairedPeer, Platform};
+    use oyna_device::{DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest};
+    use oyna_drop::{
+        DropApp, DropDevice, DropService, DropSource, DropTarget, ReceiveEvent, Receiving,
+        SendCommand, SendError, send,
+    };
+
+    use super::*;
+
+    struct NoPairing;
+
+    impl PairingPrompt for NoPairing {
+        fn confirm<'a>(
+            &'a self,
+            _request: PairingRequest,
+        ) -> std::pin::Pin<Box<dyn Future<Output = PairingAnswer> + Send + 'a>> {
+            Box::pin(async { PairingAnswer::Reject })
+        }
+    }
+
+    struct Folder(std::path::PathBuf);
+
+    impl DropApp for Folder {
+        fn open_sink(&self) -> Result<Box<dyn FileSink>, String> {
+            #[cfg(unix)]
+            return oyna_protocol::files::fs_unix::UnixFileSink::open_in(&self.0)
+                .map(|sink| Box::new(sink) as Box<dyn FileSink>)
+                .map_err(|error| error.to_string());
+            #[cfg(not(unix))]
+            Err(format!("no test sink for {}", self.0.display()))
+        }
+        fn on_event(&self, _id: u64, _event: ReceiveEvent) {}
+    }
+
+    fn runtime(dir: &std::path::Path, name: &str) -> Arc<DeviceRuntime> {
+        let keys = Arc::new(MemoryKeyStore::new());
+        Arc::new(DeviceRuntime::open(dir, keys, name, Platform::MacOs).unwrap())
+    }
+
+    fn drop_device(runtime: &DeviceRuntime) -> DropDevice {
+        DropDevice {
+            identity: Arc::clone(runtime.identity()),
+            trust: Arc::clone(runtime.trust()),
+            name: runtime.name(),
+        }
+    }
+
+    fn trust(runtime: &DeviceRuntime, other: &DeviceRuntime) -> [u8; 32] {
+        let public_key = other.identity().public_key().try_into().unwrap();
+        let peer = PairedPeer {
+            public_key,
+            device_id: other.identity().device_id(),
+            name: other.name(),
+            platform: Platform::MacOs,
+        };
+        runtime
+            .trust()
+            .lock()
+            .unwrap()
+            .add_paired_without_prompt(&peer, Platform::MacOs, DeviceKind::Personal, 1)
+            .unwrap();
+        public_key
+    }
+
+    async fn drop_on_a_host(receives: bool) -> (Result<u16, SendError>, Option<Vec<u8>>) {
+        let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let host = runtime(dirs[0].path(), "Mac");
+        let phone = runtime(dirs[1].path(), "iPhone");
+        let host_key = trust(&phone, &host);
+        trust(&host, &phone);
+
+        let service = DropService::new(
+            drop_device(&host),
+            Arc::new(Folder(dirs[2].path().to_path_buf())),
+        );
+        service.set_receiving(Receiving::Known);
+        let mut backends = test_backends(&Arc::default(), FakePrompter::control());
+        backends.drops = receives.then_some(service);
+
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|socket| socket.local_addr())
+            .unwrap()
+            .port();
+        let mut config = test_config();
+        config.port = port;
+        config.device = Some(Arc::new(HostAcceptor::new(host, None, Arc::new(NoPairing))));
+        let (_stop, shutdown) = tokio::sync::watch::channel(false);
+        let engine = tokio::spawn(crate::engine::run_with_shutdown(config, backends, shutdown));
+        while tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let (commands, queue) = mpsc::channel(4);
+        let files = vec![DropSource {
+            name: "a.txt".into(),
+            size: 5,
+            bytes: Box::new(&b"hello"[..]),
+        }];
+        commands.send(SendCommand::Files(files)).await.unwrap();
+        let result = send(
+            &drop_device(&phone),
+            ("127.0.0.1", port),
+            DropTarget::Trusted(host_key),
+            queue,
+            |_| {},
+        )
+        .await;
+        engine.abort();
+        (result, std::fs::read(dirs[2].path().join("a.txt")).ok())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_host_with_a_receiver_saves_a_drop() {
+        let (result, saved) = drop_on_a_host(true).await;
+        assert_eq!(result.unwrap(), 1);
+        assert_eq!(saved.as_deref(), Some(&b"hello"[..]));
+    }
+
+    #[tokio::test]
+    async fn a_host_without_one_hangs_up() {
+        let (result, saved) = drop_on_a_host(false).await;
+        assert!(
+            matches!(result, Err(SendError::Connection(_))),
+            "{result:?}"
+        );
+        assert_eq!(saved, None);
+    }
 }
 
 #[derive(Debug, Default)]

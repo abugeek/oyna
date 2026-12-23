@@ -21,6 +21,20 @@
                ReferencedContainer = "container:Oyna.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "E92F4860A7D97995FA8F7CBF"
+               BuildableName = "OynaWidgets.appex"
+               BlueprintName = "OynaWidgets"
+               ReferencedContainer = "container:Oyna.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction

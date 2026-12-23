@@ -44,6 +44,9 @@ pub struct StillRefiner {
     last_encoded_seen: u64,
     /// The capture's count of frames whose content actually changed.
     last_motion_seen: u64,
+    /// When that content was encoded. Frames sent only to catch up with small
+    /// changes do not move it, so they cannot postpone the refinement.
+    last_motion_us: u64,
     refining_since_us: Option<u64>,
     refined: bool,
     /// When the last refinement was served. A backend that cannot report
@@ -71,6 +74,7 @@ impl StillRefiner {
             next_allowed_us: 0,
             last_encoded_seen: 0,
             last_motion_seen: 0,
+            last_motion_us: 0,
             refining_since_us: None,
             refined: false,
             refined_at_us: 0,
@@ -117,7 +121,10 @@ impl StillRefiner {
             // Still track the frame counters, so re-enabling does not see a
             // burst of "new content" that never happened.
             self.last_encoded_seen = last_encoded_us;
-            self.last_motion_seen = motion_frames;
+            if motion_frames != self.last_motion_seen {
+                self.last_motion_seen = motion_frames;
+                self.last_motion_us = last_encoded_us;
+            }
             return None;
         }
         let new_frame = last_encoded_us != self.last_encoded_seen;
@@ -128,6 +135,8 @@ impl StillRefiner {
         // produce frames for the same picture, so they cannot loop the pass.
         if motion_frames != self.last_motion_seen {
             self.last_motion_seen = motion_frames;
+            // The count can move just before its frame leaves the encoder.
+            self.last_motion_us = if new_frame { last_encoded_us } else { now_us };
             self.refined = false;
         }
 
@@ -143,7 +152,11 @@ impl StillRefiner {
         // A backend that cannot count motion frames (the capture interface
         // allows it) still re-arms: an encoded frame well after the
         // refinement's own frame is new content.
-        if new_frame && self.refined && now_us.saturating_sub(self.refined_at_us) >= self.window_us
+        let counts_motion = self.last_motion_seen != 0;
+        if new_frame
+            && !counts_motion
+            && self.refined
+            && now_us.saturating_sub(self.refined_at_us) >= self.window_us
         {
             self.refined = false;
         }
@@ -158,10 +171,15 @@ impl StillRefiner {
             return None;
         }
 
+        let still_since_us = if counts_motion {
+            self.last_motion_us
+        } else {
+            last_encoded_us
+        };
         if !self.refined
             && now_us >= self.next_allowed_us
             && last_encoded_us != 0
-            && now_us.saturating_sub(last_encoded_us) >= self.still_after_us
+            && now_us.saturating_sub(still_since_us) >= self.still_after_us
         {
             self.refining_since_us = Some(now_us);
             return Some(RefineStep::Start);
@@ -305,6 +323,21 @@ mod tests {
             refiner.observe(last + 4_391 * MS, last + 3_990 * MS, motion + 1),
             Some(RefineStep::Start)
         );
+    }
+
+    #[test]
+    fn catch_up_frames_neither_delay_nor_repeat_the_refinement() {
+        // The capture sends small changes about ten times a second without
+        // counting them as motion.
+        let mut refiner = refiner();
+        let last = 1_000 * MS;
+        let starts: Vec<u64> = (1..100)
+            .filter(|tick| {
+                let now = last + tick * 100 * MS;
+                refiner.observe(now, now - 10 * MS, 7) == Some(RefineStep::Start)
+            })
+            .collect();
+        assert_eq!(starts, [4]);
     }
 
     #[test]

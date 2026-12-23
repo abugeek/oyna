@@ -23,10 +23,9 @@
     clippy::cast_sign_loss
 )]
 
-use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -1165,7 +1164,6 @@ pub(crate) fn image_buffer(sample: &CMSampleBuffer) -> Option<CapturedBuffer> {
     unsafe { sample.image_buffer() }
 }
 
-/// Pixel size and pixel format of a captured buffer, for the one-time log.
 #[must_use]
 /// A small luma thumbnail of one captured frame, for duplicate suppression.
 ///
@@ -1174,49 +1172,54 @@ pub(crate) fn image_buffer(sample: &CMSampleBuffer) -> Option<CapturedBuffer> {
 /// block well above the threshold. A 64x36 mean (the first version) could not
 /// see it at all, and hashing every change (the second) also encoded the
 /// slowly drifting macOS wallpaper at ~22 fps, starving the encoder.
-pub(crate) fn pixel_buffer_signature(
+pub(crate) fn pixel_buffer_signature<const WIDTH: usize>(
     buffer: &CVPixelBuffer,
-    width: usize,
-    height: usize,
-) -> Option<Vec<u8>> {
+    out: &mut [u8],
+) -> bool {
+    if WIDTH == 0 || !out.len().is_multiple_of(WIDTH) || out.is_empty() {
+        return false;
+    }
+    let height = out.len() / WIDTH;
     let source_width = CVPixelBufferGetWidth(buffer);
     let source_height = CVPixelBufferGetHeight(buffer);
-    if source_width == 0 || source_height == 0 || width == 0 || height == 0 {
-        return None;
+    if source_width == 0 || source_height == 0 {
+        return false;
     }
     if CVPixelBufferGetPlaneCount(buffer) == 0 {
-        return None;
+        return false;
     }
     // SAFETY: the buffer is alive for the call; read-only locking does not
     // invalidate the encoder's later access.
     if unsafe { CVPixelBufferLockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) } != CV_OK {
-        return None;
+        return false;
     }
     // SAFETY: plane 0 exists (checked above) and the lock keeps it valid.
     let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 0).cast::<u8>();
     // SAFETY: a locked, valid buffer reports its own stride.
     let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0);
-    let signature = if base.is_null() || stride == 0 {
-        None
+    let sampled = if base.is_null() || stride < source_width {
+        false
     } else {
-        let mut out = vec![0u8; width * height];
-        for y in 0..height {
+        // Reuse column offsets across all rows of this thumbnail.
+        let columns: [usize; WIDTH] = std::array::from_fn(|x| x * source_width / WIDTH);
+        for (y, out_row) in out.as_chunks_mut::<WIDTH>().0.iter_mut().enumerate() {
             let source_y = y * source_height / height;
             // SAFETY: source_y < source_height and the row is `source_width` bytes.
             let row =
                 unsafe { std::slice::from_raw_parts(base.add(source_y * stride), source_width) };
-            let out_row = &mut out[y * width..(y + 1) * width];
-            for (x, value) in out_row.iter_mut().enumerate() {
-                *value = row[x * source_width / width];
+            for (value, &column) in out_row.iter_mut().zip(&columns) {
+                *value = row[column];
             }
         }
-        Some(out)
+        true
     };
     // SAFETY: this function took the lock above.
     unsafe { CVPixelBufferUnlockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) };
-    signature
+    sampled
 }
 
+/// Pixel size and pixel format of a captured buffer, for the one-time log.
+#[must_use]
 pub(crate) fn pixel_buffer_description(buffer: &CVPixelBuffer) -> (usize, usize, u32) {
     (
         CVPixelBufferGetWidth(buffer),
@@ -1842,7 +1845,21 @@ fn configure_session(
         ok &= set_i64(session, keys.max_frame_delay_count, 0);
     }
     ok &= set_bool(session, keys.prioritize_encoding_speed, true);
-    ok &= set_i64(session, keys.expected_frame_rate, i64::from(fps));
+    // The hint also picks the encoder block's clock. At the true rate the named
+    // hardware encoder runs just fast enough and holds each frame most of an
+    // interval: 1080p60 HEVC on an M1 Pro (2026-12-22) took 12.2 ms at 60, and
+    // 6.4 ms at 180; 240 was no faster. Low-latency rate control budgets bits
+    // from this value, so there it stays the true rate.
+    let clock_factor = if rate_control == RateControl::Quality && !low_latency {
+        3
+    } else {
+        1
+    };
+    ok &= set_i64(
+        session,
+        keys.expected_frame_rate,
+        i64::from(fps) * clock_factor,
+    );
     // One IDR at the start, then every 10 s: TCP delivers every frame, so
     // periodic IDRs only create bitrate spikes and visible quality dips.
     ok &= set_i64(session, keys.max_keyframe_interval, i64::from(fps) * 10);
@@ -2255,25 +2272,15 @@ unsafe extern "C" {
         callback: Option<DnsServiceRegisterReply>,
         context: *mut c_void,
     ) -> i32;
-    fn DNSServiceProcessResult(sd_ref: DnsServiceRef) -> i32;
-    fn DNSServiceRefSockFD(sd_ref: DnsServiceRef) -> c_int;
+    fn DNSServiceSetDispatchQueue(sd_ref: DnsServiceRef, queue: *mut c_void) -> i32;
     fn DNSServiceRefDeallocate(sd_ref: DnsServiceRef);
 }
 
-/// One live Bonjour registration and the thread servicing its socket.
-///
-/// `DNSServiceRegister` is asynchronous: the publish reply (and any later name
-/// conflict) is delivered through `DNSServiceProcessResult`, which blocks on
-/// the service's socket. A dedicated thread polls that socket with a timeout so
-/// [`Drop`] can stop it without touching the reference from another thread.
-///
-/// This is deliberately not `mdns-sd`: its responder registers without error on
-/// macOS but publishes nothing to the system responder, so a viewer browsing
-/// with `dns-sd` or Network.framework never sees the record.
+/// The system responder delivers registration replies and conflicts on a
+/// private serial queue. An idle host needs no dedicated thread or timer.
 pub(crate) struct DnsRegistration {
     reference: DnsServiceRef,
-    stop: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    queue: dispatch2::DispatchRetained<DispatchQueue>,
 }
 
 impl std::fmt::Debug for DnsRegistration {
@@ -2285,8 +2292,8 @@ impl std::fmt::Debug for DnsRegistration {
     }
 }
 
-// SAFETY: the reference is touched only by the servicing thread until `drop`
-// stops and joins that thread; `DNSServiceRefDeallocate` runs afterwards.
+// SAFETY: after scheduling, the only operation on this reference is
+// deallocation on the same serial queue, regardless of which thread drops it.
 unsafe impl Send for DnsRegistration {}
 
 impl DnsRegistration {
@@ -2331,75 +2338,35 @@ impl DnsRegistration {
         if reference.is_null() {
             return Err("DNSServiceRegister returned no reference".to_string());
         }
-        // SAFETY: `reference` is a live registration.
-        let socket = unsafe { DNSServiceRefSockFD(reference) };
-        if socket < 0 {
-            // SAFETY: nothing else holds the registration.
+        let queue = DispatchQueue::new("oyna.dnssd", DispatchQueueAttr::SERIAL);
+        // SAFETY: both objects are live. The registration owns the queue until
+        // after deallocation. DNS-SD alone consumes the socket from here on.
+        let status = unsafe {
+            DNSServiceSetDispatchQueue(
+                reference,
+                dispatch2::DispatchRetained::as_ptr(&queue).as_ptr().cast(),
+            )
+        };
+        if status != 0 {
+            // SAFETY: scheduling failed so we still have exclusive ownership.
             unsafe { DNSServiceRefDeallocate(reference) };
-            return Err("DNSServiceRefSockFD failed".to_string());
+            return Err(format!(
+                "DNSServiceSetDispatchQueue failed with error {status}"
+            ));
         }
-
-        let stop = Arc::new(AtomicBool::new(false));
-        let thread_stop = Arc::clone(&stop);
-        let reference_address = reference as usize;
-        let thread = std::thread::Builder::new()
-            .name("oyna-dnssd".to_owned())
-            .spawn(move || {
-                let reference = reference_address as DnsServiceRef;
-                // 500 ms in poll() bounds how long `drop` waits for this
-                // thread; DNS-SD has nothing to do on a quiet network.
-                let mut descriptor = libc::pollfd {
-                    fd: socket,
-                    events: libc::POLLIN,
-                    revents: 0,
-                };
-                while !thread_stop.load(Ordering::Relaxed) {
-                    // SAFETY: plain poll of a descriptor owned by this thread.
-                    let ready = unsafe { libc::poll(std::ptr::addr_of_mut!(descriptor), 1, 500) };
-                    if ready < 0 {
-                        if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
-                        {
-                            continue;
-                        }
-                        break;
-                    }
-                    if ready == 0 {
-                        continue;
-                    }
-                    // SAFETY: this thread owns the reference until `drop`
-                    // joins it.
-                    let status = unsafe { DNSServiceProcessResult(reference) };
-                    if status != 0 {
-                        break;
-                    }
-                }
-            })
-            .map_err(|error| {
-                // SAFETY: nothing else holds the registration.
-                unsafe { DNSServiceRefDeallocate(reference) };
-                format!("could not start the Bonjour thread: {error}")
-            })?;
-
-        Ok(Self {
-            reference,
-            stop,
-            thread: Some(thread),
-        })
+        Ok(Self { reference, queue })
     }
 }
 
 impl Drop for DnsRegistration {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-        {
-            tracing::warn!("the Bonjour thread panicked");
-        }
-        // SAFETY: the servicing thread has stopped, so this is the last user of
-        // the registration.
-        unsafe { DNSServiceRefDeallocate(self.reference) };
-        self.reference = std::ptr::null_mut();
+        let address = self.reference as usize;
+        // DNS-SD requires deallocation on the scheduling queue. Only the
+        // registration callback runs there and it never owns this handle.
+        self.queue.exec_sync(move || {
+            // SAFETY: serialized with all replies, and called once by Drop.
+            unsafe { DNSServiceRefDeallocate(address as DnsServiceRef) };
+        });
     }
 }
 

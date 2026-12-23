@@ -49,7 +49,6 @@ public final class AppPrompter: HostPrompter {
     /// The alert on screen, and which request it belongs to. Main thread only.
     private var activeAlert: PromptSurface?
     private var activeGeneration = 0
-    private var nextGeneration = 0
 
     public init(pairingTimeout: TimeInterval = 120,
                 consentTimeout: TimeInterval = 25,

@@ -56,6 +56,8 @@ final class HostDiscovery {
                     }
                 }
                 let advertisement = HostAdvertisement(txt: txt)
+                // This device, while it shares its own screen.
+                if let rid = advertisement.rid, rid == DiscoveredHost.ownRid { return nil }
                 let resolved = DiscoveredHost.resolve(advertisement)
                 let advertisedName = txt["name"]?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let displayName = (advertisedName?.isEmpty == false) ? advertisedName! : name

@@ -10,9 +10,9 @@ enum AudioOutputRoute: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var label: String {
         switch self {
-        case .client: "This device"
-        case .host: "Host"
-        case .both: "Both"
+        case .client: String(localized: "This device")
+        case .host: String(localized: "Host")
+        case .both: String(localized: "Both")
         }
     }
 

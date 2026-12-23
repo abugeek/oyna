@@ -633,8 +633,6 @@ pub struct AdvertiseInfo<'a> {
     pub host_uuid: &'a str,
     /// Platform tag in the TXT record (`windows`, `macos`).
     pub platform: &'a str,
-    /// Comma-separated hardware encoders, as `CodecSet::txt_list` prints them.
-    pub codecs_txt: &'a str,
     /// Advertised default frame rate.
     pub fps: u32,
     /// Whether the host requires pairing or a trusted device.
@@ -645,6 +643,37 @@ pub struct AdvertiseInfo<'a> {
     /// resolve this host by name; they connect by address after a scan shows
     /// the platform word alone.
     pub rid: Option<[u8; oyna_core::RID_LEN]>,
+}
+
+/// Protocol version range advertised in TXT `ver`.
+const TXT_VERSION: &str = "1";
+
+impl AdvertiseInfo<'_> {
+    /// The TXT record for DNS-SD: length-prefixed `key=value` entries, in a
+    /// stable order, with nothing about the hardware or the pairing in it.
+    #[must_use]
+    pub fn txt_record(&self) -> Vec<u8> {
+        let mut entries: Vec<String> = Vec::with_capacity(5);
+        let name = self.instance_name.trim();
+        if !name.is_empty() {
+            entries.push(format!("name={name}"));
+        }
+        if let Some(rid) = &self.rid {
+            entries.push(format!("rid={}", oyna_core::rid_hex(rid)));
+        }
+        entries.push("role=host".to_string());
+        entries.push("state=ready".to_string());
+        entries.push(format!("ver={TXT_VERSION}"));
+
+        let mut out = Vec::new();
+        for entry in entries {
+            let bytes = entry.as_bytes();
+            debug_assert!(bytes.len() < 256, "a TXT entry is at most 255 bytes");
+            out.push(u8::try_from(bytes.len()).unwrap_or(255));
+            out.extend_from_slice(bytes);
+        }
+        out
+    }
 }
 
 /// Publishes the host on the local network.
@@ -834,6 +863,9 @@ pub struct Backends {
     /// `None` on a platform that cannot tell, and on a host that does not
     /// advertise the `cursor` capability.
     pub cursor: Option<Arc<dyn CursorSource>>,
+    /// Receives files sent outside a session (task 29). `None` closes every
+    /// Drop connection without answering it, as an older Oyna does.
+    pub drops: Option<Arc<oyna_drop::DropService>>,
     /// The live-session handle the host app keeps, to send files to the
     /// connected device. `None` makes the engine keep its own, which nothing
     /// outside it can reach.
@@ -858,6 +890,7 @@ impl fmt::Debug for Backends {
             .field("fullscreen", &self.fullscreen.is_some())
             .field("display_selector", &self.display_selector.is_some())
             .field("cursor", &self.cursor.is_some())
+            .field("drops", &self.drops.is_some())
             .field("coordinator", &self.coordinator.is_some())
             .finish_non_exhaustive()
     }
@@ -866,7 +899,57 @@ impl fmt::Debug for Backends {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use super::{ControllerDriver, DriverProbe};
+    use super::{AdvertiseInfo, ControllerDriver, DriverProbe};
+
+    fn advertised(name: &str, rid: Option<[u8; oyna_core::RID_LEN]>) -> AdvertiseInfo<'_> {
+        AdvertiseInfo {
+            instance_name: name,
+            port: 5901,
+            host_uuid: "macos-mac mini",
+            platform: "macos",
+            fps: 60,
+            paired: true,
+            rid,
+        }
+    }
+
+    #[test]
+    fn txt_record_is_neutral_and_stable() {
+        let record = advertised("Mac Mini", Some([0xAB; oyna_core::RID_LEN])).txt_record();
+        let mut rest = record.as_slice();
+        let mut entries = Vec::new();
+        while let Some((&len, tail)) = rest.split_first() {
+            let (entry, tail) = tail.split_at(usize::from(len));
+            entries.push(std::str::from_utf8(entry).expect("TXT entries are UTF-8"));
+            rest = tail;
+        }
+        assert_eq!(
+            entries,
+            [
+                "name=Mac Mini",
+                "rid=abababababababab",
+                "role=host",
+                "state=ready",
+                "ver=1",
+            ]
+        );
+        // Nothing about hardware or pairing state is in the record.
+        let text = String::from_utf8_lossy(&record);
+        for forbidden in ["uuid", "codec", "fps", "paired", "abugeek"] {
+            assert!(
+                !text.contains(forbidden),
+                "{forbidden} must not be advertised"
+            );
+        }
+    }
+
+    #[test]
+    fn no_identity_still_advertises_the_role() {
+        let record = advertised("", None).txt_record();
+        let text = String::from_utf8_lossy(&record);
+        assert!(!text.contains("rid="), "no rid without an identity");
+        assert!(text.contains("role=host"));
+    }
 
     #[test]
     fn a_present_driver_with_a_version_is_ready() {

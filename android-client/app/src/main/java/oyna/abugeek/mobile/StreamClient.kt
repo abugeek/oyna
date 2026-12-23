@@ -37,6 +37,7 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicInteger
 import java.security.SecureRandom
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -44,6 +45,7 @@ import javax.net.ssl.TrustManager
 import kotlin.random.Random
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import uniffi.oyna_viewer_ffi.LinkSampleFfi
 import uniffi.oyna_viewer_ffi.PhoneFileReceiver
 import uniffi.oyna_viewer_ffi.PhoneFilesLimits
 import uniffi.oyna_viewer_ffi.PhoneReceiveEvent
@@ -135,6 +137,8 @@ class StreamClient(
          * nothing would answer is worse than no command.
          */
         val game: Boolean = false,
+        /** The host lets this device watch but ignores its input. */
+        val viewOnly: Boolean = false,
     )
 
     data class AudioPacket(
@@ -401,6 +405,20 @@ class StreamClient(
     /** True while receiver reports show enough loss/repair pressure to shed load. */
     fun networkConstrained(): Boolean = System.nanoTime() < networkConstrainedUntilNs
 
+    /** Fresh for each connection, so an old one's late ping says nothing about it. */
+    @Volatile private var linkPing = LinkPing()
+    private val lostFrames = AtomicInteger()
+
+    /** The last second for the shared link grader; also sends the next ping. */
+    fun takeLinkSample(presented: Int, dropped: Int): LinkSampleFfi {
+        val ping = linkPing
+        val nowUs = System.nanoTime() / 1_000L
+        val sample = ping.sample(presented, dropped + lostFrames.getAndSet(0), nowUs)
+        val stamp = ByteBuffer.allocate(8).putLong(ping.send(nowUs)).array()
+        enqueue(Packet(TYPE_PING, stamp))
+        return sample
+    }
+
     /** Smoothed UDP repair round trip, used by the shared stream policy. */
     fun policyRttMs(): Int = udpRepairRttMs
 
@@ -559,7 +577,10 @@ class StreamClient(
      * offer open (its person pressed "Add a device"). Says whether the person
      * declined, trusted the host, or let it in just this once.
      */
-    suspend fun pairDevice(confirm: suspend (PairingComparison) -> PairingChoice): PairOutcome =
+    suspend fun pairDevice(
+        scanned: String? = null,
+        confirm: suspend (PairingComparison) -> PairingChoice,
+    ): PairOutcome =
         withContext(Dispatchers.IO) {
             val core = deviceCore ?: throw IOException("device identity is unavailable")
             val target = InetSocketAddress(host, port)
@@ -571,35 +592,12 @@ class StreamClient(
             try {
                 val pairedNow = // No name here: the address is not a name. The sheet falls back to the
                 // card the person tapped ("Mac · F7WE") when the host sends none.
-                CoreTls.pair(core, raw, "", confirm)
+                if (scanned != null) CoreTls.pairScan(core, raw, scanned) else CoreTls.pair(core, raw, "", confirm)
                 if (pairedNow.result != PairResult.DECLINED) {
                     _status.value = "paired with $host"
                     Log.i(TAG, "device paired with $host (${pairedNow.result.name.lowercase()})")
                 }
                 pairedNow
-            } finally {
-                runCatching { raw.close() }
-            }
-        }
-
-    /**
-     * Pairs this device with the host whose QR code the person scanned. The
-     * link's one-time secret stands in for comparing a code, so nothing is
-     * shown; the host must still have its pairing window open.
-     */
-    suspend fun pairByScan(qrUrl: String): PairOutcome =
-        withContext(Dispatchers.IO) {
-            val core = deviceCore ?: throw IOException("device identity is unavailable")
-            val raw = Socket().apply {
-                tcpNoDelay = true
-                connect(InetSocketAddress(host, port), 4_000)
-                soTimeout = 20_000
-            }
-            try {
-                val paired = CoreTls.pairScan(core, raw, qrUrl)
-                _status.value = "paired with $host"
-                Log.i(TAG, "device paired with $host by QR (${paired.result.name.lowercase()})")
-                paired
             } finally {
                 runCatching { raw.close() }
             }
@@ -622,6 +620,7 @@ class StreamClient(
         wantsUdp = udpPreferred
         _phase.value = Phase.RECONNECTING
         _status.value = "network changed; reconnecting"
+        reconnectImmediately = true
         closeSocket()
     }
 
@@ -964,16 +963,13 @@ class StreamClient(
 
     private suspend fun writerLoop() {
         while (currentCoroutineContext().isActive) {
-            if (!handshakeComplete) {
-                // The hello is written directly so no queued control/report
-                // can reach the host before it; keep queued packets intact
-                // until handshakeComplete flips true and wakes us.
-                outgoingSignal.receive()
-                continue
-            }
-            val packet = outgoing.poll()
+            // The hello is sent directly. Leave queued packets intact until
+            // the handshake has finished and the connection wakes this writer.
+            val packet = if (handshakeComplete) outgoing.poll() else null
             if (packet == null) {
-                outgoingSignal.receive()
+                // stop() can close the channel before coroutine cancellation
+                // reaches a suspended receive. That is a normal disconnect.
+                if (outgoingSignal.receiveCatching().isClosed) return
                 continue
             }
             val stream = synchronized(lock) { output } ?: continue
@@ -1013,8 +1009,14 @@ class StreamClient(
                     _status.value = "disconnected; reconnecting"
                 }
             } catch (refused: java.net.ConnectException) {
-                Log.i(TAG, "host port closed (sharing off): ${refused.message}")
-                if (currentCoroutineContext().isActive) {
+                // Only a refusal comes from the other device. Anything else here,
+                // such as ENETUNREACH, means this phone has no route to it.
+                unreachable = refused.message?.contains("ECONNREFUSED") != true
+                Log.i(TAG, "connect failed (${if (unreachable) "no route" else "sharing off"}): ${refused.message}")
+                if (unreachable && currentCoroutineContext().isActive) {
+                    _phase.value = if (!connected) Phase.UNREACHABLE else Phase.RECONNECTING
+                    _status.value = "no route to $host; reconnecting"
+                } else if (currentCoroutineContext().isActive) {
                     _phase.value = Phase.SHARING_OFF
                     _status.value = "sharing is off on $host; waiting"
                 }
@@ -1337,6 +1339,7 @@ class StreamClient(
             udpPort = 0
             udpSessionId = 0
         }
+        linkPing = LinkPing()
         handshakeComplete = true
         hadSession = true
         outgoingSignal.trySend(Unit)
@@ -1379,6 +1382,9 @@ class StreamClient(
                             ),
                         )
                     }
+                }
+                TYPE_PONG -> if (packet.payload.size >= 8) {
+                    linkPing.onReply(readBeLong(packet.payload, 0), System.nanoTime() / 1_000L)
                 }
                 TYPE_CAPABILITIES -> applyCapabilities(packet.payload)
                 TYPE_FILE_OFFER, TYPE_FILE_DATA -> receiveFilePacket(packet)
@@ -1610,6 +1616,7 @@ class StreamClient(
             frameRateControl = json.optBoolean("frameRateControl", false),
             heartbeat = json.optBoolean("heartbeat", false),
             game = json.optJSONObject("game")?.optInt("version", 0) == 1,
+            viewOnly = json.optBoolean("viewOnly", false),
             audioCodecs = buildList {
                 val array = json.optJSONArray("audioCodecs") ?: return@buildList
                 for (index in 0 until minOf(8, array.length())) {
@@ -1620,7 +1627,7 @@ class StreamClient(
         Log.i(
             TAG,
             "capabilities audio=${updated.audio} clipboard=${updated.clipboard} " +
-                "displays=${displays.size} heartbeat=${updated.heartbeat} game=${updated.game} " +
+                "displays=${displays.size} heartbeat=${updated.heartbeat} game=${updated.game} viewOnly=${updated.viewOnly} " +
                 "audioCodecs=${updated.audioCodecs} opusDecoder=${opusDecoder != null}",
         )
         _features.value = updated
@@ -1898,6 +1905,7 @@ class StreamClient(
                 if (now - lastPoll >= 3_000_000L) {
                     if (receiver.poll()) {
                         udpKeyframeRequests++
+                        lostFrames.incrementAndGet()
                         requestKeyframe()
                     }
                     qualityFrames += drainUdpFrames(receiver)
@@ -2253,6 +2261,8 @@ class StreamClient(
         private const val TYPE_MOUSE = 4
         private const val TYPE_KEY = 5
         private const val TYPE_CONTROL = 6
+        private const val TYPE_PING = 7
+        private const val TYPE_PONG = 8
         private const val TYPE_NACK = 9
         private const val UPLINK_FLAGS_OFFSET = 24
         private const val UPLINK_NACK = 0x01

@@ -28,12 +28,14 @@ final class ClientSession {
     /// Post-pairing mismatch notice when local chose Mine and peer chose less.
     var tierMismatchNotice: String?
     @ObservationIgnored private var pairingAnswer: CheckedContinuation<CorePairingChoice, Never>?
-    private(set) var status = "Disconnected"
+    private(set) var status = String(localized: "Disconnected")
     private(set) var isPaused = false
     private(set) var stream: StreamDescription?
     private(set) var decodedFrames = 0
     private(set) var reconnectCount = 0
     private(set) var features = HostFeatures()
+    /// The host lets this device watch but ignores its input.
+    var watchOnly: Bool { features.viewOnly == true }
     private(set) var metrics = StreamMetrics()
     /// How the link feels, graded in Rust so every app agrees (Good, Fair, Poor).
     private(set) var linkGrade: LinkGradeFfi = .good
@@ -47,7 +49,14 @@ final class ClientSession {
     /// alert that names both, answered by `answerApproval`.
     private(set) var approvalAsk: ApprovalAsk?
     @ObservationIgnored private var approvalAnswer: CheckedContinuation<Bool, Never>?
+    /// A pairing link from outside the app, waiting for the person's yes.
+    var pairingLink: URL?
+    /// The latest message of any kind; shown only with the technical details.
     var notice = ""
+    /// A message for the person, shown for a few seconds. Set it with `tell`.
+    private(set) var message: String?
+    @ObservationIgnored private var messageTask: Task<Void, Never>?
+    @ObservationIgnored private var audioFailure: String?
     var trackpadMode = false
     /// The file transfer this session runs, if any.
     let files = PhoneFileTransfer()
@@ -128,6 +137,13 @@ final class ClientSession {
     @ObservationIgnored private var resumeRequested = false
     @ObservationIgnored private var didAutoConnect = false
     @ObservationIgnored private var initialDisplayApplied = false
+    /// The host entry let in for "Just this visit"; it must never be saved.
+    @ObservationIgnored private var oneTimeVisitID: UUID?
+    /// The visit whose person has to say yes each time ("Help someone once").
+    @ObservationIgnored private var askOnceID: UUID?
+    private var asksOnce: Bool { askOnceID == settings.id }
+    /// The person chose Send files on a card: show the picker once it is open.
+    var filesAfterOpening = false
     @ObservationIgnored private var lastPairingChoice: CorePairingChoice = .acceptSaved
     @ObservationIgnored private let logger = Logger(subsystem: "oyna.abugeek.mobile", category: "stream")
 
@@ -151,7 +167,7 @@ final class ClientSession {
     func connect() {
         disconnect()
         audio.resetCounters()
-        guard settings.isValid else { errorMessage = "Enter a valid host, port, and stream size."; return }
+        guard settings.isValid else { errorMessage = String(localized: "Enter a valid host, port, and stream size."); return }
         DebugLog.write("connect start host=\(settings.host) port=\(settings.port) paired=\(settings.paired) tls=\(settings.paired)")
         wantsConnection = true
         reconnectCount = 0
@@ -160,6 +176,8 @@ final class ClientSession {
         gradedReconnects = 0
         isConnecting = true
         notice = ""
+        dismissMessage()
+        audioFailure = nil
         errorMessage = nil
         let id = generation
         connectionTask = Task {
@@ -175,7 +193,8 @@ final class ClientSession {
                 do {
                     attempt.audio = settings.audio
                     attempt.audioOutput = settings.audioOutput
-                    status = retries == 0 ? "Connecting…" : "Reconnecting…"
+                    status = retries > 0 ? String(localized: "Reconnecting…")
+                        : asksOnce ? String(localized: "Waiting for \(deviceName) to allow it…") : String(localized: "Connecting…")
                     let arguments = ProcessInfo.processInfo.arguments
                     let automatic = settings.automaticQuality && policyEnabled
                     let policyRequested = automatic || arguments.contains("--policy-shadow")
@@ -199,17 +218,19 @@ final class ClientSession {
                                                   policyCapabilities: policyCapabilities,
                                                   policyIntent: settings.intent,
                                                   policyActive: automatic,
-                                                  policyStartMode: policyStartMode)
+                                                  policyStartMode: policyStartMode,
+                                                  reconnecting: hasShownPicture,
+                                                  oneOff: asksOnce)
                     self.engine = engine
                     try await engine.run(callbacks: callbacks(engine: engine, generation: id, attempt: sessionAttempt))
-                    throw ClientError.message("The stream ended.")
+                    throw ClientError.message(String(localized: "The stream ended."))
                 } catch let reconnect as ManualReconnect {
                     guard generation == id, !Task.isCancelled else { return }
                     endAttempt()
                     policyStartMode = nil
                     attempt = settings
                     isConnecting = true
-                    status = "Applying \(reconnect.summary)…"
+                    status = String(localized: "Applying \(reconnect.summary)…")
                     reconnectCount += 1
                     continue
                 } catch let reconnect as PolicyReconnect {
@@ -227,7 +248,7 @@ final class ClientSession {
                         }
                         policyEnabled = false
                         policyStartMode = nil
-                        notice = "The host chose its own stream settings."
+                        notice = String(localized: "The host chose its own stream settings.")
                     } else {
                         settings.width = reconnect.mode.width
                         settings.height = reconnect.mode.height
@@ -238,7 +259,7 @@ final class ClientSession {
                     }
                     attempt = settings
                     isConnecting = true
-                    status = "Applying \(reconnect.mode.summary)…"
+                    status = String(localized: "Applying \(reconnect.mode.summary)…")
                     reconnectCount += 1
                     continue
                 } catch {
@@ -253,7 +274,7 @@ final class ClientSession {
                         if let fallback {
                             attempt.codec = fallback
                             usedFallback = true
-                            notice = "The host uses \(fallback.name)."
+                            notice = String(localized: "The host uses \(fallback.name).")
                             continue
                         }
                     }
@@ -262,14 +283,16 @@ final class ClientSession {
                     // Busy or temporarily unavailable capture can recover after unlock.
                     case WireError.rejected(1), WireError.rejected(3): permanent = false
                     case ClientError.pairing, ClientError.authentication,
-                         ClientError.insecureHost, WireError.rejected:
+                         ClientError.insecureHost, ClientError.notAllowed, WireError.rejected:
                         permanent = true
                     default: permanent = false
                     }
                     logger.error("Stream attempt ended: \(error.localizedDescription)")
                     DebugLog.write("attempt ended: \(error) permanent=\(permanent) retries=\(retries)")
                     saveErrorDiagnostics(error)
-                    if permanent || !settings.automaticReconnect || !wantsConnection {
+                    // Asking again by itself would nag the person there.
+                    let asking = asksOnce && !hasShownPicture
+                    if permanent || asking || !settings.automaticReconnect || !wantsConnection {
                         disconnect()
                         errorMessage = error.localizedDescription
                         return
@@ -278,8 +301,8 @@ final class ClientSession {
                     let errLower = error.localizedDescription.lowercased()
                     let portClosed = errLower.contains("refused") || errLower.contains("econnrefused")
                     status = portClosed
-                        ? "\(activityName) isn't sharing right now. Turn on sharing there to connect."
-                        : "Reconnecting…"
+                        ? String(localized: "\(deviceName) isn't sharing right now. Turn on sharing there to connect.")
+                        : String(localized: "Reconnecting…")
                     notice = error.localizedDescription
                     let delay = RetryPolicy.delay(attempt: retries)
                     retries += 1
@@ -363,10 +386,15 @@ final class ClientSession {
         }, onFrame: { [weak self] frame in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             try self.presenter.display(frame)
+            if self.notice == NSLocalizedString(StreamCallbacks.recoveringVideo, comment: "") { self.notice = "" }
             if frame.count == 1 || frame.count % 30 == 0 { self.decodedFrames = frame.count }
         }, onFeatures: { [weak self] features in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
+            let toldWatchOnly = self.watchOnly
             self.features = features
+            if self.watchOnly, !toldWatchOnly {
+                self.tell(String(localized: "You can watch this screen, but not control it."))
+            }
             if !self.initialDisplayApplied, self.settings.displayID != 0,
                features.displays.contains(where: { $0.id == self.settings.displayID }) {
                 self.initialDisplayApplied = true
@@ -378,7 +406,12 @@ final class ClientSession {
             catch {
                 guard self.generation == id, self.attemptID == attempt else { return }
                 self.audio.stop()
-                self.notice = "Audio output unavailable: \(error.localizedDescription)"
+                let detail = String(localized: "Audio output unavailable: \(error.localizedDescription)")
+                // Every packet fails the same way; say it once.
+                guard self.audioFailure != detail else { return }
+                self.audioFailure = detail
+                self.tell(String(localized: "Sound isn't working on this device right now."))
+                self.notice = detail
             }
         }, onMetrics: { [weak self] metrics in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
@@ -409,14 +442,21 @@ final class ClientSession {
             if self.clipboardFetchPending {
                 self.clipboardFetchPending = false
                 UIPasteboard.general.string = text
-                self.notice = "Copied the computer's clipboard to this device."
+                self.tell(String(localized: "Copied the computer's clipboard to this device."))
             } else {
-                self.notice = "Computer clipboard received. Use Copy to put it on this device."
+                self.notice = String(localized: "Computer clipboard received. Use Copy to put it on this device.")
             }
         }, onNotice: { [weak self] text in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
-            self.notice = text
-            if text == "Recovering video…" { self.presenter.reset() }
+            // The engine sends fixed English phrases; the host's own text has no entry and shows as sent.
+            let shown = NSLocalizedString(text, comment: "")
+            switch text {
+            case StreamCallbacks.recoveringVideo:
+                self.notice = shown
+                self.presenter.reset()
+            case "Trust updated.": self.notice = shown
+            default: self.tell(shown)
+            }
         }, onRumble: { [weak self] command in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.controllers?.apply(command, nowMilliseconds: Self.monotonicMilliseconds)
@@ -434,6 +474,10 @@ final class ClientSession {
         }, onFilesLimits: { [weak self] limits in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.filesLimits = limits
+            if limits == nil, self.filesAfterOpening {
+                self.filesAfterOpening = false
+                self.tell(String(localized: "\(self.deviceName) can't take files right now."))
+            }
         }, onFilePacket: { [weak self] kind, payload in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.files.receive(kind: kind, payload: payload)
@@ -807,6 +851,7 @@ final class ClientSession {
     }
 
     private func endAttempt() {
+        isPaused = false
         files.connectionEnded()
         // The receiver removes partial files; nothing more can reach the host.
         _ = fileReceiver?.cancel()
@@ -835,19 +880,29 @@ final class ClientSession {
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
+    /// Opens the selected device for one visit: the person there is asked, only
+    /// watching is asked for, and nothing about it is saved.
+    func visitOnce() {
+        settings.paired = true
+        pairingCode = ""
+        oneTimeVisitID = settings.id
+        askOnceID = settings.id
+        connect()
+    }
+
     /// Pairs this phone with the host that just opened an offer. The host and
     /// this screen show the same code and emblem; the person confirms both.
     func pair() {
         disconnect()
         guard settings.isValid else {
-            errorMessage = "Enter a valid host and port first."
+            errorMessage = String(localized: "Enter a valid host and port first.")
             return
         }
         // Pairing is device TLS regardless of a stale saved-host flag, so an
         // old Compatibility host can be upgraded from here.
         settings.paired = true
         isConnecting = true
-        status = "Pairing…"
+        status = String(localized: "Pairing…")
         errorMessage = nil
         let isScanMode = pairingCode.contains("/p#") || pairingCode.hasPrefix("oyna://p#")
         tierMismatchNotice = nil
@@ -866,7 +921,7 @@ final class ClientSession {
                 }
                 guard let resolvedTier = outcome.resolvedTier else {
                     isConnecting = false
-                    status = "Disconnected"
+                    status = String(localized: "Disconnected")
                     return
                 }
                 if outcome.downgradedFromMine {
@@ -881,19 +936,19 @@ final class ClientSession {
                         profileName = name
                     }
                 }
-                if resolvedTier == .once {
-                    // One-time access stays ephemeral and is not saved to SavedHosts.
-                } else {
-                    try? saveCurrentHost(publicKey: outcome.peerKey)
-                }
+                oneTimeVisitID = resolvedTier == .once ? settings.id : nil
+                try? saveCurrentHost(publicKey: outcome.peerKey)
                 isConnecting = false
-                status = "Paired"
+                status = String(localized: "Paired")
                 pairedCount += 1
                 deviceRefreshToken += 1
                 connect()
             } catch {
+                // Cancelled: disconnect() already reset the state, and a newer
+                // attempt may own it by now.
+                guard !Task.isCancelled else { return }
                 isConnecting = false
-                status = "Disconnected"
+                status = String(localized: "Disconnected")
                 if isScanMode {
                     // The code rotates every 30 s and works once; a stale one
                     // must not linger as a "long code" for the next connect.
@@ -912,7 +967,12 @@ final class ClientSession {
         library.hosts.first(where: { $0.id == settings.id })?.name ?? settings.host
     }
 
-    func handleOpenUrl(_ url: URL) {
+    /// Handles an incoming oyna:// deep link, e.g. from a camera scan of a QR code (Phase 2 N8).
+    ///
+    /// `scanned` is true only for a code this app's own scanner just read: that
+    /// scan is the person's answer. Any app or web page can open the same link,
+    /// so a pairing link from outside waits in `pairingLink` for a yes.
+    func handleOpenUrl(_ url: URL, scanned: Bool = false) {
         if let id = SharedDevices.deviceToOpen(from: url) {
             DeviceOpenRequests.shared.pendingID = id
             return
@@ -925,6 +985,10 @@ final class ClientSession {
                     ScanAddress.split($0, defaultPort: ConnectionSettings.defaultPort)
                 }).first else {
                     errorMessage = String(localized: "This QR code has no address to connect to. Show the code again on the other device and scan it.")
+                    return
+                }
+                guard scanned else {
+                    pairingLink = url
                     return
                 }
                 // A new device starts from fresh settings. Writing the scanned
@@ -981,6 +1045,7 @@ final class ClientSession {
     func disconnect() {
         answerApproval(false)
         hasShownPicture = false
+        filesAfterOpening = false
         wantsConnection = false
         resumeRequested = false
         releaseInput()
@@ -1007,7 +1072,7 @@ final class ClientSession {
         stream = nil
         features = HostFeatures()
         decodedFrames = 0
-        status = "Disconnected"
+        status = String(localized: "Disconnected")
         audio.stop()
         presenter.reset()
         UIApplication.shared.isIdleTimerDisabled = false
@@ -1043,7 +1108,9 @@ final class ClientSession {
         deviceRefreshToken += 1
     }
 
+    /// Keeps the current host in the list, unless this is a one-time visit.
     func saveCurrentHost(publicKey: Data? = nil) throws {
+        guard settings.id != oneTimeVisitID else { return }
         let existingKey = library.hosts.first(where: { $0.id == settings.id })?.publicKey
         try library.save(SavedHost(
             id: settings.id,
@@ -1082,11 +1149,52 @@ final class ClientSession {
         pairingCode = ""
     }
 
+    /// Opens a screen another device just asked to show here, after a yes. It
+    /// isn't kept: the address is only where that device is right now.
+    func openShown(host: String, port: UInt16, name: String) {
+        newHost()
+        settings.host = host
+        settings.port = Int(port)
+        profileName = name
+        oneTimeVisitID = settings.id
+        connect()
+    }
+
     func forgetHost(_ host: SavedHost) {
         do {
             if settings.id == host.id { disconnect() }
             try library.remove(host.id)
         } catch { errorMessage = error.localizedDescription }
+    }
+
+    /// True once everything is erased; the app then only asks to be reopened.
+    private(set) var isForgotten = false
+
+    func forgetEverything() throws {
+        disconnect()
+        discovery.stop()
+        try StoredData.erase()
+        isForgotten = true
+    }
+
+    /// Gives a paired device a name only this one shows; empty goes back to its own.
+    func rename(_ key: Data, to name: String) throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        try CoreDevice.shared.setDeviceNickname(key, nickname: trimmed.isEmpty ? nil : trimmed)
+        refreshDeviceState()
+    }
+
+    /// Removes a paired device everywhere this one keeps it. One of My Devices
+    /// is removed from all of them.
+    func removeDevice(_ device: TrustedDevice) async throws {
+        let key = device.publicKey
+        if device.kind == .personal {
+            _ = try await Task.detached { try CoreDevice.shared.revoke(key) }.value
+        } else {
+            try CoreDevice.shared.removeSavedDevice(key)
+        }
+        for host in library.hosts where host.publicKey == key { forgetHost(host) }
+        refreshDeviceState()
     }
 
     func updateConstraints() {
@@ -1118,7 +1226,7 @@ final class ClientSession {
         settings.intent = intent
         persistSettingsIfSaved()
         let engine = engine
-        Task { await engine?.requestManualReconnect(summary: "Auto · \(intent.name)") }
+        Task { await engine?.requestManualReconnect(summary: "\(String(localized: "Auto")) · \(intent.name)") }
     }
 
     func applyLiveResolution(width: Int, height: Int) {
@@ -1166,7 +1274,7 @@ final class ClientSession {
     func pasteToHost(_ strings: [String]) {
         guard features.clipboard, let text = strings.first, text.utf8.count <= 65_536 else { return }
         enqueue([.clipboard(text)])
-        notice = "Clipboard sent to host."
+        tell(String(localized: "Clipboard sent to host."))
         if clipboardSyncOffered {
             copiedHere = false
             ClipboardSyncSetting.lastSyncedChangeCount = UIPasteboard.general.changeCount
@@ -1180,7 +1288,24 @@ final class ClientSession {
         clipboardFetchPending = true
         enqueue([.control(23)])
     }
-    func copyClipboard() { if let clipboardText { UIPasteboard.general.string = clipboardText; notice = "Copied host clipboard." } }
+    func copyClipboard() { if let clipboardText { UIPasteboard.general.string = clipboardText; tell(String(localized: "Copied host clipboard.")) } }
+
+    /// Shows a message under the bar for six seconds, and reads it to VoiceOver.
+    private func tell(_ text: String) {
+        notice = text
+        message = text
+        UIAccessibility.post(notification: .announcement, argument: text)
+        messageTask?.cancel()
+        messageTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+            self?.message = nil
+        }
+    }
+
+    func dismissMessage() {
+        messageTask?.cancel()
+        message = nil
+    }
 
     /// Maps a point in the remote view to the host's advertised input space.
     ///
@@ -1264,7 +1389,9 @@ final class ClientSession {
 
     /// Sets or toggles host streaming pause state (Phase 2 D5).
     func setPaused(_ paused: Bool) {
+        guard isConnected, let engine else { return }
         isPaused = paused
+        Task { await engine.setVideoPaused(paused) }
         enqueue([.pause(paused)])
         logger.info("session pause toggled: \(paused)")
     }
@@ -1276,7 +1403,7 @@ final class ClientSession {
     /// Switches video delivery to TLS TCP fallback (Phase 2 D7).
     func triggerTcpFallback() {
         enqueue([.fallbackTcp()])
-        notice = "Using a slower connection."
+        tell(String(localized: "Using a slower connection."))
         logger.info("switched session to TCP fallback")
     }
 
@@ -1372,7 +1499,7 @@ final class ClientSession {
                 }
             } catch {
                 guard inputGeneration == inputID, attemptID == attempt else { return }
-                notice = "Input connection ended. Reconnecting…"
+                notice = String(localized: "Input connection ended. Reconnecting…")
                 await engine?.close()
             }
         }
@@ -1424,17 +1551,15 @@ extension ClientSession {
             gradedReconnects = metrics.reconnectCount
             linkHealth.resetAfterReconnect()
         }
-        let target = Double(stream.map { Int($0.fps) } ?? settings.fps)
         let sample = LinkSampleFfi(
-            rttMs: metrics.rttMilliseconds > 0 ? metrics.rttMilliseconds : -1,
-            targetFps: target,
-            presentedFps: metrics.presentedFPS,
-            // Metrics come once a second; a second with no new picture is a stall.
-            longestGapMs: metrics.presentedFPS < 1 && !isPaused ? 1000 : 0
+            rttMs: metrics.rttMilliseconds,
+            shownFps: metrics.presentedFPS,
+            missedFps: metrics.missedFPS,
+            unansweredPingMs: metrics.unansweredPingMilliseconds
         )
         linkGrade = linkHealth.sample(sample: sample)
-        if linkHealth.takeSlowHint(), notice.isEmpty {
-            notice = String(localized: "The connection is slow. A closer Wi-Fi or a lower quality in Settings can help.")
+        if linkHealth.takeSlowHint(), message == nil {
+            tell(String(localized: "The connection is slow. A closer Wi-Fi or a lower quality in Settings can help."))
         }
     }
 }

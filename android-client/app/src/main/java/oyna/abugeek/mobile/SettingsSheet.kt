@@ -1,442 +1,222 @@
 package oyna.abugeek.mobile
 
 import android.content.Intent
-import android.text.InputType
 import android.util.Log
-import android.view.Gravity
-import android.view.HapticFeedbackConstants
-import android.view.View
-import android.view.ViewGroup
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
-import androidx.core.widget.TextViewCompat
-import com.google.android.material.R as MaterialR
-import com.google.android.material.bottomsheet.BottomSheetBehavior
-import com.google.android.material.bottomsheet.BottomSheetDialog
-import com.google.android.material.checkbox.MaterialCheckBox
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
 import uniffi.oyna_viewer_ffi.RightSideModeFfi
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.textfield.TextInputEditText
-import com.google.android.material.textfield.TextInputLayout
-import kotlin.math.roundToInt
 
-/**
- * Settings (§4): name, trusted devices, help, about. It is the third place in
- * the navigation bar ([view]); [show] keeps the bottom-sheet form.
- * Quality, codec and addresses are chosen automatically; their knobs appear
- * only with technical details on (tap the version five times, N6).
- */
-class SettingsSheet(
-    private val activity: ConnectActivity,
-    private val showTrustedDevices: () -> Unit,
-) {
-    private val Int.dp: Int
-        get() = (this * activity.resources.displayMetrics.density).roundToInt()
+class SettingsSheet(private val activity: ConnectActivity) {
+    private var developer by mutableStateOf(DeveloperMode.isOn(activity))
+    private var name by mutableStateOf(DeviceCore.deviceName(activity))
 
-    private val dialog = BottomSheetDialog(activity)
-    private var page: android.widget.FrameLayout? = null
-    private var versionTaps = 0
-
-    /** Settings as a place: the same rows as the sheet, under the page header. */
-    fun view(): View {
-        val frame = page ?: android.widget.FrameLayout(activity).also { page = it }
-        render()
-        return frame
-    }
-
-    fun show() {
-        render()
-        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
-        dialog.behavior.skipCollapsed = true
-        dialog.show()
-    }
-
-    private fun render() {
-        val developer = DeveloperMode.isOn(activity)
-        val column = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(24.dp, 8.dp, 24.dp, 32.dp)
+    @Composable
+    private fun Toggle(label: Int, initial: Boolean, detail: (Boolean) -> Int, update: (Boolean) -> Unit) {
+        var checked by remember { mutableStateOf(initial) }
+        Option(stringResource(label), checked, stringResource(detail(checked))) {
+            update(it)
+            checked = it
         }
-        if (page == null) column.addView(TextView(activity).apply {
-            text = activity.getString(R.string.settings_title)
-            TextViewCompat.setTextAppearance(this, R.style.TextAppearance_Oyna_HeadlineSmall)
-            setTextColor(ConsoleStyle.text(context))
-            setPadding(0, 8.dp, 0, 8.dp)
-            isAccessibilityHeading = true
-        })
+    }
 
-        section(column, R.string.settings_name)
-        column.addView(row(DeviceCore.deviceName(activity), activity.getString(R.string.settings_name_detail)) {
-            editDeviceName()
-        })
+    /** A row that shows the current choice and opens the list to change it. */
+    @Composable
+    private fun Choice(title: Int, labels: List<String>, initial: Int, unset: String = "", choose: (Int) -> Unit) {
+        var selected by remember { mutableIntStateOf(initial) }
+        RowItem(stringResource(title), value = labels.getOrElse(selected) { unset }) {
+            OynaDialog(activity).setTitle(title).setSingleChoiceItems(labels.toTypedArray(), selected) { _, index ->
+                choose(index)
+                selected = index
+            }.setNegativeButton(android.R.string.cancel, null).show()
+        }
+    }
 
-        section(column, R.string.settings_language)
-        column.addView(row(AppLanguage.label(activity), null) {
-            pickLanguage()
-        })
-
-        section(column, R.string.trusted_title)
-        column.addView(row(activity.getString(R.string.settings_trusted_open), null) {
-            dialog.dismiss()
-            showTrustedDevices()
-        })
-
-        section(column, R.string.settings_controllers)
-        column.addView(
-            toggleRow(
-                activity.getString(R.string.settings_touch_pad),
-                activity.getString(R.string.settings_touch_pad_detail),
-                TouchPadSetting.isOn(activity),
-            ) {
-                TouchPadSetting.set(activity, !TouchPadSetting.isOn(activity))
-                render()
-            },
-        )
-        column.addView(
-            row(
-                activity.getString(R.string.settings_touch_right_side),
-                activity.getString(
-                    if (TouchPadLayoutStore.rightSide(activity) == RightSideModeFfi.RELATIVE_MOUSE) {
-                        R.string.settings_touch_right_side_mouse
-                    } else {
-                        R.string.settings_touch_right_side_stick
-                    },
-                ),
-            ) {
-                val next = if (TouchPadLayoutStore.rightSide(activity) == RightSideModeFfi.RELATIVE_MOUSE) {
-                    RightSideModeFfi.RIGHT_STICK
-                } else {
-                    RightSideModeFfi.RELATIVE_MOUSE
-                }
-                TouchPadLayoutStore.setRightSide(activity, next)
-                render()
-            },
-        )
-        column.addView(
-            toggleRow(
-                activity.getString(R.string.settings_touch_larger),
-                activity.getString(
-                    if (TouchPadLayoutStore.scale(activity) > 100) {
-                        R.string.settings_touch_larger_on
-                    } else {
-                        R.string.settings_touch_larger_off
-                    },
-                ),
-                TouchPadLayoutStore.scale(activity) > 100,
-            ) {
-                TouchPadLayoutStore.setScale(
-                    activity,
-                    if (TouchPadLayoutStore.scale(activity) > 100) 100 else 150,
-                )
-                render()
-            },
-        )
-        column.addView(
-            toggleRow(
-                activity.getString(R.string.settings_controller_mouse),
-                activity.getString(R.string.settings_controller_mouse_detail),
-                ControllerMouseMode.isOn(activity),
-            ) {
-                ControllerMouseMode.set(activity, !ControllerMouseMode.isOn(activity))
-                render()
-            },
-        )
-
-        section(column, R.string.settings_copy_paste)
-        column.addView(
-            toggleRow(
-                activity.getString(R.string.settings_clipboard_sync),
-                activity.getString(
-                    if (ClipboardSyncSetting.isOn(activity)) {
-                        R.string.settings_clipboard_sync_on
-                    } else {
-                        R.string.settings_clipboard_sync_off
-                    },
-                ),
-                ClipboardSyncSetting.isOn(activity),
-            ) {
-                ClipboardSyncSetting.set(activity, !ClipboardSyncSetting.isOn(activity))
-                render()
-            },
-        )
-
-        section(column, R.string.settings_help)
-        column.addView(row(activity.getString(R.string.settings_get_to_know), null) {
-            showGetToKnowOyna()
-        })
-        column.addView(row(activity.getString(R.string.settings_replay_onboarding), null) {
-            dialog.dismiss()
-            activity.startActivity(
-                Intent(activity, OnboardingActivity::class.java)
-                    .putExtra(OnboardingActivity.EXTRA_REPLAY, true),
-            )
-        })
-        // A tip, not a button: drawn as quiet text so it doesn't look tappable.
-        column.addView(TextView(activity).apply {
-            text = activity.getString(R.string.settings_touch_help)
-            TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodyMedium)
-            setTextColor(ConsoleStyle.muted(context))
-            setPadding(0, 8.dp, 0, 8.dp)
-        })
-
-        if (developer) {
-            section(column, R.string.settings_developer)
-            column.addView(row(activity.getString(R.string.settings_open_address), null) { openByAddress() })
-            column.addView(row(activity.getString(R.string.settings_sharing_options), null) {
+    @Composable
+    fun Screen() = Form {
+        LaunchedEffect(Unit) { name = DeviceCore.deviceName(activity) }
+        Section(R.string.settings_general)
+        RowGroup {
+            RowItem(stringResource(R.string.settings_name), value = name) { activity.editName { name = it } }
+            RowItem(stringResource(R.string.settings_language), value = AppLanguage.label(activity)) { pickLanguage() }
+        }
+        Section(R.string.settings_in_session)
+        RowGroup {
+            val quality = remember { StreamQuality.load(activity) }
+            Choice(R.string.settings_picture,
+                StreamIntent.entries.map { stringResource(R.string.quality_auto_button, stringResource(it.title)) },
+                if (quality.automaticQuality) quality.intent.ordinal else -1,
+                unset = stringResource(R.string.quality_custom)) {
+                StreamQuality.save(activity, StreamQuality.load(activity)
+                    .copy(automaticQuality = true, intent = StreamIntent.entries[it]))
+            }
+            Choice(R.string.settings_sound, AudioOutputRoute.entries.map { stringResource(it.label) },
+                AudioOutputRoute.load(activity).ordinal) { AudioOutputRoute.save(activity, AudioOutputRoute.entries[it]) }
+            Choice(R.string.touch_mode, TouchMode.entries.map { stringResource(it.label) },
+                TouchMode.load(activity).ordinal) { TouchMode.save(activity, TouchMode.entries[it]) }
+            RowItem(stringResource(R.string.settings_controllers)) { showControllers() }
+            Toggle(R.string.settings_clipboard_sync, ClipboardSyncSetting.isOn(activity),
+                { if (it) R.string.settings_clipboard_sync_on else R.string.settings_clipboard_sync_off }) {
+                ClipboardSyncSetting.set(activity, it)
+            }
+        }
+        Section(R.string.settings_privacy)
+        RowGroup {
+            RowItem(stringResource(R.string.settings_stored)) { showStored() }
+            RowItem(stringResource(R.string.forget_everything), danger = true) { confirmForgetEverything() }
+        }
+        Section(R.string.settings_help)
+        RowGroup {
+            RowItem(stringResource(R.string.settings_get_to_know)) { showGetToKnowOyna() }
+            RowItem(stringResource(R.string.settings_replay_onboarding)) {
+                activity.startActivity(Intent(activity, OnboardingActivity::class.java).putExtra(OnboardingActivity.EXTRA_REPLAY, true))
+            }
+            RowItem(stringResource(R.string.settings_report)) { sendReport() }
+        }
+        Section(R.string.settings_about)
+        RowGroup {
+            RowItem(stringResource(R.string.settings_version), value = versionName())
+            RowSwitch(stringResource(R.string.settings_show_developer), developer) {
+                developer = it
+                DeveloperMode.set(activity, it)
+            }
+            if (developer) RowItem(stringResource(R.string.settings_sharing_options)) {
                 activity.startActivity(Intent(activity, HostActivity::class.java))
-            })
-            column.addView(row(activity.getString(R.string.settings_developer_off), null) {
-                DeveloperMode.set(activity, false)
-                render()
-            })
-        }
-
-        section(column, R.string.settings_about)
-        column.addView(row(activity.getString(R.string.settings_version), versionName()) { view ->
-            versionTaps += 1
-            if (versionTaps >= 5) {
-                versionTaps = 0
-                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                DeveloperMode.set(activity, !DeveloperMode.isOn(activity))
-                render()
-            }
-        })
-        column.addView(row(activity.getString(R.string.forget_everything), null) { confirmForgetEverything() }.apply {
-            (getChildAt(0) as? TextView)?.setTextColor(ConsoleStyle.error(activity))
-        })
-
-        val scroll = ScrollView(activity).apply {
-            setBackgroundColor(ConsoleStyle.canvas(context))
-            addView(column)
-        }
-        val frame = page
-        if (frame == null) {
-            dialog.setContentView(scroll)
-        } else {
-            frame.removeAllViews()
-            frame.addView(
-                LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(activity.header(activity.getString(R.string.settings_title)))
-                    addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-                },
-                android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
-            )
-        }
-    }
-
-    private fun section(parent: LinearLayout, title: Int) {
-        parent.addView(TextView(activity).apply {
-            text = activity.getString(title)
-            TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_TitleSmall)
-            setTextColor(ConsoleStyle.accent(context))
-            setPadding(0, 20.dp, 0, 4.dp)
-            isAccessibilityHeading = true
-        })
-    }
-
-    /** A list item: one line, an optional second line, optionally tappable. */
-    private fun row(title: String, detail: String?, onClick: ((View) -> Unit)? = null) = LinearLayout(activity).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER_VERTICAL
-        minimumHeight = 48.dp
-        setPadding(0, 8.dp, 0, 8.dp)
-        addView(TextView(context).apply {
-            text = title
-            TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodyLarge)
-            setTextColor(ConsoleStyle.text(context))
-        })
-        if (detail != null) addView(TextView(context).apply {
-            text = detail
-            TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodyMedium)
-            setTextColor(ConsoleStyle.muted(context))
-        })
-        if (onClick != null) {
-            isClickable = true
-            isFocusable = true
-            val ripple = android.util.TypedValue()
-            context.theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
-            setBackgroundResource(ripple.resourceId)
-            setOnClickListener(onClick)
-        }
-    }
-
-    /**
-     * An on/off setting: text on the left and a switch on the right, so its
-     * state shows at a glance and TalkBack reads it as a switch. The whole row
-     * toggles; the switch itself only shows the state.
-     */
-    private fun toggleRow(title: String, detail: String?, isOn: Boolean, onToggle: () -> Unit) = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        minimumHeight = 48.dp
-        setPadding(0, 8.dp, 0, 8.dp)
-        addView(LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(TextView(context).apply {
-                text = title
-                TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodyLarge)
-                setTextColor(ConsoleStyle.text(context))
-            })
-            if (detail != null) addView(TextView(context).apply {
-                text = detail
-                TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodyMedium)
-                setTextColor(ConsoleStyle.muted(context))
-            })
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(com.google.android.material.materialswitch.MaterialSwitch(context).apply {
-            isChecked = isOn
-            isClickable = false
-            isFocusable = false
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            marginStart = 12.dp
-        })
-        isClickable = true
-        isFocusable = true
-        val ripple = android.util.TypedValue()
-        context.theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
-        setBackgroundResource(ripple.resourceId)
-        setOnClickListener { onToggle() }
-        accessibilityDelegate = object : View.AccessibilityDelegate() {
-            override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
-                super.onInitializeAccessibilityNodeInfo(host, info)
-                info.className = android.widget.Switch::class.java.name
-                info.isCheckable = true
-                info.isChecked = isOn
             }
         }
+    }
+
+    private fun showControllers() {
+        OynaDialog(activity).setTitle(R.string.settings_controllers).content {
+            Toggle(R.string.settings_touch_pad, TouchPadSetting.isOn(activity), { R.string.settings_touch_pad_detail }) {
+                TouchPadSetting.set(activity, it)
+            }
+            Toggle(R.string.settings_touch_larger, TouchPadLayoutStore.scale(activity) > 100,
+                { if (it) R.string.settings_touch_larger_on else R.string.settings_touch_larger_off }) {
+                TouchPadLayoutStore.setScale(activity, if (it) 150 else 100)
+            }
+            Toggle(R.string.settings_controller_mouse, ControllerMouseMode.isOn(activity),
+                { R.string.settings_controller_mouse_detail }) { ControllerMouseMode.set(activity, it) }
+            val modes = listOf(RightSideModeFfi.RIGHT_STICK, RightSideModeFfi.RELATIVE_MOUSE)
+            Choice(R.string.settings_touch_right_side, listOf(
+                stringResource(R.string.settings_touch_right_side_stick),
+                stringResource(R.string.settings_touch_right_side_mouse),
+            ), modes.indexOf(TouchPadLayoutStore.rightSide(activity)).coerceAtLeast(0)) {
+                TouchPadLayoutStore.setRightSide(activity, modes[it])
+            }
+        }.setPositiveButton(R.string.close, null).show()
+    }
+
+    /** Everything this app keeps on the phone. [DeviceCore.forgetEverything] deletes the same list. */
+    private fun showStored() {
+        OynaDialog(activity).setTitle(R.string.settings_stored).setMessage(R.string.stored_subtitle).content {
+            listOf(
+                R.string.stored_identity to R.string.stored_identity_detail,
+                R.string.trusted_title to R.string.stored_devices_detail,
+                R.string.stored_opened to R.string.stored_opened_detail,
+                R.string.host_history_title to R.string.stored_history_detail,
+                R.string.settings_title to R.string.stored_settings_detail,
+            ).forEach { (title, detail) ->
+                Section(title)
+                Text(stringResource(detail))
+            }
+        }.setPositiveButton(R.string.close, null).show()
+    }
+
+    /** Opens the share sheet with what helps to answer a problem; no names, addresses or keys. */
+    private fun sendReport() {
+        val report = "Oyna ${versionName()}\n" +
+            "Android ${android.os.Build.VERSION.RELEASE} (${android.os.Build.VERSION.SDK_INT})\n" +
+            "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\n" +
+            "Picture: ${StreamQuality.load(activity).summary}\n"
+        activity.startActivity(Intent.createChooser(
+            Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report),
+            activity.getString(R.string.settings_report),
+        ))
     }
 
     private fun versionName(): String =
         runCatching { activity.packageManager.getPackageInfo(activity.packageName, 0).versionName }.getOrNull() ?: "?"
 
-    /** Developer path (N6): open a device discovery cannot see, or ask an older host with its long code. */
-    private fun openByAddress() {
-        val prefs = activity.getSharedPreferences(RememberedDevices.PREFS, android.content.Context.MODE_PRIVATE)
-        fun field(hint: Int, value: String, type: Int) = TextInputEditText(activity).apply {
-            setHint(hint)
-            setText(value)
-            inputType = type
-            setSingleLine()
-            contentDescription = activity.getString(hint)
-        }
-        val host = field(R.string.console_address_hint, prefs.getString(RememberedDevices.KEY_HOST, "") ?: "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
-        val port = field(R.string.console_port, prefs.getInt(RememberedDevices.KEY_PORT, RememberedDevices.DEFAULT_PORT).toString(), InputType.TYPE_CLASS_NUMBER)
-        val code = field(R.string.console_pairing_hint, "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        val getHelp = MaterialCheckBox(activity).apply { text = activity.getString(R.string.console_one_off) }
-        val layout = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(24.dp, 8.dp, 24.dp, 0)
-            listOf(host, port, code, getHelp).forEach {
-                addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            }
-        }
-        val created = MaterialAlertDialogBuilder(activity)
-            .setTitle(R.string.settings_open_address)
-            .setView(layout)
-            .setPositiveButton(R.string.console_connect, null)
-            .setNegativeButton(android.R.string.cancel, null)
-            .create()
-        created.setOnShowListener {
-            created.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                var address = host.text.toString().trim()
-                var number = port.text.toString().trim().toIntOrNull()
-                var pairing = code.text.toString().trim()
-                if (address.startsWith("oyna://")) {
-                    val invite = android.net.Uri.parse(address)
-                    address = invite.host.orEmpty()
-                    if (invite.port != -1) number = invite.port
-                    invite.getQueryParameter("code")?.let { pairing = it }
-                }
-                when {
-                    address.isEmpty() || address.any { it.isWhitespace() } -> host.error = activity.getString(R.string.console_address_error)
-                    number == null || number !in 1..65535 -> port.error = activity.getString(R.string.console_port_error)
-                    else -> {
-                        prefs.edit().putString(RememberedDevices.KEY_HOST, address).putInt(RememberedDevices.KEY_PORT, number).apply()
-                        val launch = Intent(activity, MainActivity::class.java)
-                            .putExtra("host", address)
-                            .putExtra("port", number)
-                            .putExtra("name", address)
-                        if (pairing.isNotEmpty()) launch.putExtra("pairing", pairing)
-                        if (getHelp.isChecked) launch.putExtra("oneOff", true)
-                        created.dismiss()
-                        dialog.dismiss()
-                        activity.startActivity(launch)
-                    }
-                }
-            }
-        }
-        created.show()
-    }
+    /** Another person's device, for one visit: view only until they allow more, and nothing is saved. */
+    fun helpOnce(nearby: List<Pair<String, () -> Unit>>) = openByAddress(oneOff = true, nearby)
 
-    private fun editDeviceName() {
-        val layout = TextInputLayout(activity).apply {
-            hint = activity.getString(R.string.onboarding_name_hint)
-            setPadding(20.dp, 8.dp, 20.dp, 0)
-        }
-        val input = TextInputEditText(activity).apply {
-            setText(DeviceCore.deviceName(activity))
-            setSingleLine()
-        }
-        layout.addView(input)
-        val created = MaterialAlertDialogBuilder(activity)
-            .setTitle(R.string.device_name_edit_title)
-            .setView(layout)
-            .setPositiveButton(android.R.string.ok, null)
-            .setNegativeButton(android.R.string.cancel, null)
-            .create()
-        created.setOnShowListener {
-            created.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val next = input.text?.toString()?.trim().orEmpty()
-                if (next.isEmpty()) {
-                    layout.error = activity.getString(R.string.onboarding_name_error)
-                    return@setOnClickListener
+    fun openByAddress(oneOff: Boolean = false, nearby: List<Pair<String, () -> Unit>> = emptyList()) {
+        val prefs = activity.getSharedPreferences(RememberedDevices.PREFS, android.content.Context.MODE_PRIVATE)
+        val host = FormField(prefs.getString(RememberedDevices.KEY_HOST, "").orEmpty())
+        val port = FormField(prefs.getInt(RememberedDevices.KEY_PORT, RememberedDevices.DEFAULT_PORT).toString())
+        val code = FormField()
+        val created = OynaDialog(activity).setTitle(if (oneOff) R.string.add_help_once else R.string.settings_open_address)
+        if (oneOff) created.setMessage(R.string.add_help_once_detail)
+        created
+            .content {
+                if (nearby.isNotEmpty()) {
+                    Section(R.string.devices_nearby)
+                    RowGroup { nearby.forEach { (name, open) -> RowItem(name) { created.dismiss(); open() } } }
+                    Section(R.string.settings_open_address)
                 }
-                activity.updateDeviceName(next) { ok ->
-                    if (ok) {
-                        created.dismiss()
-                        render()
-                    } else {
-                        layout.error = activity.getString(R.string.onboarding_name_error)
-                    }
+                host.Input(stringResource(R.string.console_address_hint))
+                port.Input(stringResource(R.string.console_port), numeric = true)
+                if (!oneOff) {
+                    code.Input(stringResource(R.string.console_pairing), secret = true)
+                    Text(stringResource(R.string.console_pairing_hint))
                 }
             }
-        }
-        created.show()
+            .setNegativeButton(android.R.string.cancel, null)
+        created.validate(R.string.console_connect) {
+            host.error = null
+            port.error = null
+            var address = host.value.trim()
+            var number = port.value.trim().toIntOrNull()
+            var pairing = code.value.trim()
+            if (address.startsWith("oyna://")) {
+                val invite = android.net.Uri.parse(address)
+                if (!invite.isHierarchical || invite.host.isNullOrBlank()) {
+                    host.error = activity.getString(R.string.console_address_error)
+                    return@validate
+                }
+                address = invite.host.orEmpty()
+                if (invite.port != -1) number = invite.port
+                invite.getQueryParameter("code")?.let { pairing = it }
+            }
+            when {
+                address.isEmpty() || address.any { it.isWhitespace() || it == '/' } -> host.error = activity.getString(R.string.console_address_error)
+                number == null || number !in 1..65535 -> port.error = activity.getString(R.string.console_port_error)
+                else -> {
+                    prefs.edit().putString(RememberedDevices.KEY_HOST, address).putInt(RememberedDevices.KEY_PORT, number).apply()
+                    val launch = Intent(activity, MainActivity::class.java)
+                        .putExtra("host", address)
+                        .putExtra("port", number)
+                        .putExtra("name", address)
+                    if (pairing.isNotEmpty()) launch.putExtra("pairing", pairing)
+                    if (oneOff) launch.putExtra("oneOff", true)
+                    created.dismiss()
+                    activity.startActivity(launch)
+                }
+            }
+        }.show()
     }
 
     private fun showGetToKnowOyna() {
-        val body = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(24.dp, 8.dp, 24.dp, 8.dp)
+        OynaDialog(activity).setTitle(R.string.settings_get_to_know).content {
             val sections = listOf(
                 R.string.onboarding_conn_once_title to R.string.get_to_know_once,
                 R.string.onboarding_conn_saved_title to R.string.get_to_know_saved,
                 R.string.onboarding_conn_mine_title to R.string.get_to_know_mine,
                 R.string.get_to_know_sharing_title to R.string.get_to_know_sharing,
+                R.string.session_gestures to R.string.session_gesture_guide,
             )
             for ((titleRes, detailRes) in sections) {
-                addView(TextView(context).apply {
-                    text = activity.getString(titleRes)
-                    TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_TitleSmall)
-                    setTextColor(ConsoleStyle.accent(context))
-                    setPadding(0, 12.dp, 0, 4.dp)
-                })
-                addView(TextView(context).apply {
-                    text = activity.getString(detailRes)
-                    TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodyMedium)
-                    setTextColor(ConsoleStyle.text(context))
-                })
+                Section(titleRes)
+                Text(stringResource(detailRes))
             }
-        }
-        MaterialAlertDialogBuilder(activity)
-            .setTitle(R.string.settings_get_to_know)
-            .setView(ScrollView(activity).apply { addView(body) })
-            .setPositiveButton(R.string.close, null)
-            .show()
+        }.setPositiveButton(R.string.close, null).show()
     }
 
     private fun pickLanguage() {
@@ -444,14 +224,13 @@ class SettingsSheet(
         val labels = codes.map { AppLanguage.labelFor(activity, it) }.toTypedArray()
         val current = AppLanguage.get(activity)
         val checked = codes.indexOf(current).coerceAtLeast(0)
-        MaterialAlertDialogBuilder(activity)
+        OynaDialog(activity)
             .setTitle(R.string.settings_language)
             .setSingleChoiceItems(labels, checked) { picker, which ->
                 val chosen = codes[which]
                 picker.dismiss()
                 if (chosen != current) {
                     AppLanguage.set(activity, chosen)
-                    dialog.dismiss()
                     activity.recreate()
                 }
             }
@@ -460,7 +239,7 @@ class SettingsSheet(
     }
 
     private fun confirmForgetEverything() {
-        MaterialAlertDialogBuilder(activity)
+        OynaDialog(activity)
             .setTitle(R.string.forget_everything)
             .setMessage(R.string.forget_everything_confirm)
             .setNegativeButton(android.R.string.cancel, null)
@@ -485,7 +264,8 @@ class SettingsSheet(
                     Toast.LENGTH_LONG,
                 ).show()
                 if (erased) {
-                    dialog.dismiss()
+                    // It still knows the old identity.
+                    PhoneDrop.stop()
                     activity.recreate()
                 }
             }
@@ -535,4 +315,21 @@ object AppLanguage {
         config.setLocale(locale)
         return base.createConfigurationContext(config)
     }
+}
+
+internal fun ConnectActivity.editName(saved: (String) -> Unit) {
+    val field = FormField(DeviceCore.deviceName(this))
+    val dialog = OynaDialog(this).setTitle(R.string.device_name_edit_title)
+        .content { field.Input(stringResource(R.string.onboarding_name_hint)) }
+        .setNegativeButton(android.R.string.cancel, null)
+    dialog.validate(android.R.string.ok) {
+        val next = field.value.trim()
+        if (next.isEmpty()) field.error = getString(R.string.onboarding_name_error)
+        else updateDeviceName(next) { ok ->
+            if (ok) {
+                saved(next)
+                dialog.dismiss()
+            } else field.error = getString(R.string.onboarding_name_error)
+        }
+    }.show()
 }

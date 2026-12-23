@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    The main window has two places, Devices and This PC, plus Settings
+    The main window has three places: Devices, This PC and Settings
     (docs/design/native-experience.md §4). The session is its own window
     (SessionWindow).
 -->
@@ -58,7 +58,7 @@
             <DataTemplate x:Key="DeviceCardTemplate" x:DataType="local:DeviceCard">
                 <Grid
                     Width="248"
-                    Height="164"
+                    Height="{x:Bind CardHeight}"
                     CornerRadius="20"
                     Background="{ThemeResource OynaSurfaceBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -90,9 +90,9 @@
                     </Border>
                     <FontIcon
                         Glyph="{x:Bind Glyph}"
-                        FontSize="36"
+                        FontSize="{x:Bind ArtworkSize}"
                         Visibility="{x:Bind Preview.PlaceholderVisibility, Mode=OneWay}"
-                        Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                        Foreground="{ThemeResource OynaAccentBrush}"
                         AutomationProperties.AccessibilityView="Raw" />
                     </Grid>
                     <Border
@@ -110,7 +110,7 @@
                             Style="{StaticResource CaptionTextBlockStyle}"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </Border>
-                    <Grid Grid.Row="1" Padding="12,9,8,9" ColumnSpacing="8">
+                    <Grid Grid.Row="1" Padding="14,12,8,12" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
@@ -130,10 +130,11 @@
                                 TextWrapping="NoWrap" />
                             <TextBlock
                                 Text="{x:Bind StatusLine}"
+                                MaxLines="2"
                                 Style="{StaticResource CaptionTextBlockStyle}"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 TextTrimming="CharacterEllipsis"
-                                TextWrapping="NoWrap" />
+                                TextWrapping="Wrap" />
                             <TextBlock
                                 Text="{x:Bind Detail}"
                                 Visibility="{x:Bind DetailVisibility}"
@@ -216,11 +217,6 @@
                     <InfoBadge x:Name="WatchingBadge" Visibility="Collapsed" />
                 </NavigationViewItem.InfoBadge>
             </NavigationViewItem>
-        </NavigationView.MenuItems>
-
-        <!-- Settings is a footer item rather than the built-in one so the
-             rig scripts can reach it by AutomationId. -->
-        <NavigationView.FooterMenuItems>
             <NavigationViewItem
                 x:Name="SettingsNav"
                 local:Loc.Content="main.settings"
@@ -229,12 +225,9 @@
                     <FontIcon Glyph="&#xE713;" />
                 </NavigationViewItem.Icon>
             </NavigationViewItem>
-        </NavigationView.FooterMenuItems>
+        </NavigationView.MenuItems>
 
         <Grid x:Name="RootGrid">
-            <Grid.KeyboardAccelerators>
-                <KeyboardAccelerator Key="K" Modifiers="Control" Invoked="QuickFilterAccelerator_Invoked" />
-            </Grid.KeyboardAccelerators>
             <!-- ============ Devices ============ -->
             <ScrollViewer x:Name="DevicesPlace">
                 <StackPanel Padding="32,24,32,32" Spacing="14">
@@ -248,55 +241,18 @@
                             Style="{StaticResource OynaTitleTextBlockStyle}"
                             VerticalAlignment="Center"
                             AutomationProperties.HeadingLevel="Level1" />
-                        <TextBox
-                            x:Name="QuickFilterBox"
+                        <Button
+                            x:Name="AddDeviceButton"
                             Grid.Column="1"
-                            Width="240"
-                            local:Loc.PlaceholderText="devices.search_placeholder"
-                            TextChanged="QuickFilterBox_TextChanged"
-                            local:Loc.AutomationName="main.quick_filter_a11y"
-                            AutomationProperties.AutomationId="QuickFilterBox" />
+                            Style="{StaticResource AccentButtonStyle}"
+                            Click="AddDevice_Click"
+                            AutomationProperties.AutomationId="AddDeviceButton">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE710;" FontSize="14" AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock x:Name="AddDeviceText" />
+                            </StackPanel>
+                        </Button>
                     </Grid>
-
-                    <ScrollViewer
-                        HorizontalScrollMode="Auto"
-                        HorizontalScrollBarVisibility="Hidden"
-                        VerticalScrollMode="Disabled"
-                        VerticalScrollBarVisibility="Disabled">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button
-                                x:Name="QuickQrPairButton"
-                                Click="QuickQrPair_Click"
-                                local:Loc.AutomationName="devices.qr_pair"
-                                AutomationProperties.AutomationId="QuickQrPairButton">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xED14;" FontSize="15" AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock x:Name="QuickQrPairText" local:Loc.Text="devices.qr_pair" />
-                                </StackPanel>
-                            </Button>
-                            <Button
-                                x:Name="HelpSomeoneButton"
-                                Click="HelpSomeone_Click"
-                                local:Loc.AutomationName="main.help_someone_a11y"
-                                local:Loc.HelpText="main.help_someone_a11y_help"
-                                AutomationProperties.AutomationId="HelpSomeoneButton">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xE716;" FontSize="15" AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock local:Loc.Text="main.help_someone_a11y" />
-                                </StackPanel>
-                            </Button>
-                            <Button
-                                x:Name="OpenByAddressButton"
-                                Click="OpenByAddress_Click"
-                                local:Loc.AutomationName="main.open_by_address_a11y"
-                                AutomationProperties.AutomationId="OpenByAddressButton">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xE774;" FontSize="15" AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock local:Loc.Text="main.open_by_address" />
-                                </StackPanel>
-                            </Button>
-                        </StackPanel>
-                    </ScrollViewer>
 
                     <InfoBar
                         x:Name="StaleMyDevicesBanner"
@@ -398,18 +354,12 @@
                                 TextAlignment="Center"
                                 TextWrapping="Wrap" />
                             <Button
-                                x:Name="EmptyQrPairButton"
+                                x:Name="EmptyAddButton"
                                 Style="{StaticResource AccentButtonStyle}"
                                 HorizontalAlignment="Center"
                                 Padding="18,10"
-                                Click="QuickQrPair_Click"
-                                local:Loc.AutomationName="devices.qr_pair"
-                                AutomationProperties.AutomationId="EmptyQrPairButton">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xED14;" FontSize="15" AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock x:Name="EmptyQrPairText" local:Loc.Text="devices.qr_pair" />
-                                </StackPanel>
-                            </Button>
+                                Click="AddDevice_Click"
+                                AutomationProperties.AutomationId="EmptyAddButton" />
                             <Border
                                 HorizontalAlignment="Center"
                                 CornerRadius="14"
@@ -454,19 +404,6 @@
                             </StackPanel>
                         </StackPanel>
                     </Border>
-
-                    <StackPanel
-                        x:Name="FilterEmptyPanel"
-                        HorizontalAlignment="Center"
-                        Padding="0,32,0,0"
-                        Spacing="8"
-                        Visibility="Collapsed">
-                        <TextBlock
-                            x:Name="FilterEmptyText"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            HorizontalAlignment="Center"
-                            TextAlignment="Center" />
-                    </StackPanel>
 
                     <StackPanel x:Name="YoursSection" Spacing="10" Visibility="Collapsed">
                         <TextBlock
@@ -543,7 +480,14 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="2" VerticalAlignment="Center">
-                                <TextBlock local:Loc.Text="main.share_this_pc" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE7F4;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                    <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" local:Loc.Text="main.share_this_pc" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                </Grid>
                                 <TextBlock
                                     x:Name="ShareStatusText"
                                     local:Loc.Text="main.share_status"
@@ -631,7 +575,14 @@
                                         FontSize="16"
                                         Visibility="Collapsed"
                                         AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock local:Loc.Text="main.controllers" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE7FC;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                        <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" local:Loc.Text="main.controllers" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    </Grid>
                                 </StackPanel>
                                 <TextBlock
                                     x:Name="ControllerDriverText"
@@ -929,11 +880,6 @@
                         </StackPanel>
                     </Border>
 
-                    <ToggleSwitch
-                        x:Name="ShareAtSignInToggle"
-                        local:Loc.Header="main.share_at_sign_in"
-                        Toggled="ShareAtSignInToggle_Toggled"
-                        AutomationProperties.AutomationId="ShareAtSignInToggle" />
                     <TextBlock
                         local:Loc.Text="main.this_pc_asks_you"
                         TextWrapping="Wrap"
@@ -950,9 +896,23 @@
                         Style="{StaticResource OynaTitleTextBlockStyle}"
                         AutomationProperties.HeadingLevel="Level1" />
 
+                    <TextBlock
+                        x:Name="SettingsGeneralHeader"
+                        Margin="0,8,0,-6"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        AutomationProperties.HeadingLevel="Level2" />
+
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="8">
-                            <TextBlock x:Name="DeviceNameLabel" local:Loc.Text="settings.device_name" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE770;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" x:Name="DeviceNameLabel" local:Loc.Text="settings.device_name" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            </Grid>
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -987,35 +947,25 @@
                     </Border>
 
                     <Border Style="{StaticResource PlaceCardStyle}">
-                        <Grid ColumnSpacing="24">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <ComboBox
-                                x:Name="SettingsRoleCombo"
-                                local:Loc.Header="settings.role"
-                                HorizontalAlignment="Stretch"
-                                SelectionChanged="SettingsRoleCombo_SelectionChanged"
-                                AutomationProperties.AutomationId="SettingsRoleCombo">
-                                <ComboBoxItem local:Loc.Content="onboarding.step.role.share" Tag="share" />
-                                <ComboBoxItem local:Loc.Content="onboarding.step.role.view" Tag="view" />
-                                <ComboBoxItem local:Loc.Content="onboarding.step.role.both" Tag="both" />
-                            </ComboBox>
-                            <ComboBox
-                                x:Name="SettingsLanguageCombo"
-                                Grid.Column="1"
-                                local:Loc.Header="settings.language"
-                                HorizontalAlignment="Stretch"
-                                SelectionChanged="SettingsLanguageCombo_SelectionChanged"
-                                AutomationProperties.AutomationId="SettingsLanguageCombo">
-                                <ComboBoxItem Content="English" Tag="en" />
-                                <ComboBoxItem Content="O'zbekcha" Tag="uz" />
-                                <ComboBoxItem Content="Русский" Tag="ru" />
-                                <ComboBoxItem Content="Español" Tag="es" />
-                            </ComboBox>
-                        </Grid>
+                        <ComboBox
+                            x:Name="SettingsLanguageCombo"
+                            local:Loc.Header="settings.language"
+                            HorizontalAlignment="Stretch"
+                            SelectionChanged="SettingsLanguageCombo_SelectionChanged"
+                            AutomationProperties.AutomationId="SettingsLanguageCombo">
+                            <ComboBoxItem Content="English" Tag="en" />
+                            <ComboBoxItem Content="O'zbekcha" Tag="uz" />
+                            <ComboBoxItem Content="Русский" Tag="ru" />
+                            <ComboBoxItem Content="Español" Tag="es" />
+                        </ComboBox>
                     </Border>
+
+                    <TextBlock
+                        x:Name="SettingsSessionHeader"
+                        Margin="0,8,0,-6"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        AutomationProperties.HeadingLevel="Level2" />
 
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="8">
@@ -1053,16 +1003,65 @@
                         </StackPanel>
                     </Border>
 
+                    <TextBlock
+                        x:Name="SettingsStartupHeader"
+                        Margin="0,8,0,-6"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        AutomationProperties.HeadingLevel="Level2" />
+
+                    <Border Style="{StaticResource PlaceCardStyle}">
+                        <StackPanel Spacing="8">
+                            <ToggleSwitch
+                                x:Name="ShareAtSignInToggle"
+                                local:Loc.Header="main.share_at_sign_in"
+                                Toggled="ShareAtSignInToggle_Toggled"
+                                AutomationProperties.AutomationId="ShareAtSignInToggle" />
+                            <TextBlock
+                                x:Name="StartupText"
+                                TextWrapping="Wrap"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock
+                        x:Name="SettingsPrivacyHeader"
+                        Margin="0,8,0,-6"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        AutomationProperties.HeadingLevel="Level2" />
+
+                    <Border Style="{StaticResource PlaceCardStyle}">
+                        <StackPanel Spacing="8">
+                            <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                x:Name="StoredDataButton"
+                                Click="StoredData_Click"
+                                AutomationProperties.AutomationId="StoredDataButton" />
+                            <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                x:Name="ForgetEverythingButton"
+                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                Click="ForgetEverything_Click"
+                                AutomationProperties.AutomationId="ForgetEverythingButton" />
+                        </StackPanel>
+                    </Border>
+
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="10">
-                            <TextBlock local:Loc.Text="main.help" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE897;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" local:Loc.Text="main.help" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            </Grid>
+                            <StackPanel Spacing="8">
+                                <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                                     x:Name="GetToKnowButton"
                                     local:Loc.Content="settings.get_to_know"
                                     Click="GetToKnow_Click"
                                     AutomationProperties.AutomationId="GetToKnowButton" />
-                                <Button
+                                <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                                     x:Name="ShowTourAgainButton"
                                     local:Loc.Content="settings.show_tour"
                                     Click="ShowTourAgain_Click"
@@ -1089,7 +1088,14 @@
 
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="8">
-                            <TextBlock local:Loc.Text="main.about" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE946;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" local:Loc.Text="main.about" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            </Grid>
                             <TextBlock x:Name="VersionText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <ToggleSwitch
                                 x:Name="DetailsToggle"
@@ -1191,13 +1197,27 @@
                         AutomationProperties.HeadingLevel="Level1" />
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="6">
-                            <TextBlock x:Name="KnowConnectionsTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE8CE;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" x:Name="KnowConnectionsTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            </Grid>
                             <TextBlock x:Name="KnowConnectionsBodyText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="6">
-                            <TextBlock x:Name="KnowDropTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE8B7;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" x:Name="KnowDropTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            </Grid>
                             <TextBlock x:Name="KnowDropBodyText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                     </Border>
@@ -1209,7 +1229,14 @@
                     </Border>
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="6">
-                            <TextBlock x:Name="KnowPrivacyTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE72E;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" x:Name="KnowPrivacyTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            </Grid>
                             <TextBlock x:Name="KnowPrivacyBodyText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                     </Border>

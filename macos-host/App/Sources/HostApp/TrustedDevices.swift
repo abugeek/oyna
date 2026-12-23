@@ -63,10 +63,10 @@ public enum TrustedDeviceStore {
 
     /// Opens a short-lived `CoreDevice` for the store at `directory`.
     ///
-    /// Per call rather than held for the app's lifetime: the running engine has
-    /// its own handle on the same directory, and two long-lived handles on the
-    /// same key files is how stores get corrupted.
-    private static func open(_ directory: URL) throws -> CoreDevice {
+    /// Per call rather than held for the app's lifetime; only Drop keeps one.
+    /// The running engine has its own handle on the same directory, and picks
+    /// up what is saved here before it next trusts anyone.
+    static func open(_ directory: URL) throws -> CoreDevice {
         try FileManager.default.createDirectory(at: directory,
                                                 withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
@@ -100,8 +100,19 @@ public enum TrustedDeviceStore {
         return try device.core.savedDevices().map(map)
     }
 
-    public static func staleMyDevices(at directory: URL) throws -> [TrustedDevice] {
+    /// Read all three lists and the limit from one short-lived store handle.
+    static func snapshot(at directory: URL) throws -> (mine: [TrustedDevice], saved: [TrustedDevice],
+                                                       stale: [TrustedDevice], softCap: Int) {
         let device = try open(directory)
+        return (try device.core.myDevices().map(map), try device.core.savedDevices().map(map),
+                try staleMyDevices(device), Int(device.core.myDevicesSoftCap()))
+    }
+
+    public static func staleMyDevices(at directory: URL) throws -> [TrustedDevice] {
+        try staleMyDevices(open(directory))
+    }
+
+    private static func staleMyDevices(_ device: CoreDevice) throws -> [TrustedDevice] {
         let kept = keptTimestamps()
         let now = Date().timeIntervalSince1970
         return try device.core.staleMyDevices().compactMap { entry in

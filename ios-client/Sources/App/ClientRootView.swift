@@ -13,9 +13,11 @@ struct ClientRootView: View {
 
     var body: some View {
         ZStack {
-            if session.hasShownPicture {
+            if session.isForgotten {
+                ForgottenView()
+            } else if session.hasShownPicture {
                 SessionView(session: session, onboarding: onboarding)
-                    .transition(.scale(scale: 0.92).combined(with: .opacity))
+                    .transition(.opacity)
             } else {
                 DevicesHome(session: session, onboarding: onboarding)
                     .transition(.opacity)
@@ -31,7 +33,7 @@ struct ClientRootView: View {
             AddressSheet(session: session)
         }
         .fullScreenCover(isPresented: $showsScannerFromOnboarding) {
-            ScanSheet { url in session.handleOpenUrl(url) }
+            ScanSheet { url in session.handleOpenUrl(url, scanned: true) }
         }
         .sheet(item: $whatsNewEntry) { entry in
             WhatsNewCardView(entry: entry) {
@@ -59,7 +61,17 @@ struct ClientRootView: View {
         } message: {
             Text(session.errorMessage ?? "")
         }
+        .modifier(ScreenShareAlerts())
+        .alert("Add \(pairingLinkAddress)?", isPresented: Binding(get: { session.pairingLink != nil },
+                                                                 set: { if !$0 { session.pairingLink = nil } }),
+               presenting: session.pairingLink) { link in
+            Button("Add") { session.handleOpenUrl(link, scanned: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Add it only if you just scanned this code yourself.")
+        }
         .task {
+            PhoneDrop.center.openScreen = { session.openShown(host: $0, port: $1, name: $2.name) }
             if onboarding.shouldPresentOnLaunch {
                 onboarding.isPresentingOnboarding = true
             } else if let pending = onboarding.pendingWhatsNew {
@@ -67,6 +79,8 @@ struct ClientRootView: View {
             }
             session.autoConnect()
         }
+        .onChange(of: session.isForgotten) { PhoneDrop.center.stop() }
+        .onChange(of: session.deviceRefreshToken) { PhoneDrop.center.refresh() }
         .onChange(of: session.isConnected) {
             UIApplication.shared.isIdleTimerDisabled = session.isConnected
         }
@@ -82,13 +96,17 @@ struct ClientRootView: View {
         }
         .onChange(of: scenePhase) {
             switch scenePhase {
-            case .background: session.suspend()
-            case .active: session.resume()
+            case .background:
+                session.suspend()
+                PhoneDrop.center.stop()
+            case .active:
+                session.resume()
+                if !session.isForgotten { PhoneDrop.start() }
             default: session.releaseInput()
             }
         }
         .onOpenURL { url in
-            session.handleOpenUrl(url)
+            if url.isFileURL { PhoneDrop.take(url) } else { session.handleOpenUrl(url) }
         }
         .onChange(of: DeviceOpenRequests.shared.pendingID, initial: true) {
             openRequestedDevice()
@@ -106,6 +124,12 @@ struct ClientRootView: View {
 }
 
 extension ClientRootView {
+    /// The only thing an outside link says about its device. The core checked
+    /// that it parses before it got here.
+    fileprivate var pairingLinkAddress: String {
+        session.pairingLink.flatMap { try? parseScanPayload(url: $0.absoluteString).addresses.first } ?? ""
+    }
+
     /// The saved device the open session belongs to, if it is one.
     fileprivate var openHost: SavedHost? {
         session.library.hosts.first { $0.id == session.settings.id }

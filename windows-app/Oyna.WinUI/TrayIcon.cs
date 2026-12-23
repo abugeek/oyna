@@ -26,6 +26,8 @@ internal static unsafe class TrayIcon
     private const uint NIFShowTip = 0x80;
 
     private const uint MFString = 0x0;
+    private const uint MFGrayed = 0x1;
+    private const uint MFChecked = 0x8;
     private const uint MFSeparator = 0x800;
     private const uint TPMRightButton = 0x2;
     private const uint TPMBottomAlign = 0x20;
@@ -34,21 +36,28 @@ internal static unsafe class TrayIcon
     private const int IDIOpen = 1;
     private const int IDIQuit = 2;
     private const int IDIPause = 3;
-    /// Recent devices take the ids from here up, one per name.
-    private const int IDIRecentFirst = 100;
-    private const int MaxRecent = 5;
+    private const int IDISettings = 4;
+    private const int IDIShare = 5;
+    private const int IDIStop = 6;
+    /// My Devices take the ids from here up, one per name.
+    private const int IDIDeviceFirst = 100;
+    private const int MaxDevices = 8;
 
     private static TrayIconState? _state;
 
     internal static void Install(
         Action open,
         Action quit,
-        Action? togglePause = null,
-        Func<bool>? isPaused = null,
-        Func<IReadOnlyList<string>>? recentDevices = null,
-        Action<string>? openDevice = null)
+        Action settings,
+        Action toggleSharing,
+        Func<string?> watching,
+        Action togglePause,
+        Func<bool> isPaused,
+        Func<IReadOnlyList<string>> myDevices,
+        Action<string> openDevice)
     {
-        _state = new TrayIconState(open, quit, togglePause, isPaused, recentDevices, openDevice);
+        _state = new TrayIconState(
+            open, quit, settings, toggleSharing, watching, togglePause, isPaused, myDevices, openDevice);
     }
 
     internal static void Uninstall()
@@ -66,12 +75,15 @@ internal static unsafe class TrayIcon
     {
         private readonly Action _open;
         private readonly Action _quit;
-        private readonly Action? _togglePause;
-        private readonly Func<bool>? _isPaused;
-        private readonly Func<IReadOnlyList<string>>? _recentDevices;
-        private readonly Action<string>? _openDevice;
+        private readonly Action _settings;
+        private readonly Action _toggleSharing;
+        private readonly Func<string?> _watching;
+        private readonly Action _togglePause;
+        private readonly Func<bool> _isPaused;
+        private readonly Func<IReadOnlyList<string>> _myDevices;
+        private readonly Action<string> _openDevice;
         /// The names the open menu listed, so a click maps back to one.
-        private IReadOnlyList<string> _shownRecent = [];
+        private IReadOnlyList<string> _shownDevices = [];
         private readonly IntPtr _instance;
         private readonly string _className = $"OynaTray_{Environment.ProcessId}";
         private IntPtr _window;
@@ -85,16 +97,22 @@ internal static unsafe class TrayIcon
         internal TrayIconState(
             Action open,
             Action quit,
-            Action? togglePause,
-            Func<bool>? isPaused,
-            Func<IReadOnlyList<string>>? recentDevices,
-            Action<string>? openDevice)
+            Action settings,
+            Action toggleSharing,
+            Func<string?> watching,
+            Action togglePause,
+            Func<bool> isPaused,
+            Func<IReadOnlyList<string>> myDevices,
+            Action<string> openDevice)
         {
             _open = open;
             _quit = quit;
+            _settings = settings;
+            _toggleSharing = toggleSharing;
+            _watching = watching;
             _togglePause = togglePause;
             _isPaused = isPaused;
-            _recentDevices = recentDevices;
+            _myDevices = myDevices;
             _openDevice = openDevice;
             _instance = GetModuleHandleW(null);
             Register();
@@ -248,10 +266,10 @@ internal static unsafe class TrayIcon
             if (message == WMCommand)
             {
                 var command = (int)(wParam.ToInt64() & 0xFFFF);
-                var recent = command - IDIRecentFirst;
-                if (recent >= 0 && recent < _shownRecent.Count)
+                var device = command - IDIDeviceFirst;
+                if (device >= 0 && device < _shownDevices.Count)
                 {
-                    _openDevice?.Invoke(_shownRecent[recent]);
+                    _openDevice(_shownDevices[device]);
                     return;
                 }
                 switch (command)
@@ -260,7 +278,14 @@ internal static unsafe class TrayIcon
                         _open();
                         break;
                     case IDIPause:
-                        _togglePause?.Invoke();
+                        _togglePause();
+                        break;
+                    case IDISettings:
+                        _settings();
+                        break;
+                    case IDIShare:
+                    case IDIStop when _sharing:
+                        _toggleSharing();
                         break;
                     case IDIQuit:
                         _quit();
@@ -271,6 +296,9 @@ internal static unsafe class TrayIcon
             }
         }
 
+        /// A single & would underline the next letter instead of showing.
+        private static string Label(string text) => text.Replace("&", "&&");
+
         private void ShowMenu(IntPtr hwnd)
         {
             var menu = CreatePopupMenu();
@@ -280,24 +308,34 @@ internal static unsafe class TrayIcon
             }
             try
             {
-                // The devices opened last, one click each (most recent first).
-                _shownRecent = _openDevice is null
-                    ? []
-                    : (_recentDevices?.Invoke() ?? []).Take(MaxRecent).ToList();
-                for (var i = 0; i < _shownRecent.Count; i++)
-                {
-                    _ = AppendMenuW(menu, MFString, IDIRecentFirst + i, _shownRecent[i].Replace("&", "&&"));
-                }
-                if (_shownRecent.Count > 0)
+                // The same list as the Mac menu bar (native-experience.md §4).
+                _ = AppendMenuW(menu, _sharing ? MFChecked : MFString, IDIShare, Strings.Get("tray.share"));
+                var watching = _watching();
+                var isPaused = _isPaused();
+                if (watching is not null || isPaused)
                 {
                     _ = AppendMenuW(menu, MFSeparator, 0, null);
+                    if (watching is not null)
+                    {
+                        _ = AppendMenuW(menu, MFGrayed, 0, Label(watching));
+                    }
+                    _ = AppendMenuW(
+                        menu, MFString, IDIPause, Strings.Get(isPaused ? "banner.resume" : "banner.pause"));
+                    _ = AppendMenuW(menu, MFString, IDIStop, Strings.Get("banner.stop"));
                 }
-                _ = AppendMenuW(menu, MFString, IDIOpen, Strings.Get("tray.open"));
-                if (_togglePause is not null)
+                _shownDevices = _myDevices().Take(MaxDevices).ToList();
+                if (_shownDevices.Count > 0)
                 {
-                    var isPaused = _isPaused?.Invoke() ?? false;
-                    _ = AppendMenuW(menu, MFString, IDIPause, isPaused ? Strings.Get("tray.resume") : Strings.Get("tray.pause"));
+                    _ = AppendMenuW(menu, MFSeparator, 0, null);
+                    _ = AppendMenuW(menu, MFGrayed, 0, Strings.Get("devices.my_devices"));
+                    for (var i = 0; i < _shownDevices.Count; i++)
+                    {
+                        _ = AppendMenuW(menu, MFString, IDIDeviceFirst + i, Label(_shownDevices[i]));
+                    }
                 }
+                _ = AppendMenuW(menu, MFSeparator, 0, null);
+                _ = AppendMenuW(menu, MFString, IDIOpen, Strings.Get("tray.open"));
+                _ = AppendMenuW(menu, MFString, IDISettings, Strings.Get("tray.settings"));
                 _ = AppendMenuW(menu, MFSeparator, 0, null);
                 _ = AppendMenuW(menu, MFString, IDIQuit, Strings.Get("tray.quit"));
                 _ = GetCursorPos(out var point);
