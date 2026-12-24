@@ -296,7 +296,8 @@ try {
         $logs = Join-Path $Out "data-$name\logs"
         Get-ChildItem -LiteralPath $logs -File -ErrorAction SilentlyContinue | ForEach-Object {
             Write-Host "--- $name, $($_.Name):"
-            Get-Content -LiteralPath $_.FullName -Tail 60 | Write-Host
+            Get-Content -LiteralPath $_.FullName | Where-Object { $_ -notmatch 'mdns_sd' } |
+                Select-Object -Last 60 | Write-Host
         }
     }
     throw

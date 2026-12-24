@@ -37,6 +37,7 @@
     <Compile Include="..\Oyna.WinUI\StoredData.cs" Link="StoredData.cs" />
     <Compile Include="..\Oyna.WinUI\DropPixels.cs" Link="DropPixels.cs" />
     <Compile Include="..\Oyna.WinUI\DropContent.cs" Link="DropContent.cs" />
+    <Compile Include="..\Oyna.WinUI\AddressPolicy.cs" Link="AddressPolicy.cs" />
     <Compile Include="..\Oyna.WinUI\SwipePolicy.cs" Link="SwipePolicy.cs" />
   </ItemGroup>
 

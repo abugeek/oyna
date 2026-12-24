@@ -37,6 +37,10 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string, Found> _found = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _missedScans = new(StringComparer.Ordinal);
     private readonly HashSet<string> _seenThisScan = new(StringComparer.Ordinal);
+    /// <summary>Other addresses heard this scan, kept in case the known one stays silent.</summary>
+    private readonly Dictionary<string, Found> _otherAddresses = new(StringComparer.Ordinal);
+    /// <summary>A card's menu is open; changing the cards now would close it.</summary>
+    private bool _cardMenuOpen;
     private readonly DeviceMemory _memory;
     private readonly DispatcherTimer _scanTimer;
     private readonly DispatcherTimer _hostTimer;
@@ -787,6 +791,7 @@ public sealed partial class MainWindow : Window
             }
 
             _seenThisScan.Clear();
+            _otherAddresses.Clear();
             var handle = StartDiscovery(out var error);
             if (handle == IntPtr.Zero)
             {
@@ -802,6 +807,11 @@ public sealed partial class MainWindow : Window
                 if (_seenThisScan.Contains(name))
                 {
                     _missedScans.Remove(name);
+                    continue;
+                }
+                if (_otherAddresses.TryGetValue(name, out var moved))
+                {
+                    TakeAddress(name, moved);
                     continue;
                 }
                 var missed = _missedScans.GetValueOrDefault(name) + 1;
@@ -865,40 +875,59 @@ public sealed partial class MainWindow : Window
             return;
         }
         var key = string.IsNullOrWhiteSpace(name) ? host : name.Trim();
-        var mergedPaired = paired;
-        // The same device can answer on IPv4 and IPv6; keep the IPv4 address
-        // when both arrive in one scan.
-        if (_seenThisScan.Contains(key) &&
-            _found.TryGetValue(key, out var earlier))
+        var heard = new Found(host, port, role, security, paired);
+        if (_found.TryGetValue(key, out var known))
         {
-            mergedPaired = paired || earlier.Paired;
-            if (!earlier.Host.Contains(':') && host.Contains(':'))
+            // One device often answers on several addresses (IPv6, a virtual
+            // adapter for WSL or Hyper-V). Following each one in turn would
+            // replace its card several times a second.
+            switch (AddressPolicy.Decide(known.Host, _seenThisScan.Contains(key), host))
             {
-                if (mergedPaired != earlier.Paired)
-                {
-                    _found[key] = earlier with { Paired = mergedPaired };
-                    Rebuild();
-                }
-                return;
+                case AddressPolicy.Answer.Keep:
+                    if (paired && !known.Paired)
+                    {
+                        _found[key] = known with { Paired = true };
+                        Rebuild();
+                    }
+                    return;
+                case AddressPolicy.Answer.Wait:
+                    _otherAddresses.TryAdd(key, heard);
+                    return;
+                default:
+                    if (_seenThisScan.Contains(key))
+                    {
+                        heard = heard with { Paired = paired || known.Paired };
+                    }
+                    break;
             }
         }
+        TakeAddress(key, heard);
+        Rebuild();
+    }
+
+    private void TakeAddress(string key, Found device)
+    {
         _seenThisScan.Add(key);
         _missedScans.Remove(key);
-        _found[key] = new Found(host, port, role, security, mergedPaired);
-        if (mergedPaired && !string.IsNullOrWhiteSpace(name) && !DeviceMemory.IsTemporaryNeutralName(key))
+        _found[key] = device;
+        if (device.Paired && key != device.Host && !DeviceMemory.IsTemporaryNeutralName(key))
         {
-            _memory.ReplaceNeutralEndpoint(key, host, port);
+            _memory.ReplaceNeutralEndpoint(key, device.Host, device.Port);
         }
         else
         {
-            _memory.UpdateAddress(key, host, port);
+            _memory.UpdateAddress(key, device.Host, device.Port);
         }
-        Rebuild();
     }
 
     /// <summary>Recomputes My Devices, Saved, and Nearby card lists.</summary>
     private void Rebuild()
     {
+        if (_cardMenuOpen)
+        {
+            // It runs again when the menu closes.
+            return;
+        }
         var details = _memory.ShowDetails;
         var trustedItems = ReadTrustedDevices();
         var trustedByCanonical = new Dictionary<string, TrustedDeviceItem>(StringComparer.OrdinalIgnoreCase);
@@ -1244,6 +1273,13 @@ public sealed partial class MainWindow : Window
     private MenuFlyout BuildCardMenu(string canonicalName)
     {
         var menu = new MenuFlyout();
+        menu.Opened += (_, _) => _cardMenuOpen = true;
+        menu.Closed += (_, _) =>
+        {
+            _cardMenuOpen = false;
+            // After the click it closed for has run.
+            DispatcherQueue.TryEnqueue(Rebuild);
+        };
         menu.Opening += (_, _) =>
         {
             menu.Items.Clear();
