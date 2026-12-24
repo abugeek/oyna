@@ -58,6 +58,9 @@ mod probe {
             }
         }
 
+        fn on_clipboard_picture(&self) {
+            println!("clipboard picture arrived");
+        }
         fn on_clipboard(&self, text: String) {
             println!("CLIPBOARD: len={}", text.len());
         }

@@ -26,12 +26,12 @@ use oyna_transport::codec::{Codec, CodecSet};
 use oyna_viewer::{
     AccessUnit, AudioPacket, Auth, CloseReason, CodecRequest, ConnectRequest, FileTransfer,
     FileTransferError, FileTransferListener, GamepadState, InputSpace, MediaTransport, ModeSource,
-    PadKind, PointerEvent, ResumeProgress, SessionHandle, SessionMode, SessionSink, StreamInfo,
-    StreamMetricsSnapshot, TransferOutcome, TransferState, ViewerError, ViewerRuntime,
+    PadKind, PointerEvent, ResumeProgress, SessionHandle, SessionMode, SessionSink, SharedPictures,
+    StreamInfo, StreamMetricsSnapshot, TransferOutcome, TransferState, ViewerError, ViewerRuntime,
 };
 use tokio::runtime::Runtime;
 
-use crate::clipboard_pictures::{self, SharedPictures};
+use crate::clipboard_pictures;
 use crate::identity::OynaIdentity;
 use crate::strings::{c_string, fail, fail_message, read_string};
 use crate::{
@@ -714,6 +714,9 @@ impl SessionSink for FfiSink {
     fn on_clipboard(&self, text: &str) {
         if self.inner.is_cancelled() {
             return;
+        }
+        if !text.is_empty() {
+            self.inner.pictures.forget();
         }
         if let Some(callback) = self.inner.events.on_clipboard {
             let text = c_string(text);
@@ -1912,7 +1915,10 @@ pub unsafe extern "C" fn oyna_session_send_clipboard(
         );
     };
     match handle.send_clipboard(&text) {
-        Ok(()) => OYNA_OK,
+        Ok(()) => {
+            session.inner.pictures.forget();
+            OYNA_OK
+        }
         Err(error) => fail_message(OYNA_ERROR_INVALID_ARGUMENT, &error.to_string()),
     }
 }
