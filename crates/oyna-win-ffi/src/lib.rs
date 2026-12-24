@@ -42,6 +42,8 @@
 #![allow(unsafe_code)] // The FFI boundary is the only unsafe code in this crate.
 
 mod discovery;
+mod drop;
+mod drop_stage;
 mod host;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod host_history;
@@ -58,6 +60,32 @@ use std::ffi::c_char;
 
 pub use discovery::{
     OynaDiscovery, OynaHostCallback, OynaHostRecord, oyna_discovery_start, oyna_discovery_stop,
+};
+pub use drop::{
+    OYNA_DROP_ACCEPTED, OYNA_DROP_CONNECTED, OYNA_DROP_END_DECLINED, OYNA_DROP_END_FAILED,
+    OYNA_DROP_END_NO_ANSWER, OYNA_DROP_END_REFUSED, OYNA_DROP_END_SENDER_CANCELLED,
+    OYNA_DROP_ENDED, OYNA_DROP_EVERYONE, OYNA_DROP_FAIL_BAD_FILES, OYNA_DROP_FAIL_BUSY,
+    OYNA_DROP_FAIL_CANCELLED, OYNA_DROP_FAIL_DECLINED, OYNA_DROP_FAIL_NO_SPACE,
+    OYNA_DROP_FAIL_NOT_ALLOWED, OYNA_DROP_FAIL_STOPPED, OYNA_DROP_FAIL_TOO_LARGE,
+    OYNA_DROP_FAIL_UNREACHABLE, OYNA_DROP_FAILED, OYNA_DROP_GONE, OYNA_DROP_KNOWN, OYNA_DROP_MOVED,
+    OYNA_DROP_NEAR, OYNA_DROP_OFF, OYNA_DROP_OFFER, OYNA_DROP_OPEN, OYNA_DROP_PREVIEW,
+    OYNA_DROP_PROGRESS, OYNA_DROP_READY, OYNA_DROP_SAVED, OYNA_DROP_SENDING, OYNA_DROP_SENT,
+    OYNA_DROP_SHOW, OYNA_DROP_STRANGER, OynaDrop, OynaDropCallback, OynaDropEvent,
+    oyna_drop_answer, oyna_drop_cancel, oyna_drop_free, oyna_drop_heard, oyna_drop_nearest,
+    oyna_drop_ready_at, oyna_drop_refresh, oyna_drop_seek, oyna_drop_send_cancel,
+    oyna_drop_send_files, oyna_drop_send_moved, oyna_drop_send_near, oyna_drop_send_preview,
+    oyna_drop_send_show, oyna_drop_send_start, oyna_drop_set_receiving, oyna_drop_start,
+};
+pub use drop_stage::{
+    OYNA_DROP_ACT_APART, OYNA_DROP_ACT_FAILED, OYNA_DROP_ACT_NEAR, OYNA_DROP_ACT_OFFERED,
+    OYNA_DROP_ACT_RECEIVED, OYNA_DROP_ACT_SAVED, OYNA_DROP_ACT_SEND, OYNA_DROP_APART,
+    OYNA_DROP_CUE_BACK, OYNA_DROP_CUE_LAND, OYNA_DROP_CUE_MEET, OYNA_DROP_CUE_SAVED,
+    OYNA_DROP_CUE_SEND, OYNA_DROP_FLYING, OYNA_DROP_HELD, OYNA_DROP_LANDED, OYNA_DROP_RECEIVER,
+    OYNA_DROP_SENDER, OYNA_DROP_TOGETHER, OYNA_DROP_TOUCH_CANCEL, OYNA_DROP_TOUCH_DOWN,
+    OYNA_DROP_TOUCH_MOVE, OYNA_DROP_TOUCH_UP, OynaDropFrame, OynaDropStage, oyna_drop_stage_act,
+    oyna_drop_stage_frame, oyna_drop_stage_free, oyna_drop_stage_moved, oyna_drop_stage_new,
+    oyna_drop_stage_photo, oyna_drop_stage_resize, oyna_drop_stage_swap_chain,
+    oyna_drop_stage_touch, oyna_drop_unit_mm,
 };
 pub use host::{
     OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING,
@@ -168,7 +196,9 @@ pub use thumbnail::{OYNA_THUMBNAIL_MAX_SIDE, nv12_to_bgra, oyna_thumbnail_fetch}
 /// itself in the consent and remember prompts' `digits`, and
 /// `oyna_thumbnail_fetch` (a live picture for the card of one of your own
 /// devices, decoded with Windows' H.264 decoder).
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 19;
+/// Version 20 added Drop: `oyna_drop_*` (being found, receiving, sending and
+/// asking to show this screen) and `oyna_drop_stage_*` (the moment on screen).
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 20;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;

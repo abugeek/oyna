@@ -25,14 +25,14 @@ use oyna_win_ffi::{
     OYNA_PROMPT_PAIRING, OYNA_PROMPT_REMEMBER, OYNA_PROMPT_VIEW_ONLY, OYNA_PROMPT_YES,
     OYNA_STATE_CLOSED, OYNA_STATE_CONNECTING, OYNA_STATE_FAILED, OYNA_STATE_STREAMING,
     OYNA_TRANSPORT_TCP, OYNA_TRANSPORT_UDP, OYNA_WIN_FFI_ABI_VERSION, OynaAccessUnit,
-    OynaAudioPacket, OynaConnectRequest, OynaFileProgress, OynaHostConfig, OynaHostRecord,
-    OynaHostStatus, OynaMediaPathStats, OynaMetrics, OynaPresenterStats, OynaSessionCallbacks,
-    OynaStreamInfo,
+    OynaAudioPacket, OynaConnectRequest, OynaDropEvent, OynaDropFrame, OynaFileProgress,
+    OynaHostConfig, OynaHostRecord, OynaHostStatus, OynaMediaPathStats, OynaMetrics,
+    OynaPresenterStats, OynaSessionCallbacks, OynaStreamInfo,
 };
 
 #[test]
 fn the_abi_version_is_the_one_in_the_header() {
-    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 19);
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 20);
     assert_eq!(
         oyna_win_ffi::oyna_win_ffi_abi_version(),
         OYNA_WIN_FFI_ABI_VERSION
@@ -84,6 +84,33 @@ fn the_header_carries_the_same_abi_version_and_the_new_surface() {
         "#define OYNA_SEND_NONE 0",
         "#define OYNA_SEND_DELIVERED 1",
         "#define OYNA_SEND_NOT_DELIVERED 2",
+        "oyna_drop_start",
+        "oyna_drop_free",
+        "oyna_drop_set_receiving",
+        "oyna_drop_refresh",
+        "oyna_drop_ready_at",
+        "oyna_drop_answer",
+        "oyna_drop_cancel",
+        "oyna_drop_send_start",
+        "oyna_drop_send_near",
+        "oyna_drop_send_moved",
+        "oyna_drop_send_preview",
+        "oyna_drop_send_files",
+        "oyna_drop_send_show",
+        "oyna_drop_send_cancel",
+        "oyna_drop_seek",
+        "oyna_drop_heard",
+        "oyna_drop_nearest",
+        "oyna_drop_unit_mm",
+        "oyna_drop_stage_new",
+        "oyna_drop_stage_free",
+        "oyna_drop_stage_swap_chain",
+        "oyna_drop_stage_resize",
+        "oyna_drop_stage_photo",
+        "oyna_drop_stage_touch",
+        "oyna_drop_stage_act",
+        "oyna_drop_stage_moved",
+        "oyna_drop_stage_frame",
     ] {
         assert!(
             header.contains(declaration),
@@ -511,4 +538,127 @@ fn new_phase_2_abi_functions_exist_and_validate_null() {
             0
         );
     }
+}
+
+#[test]
+fn drop_events_and_frames_match_the_header() {
+    assert_eq!(size_of::<OynaDropEvent>(), 96);
+    assert_eq!(align_of::<OynaDropEvent>(), 8);
+    macro_rules! assert_offset {
+        ($type:ident, $field:ident, $expected:expr) => {
+            assert_eq!(offset_of!($type, $field), $expected, stringify!($field));
+        };
+    }
+    assert_offset!(OynaDropEvent, id, 0);
+    assert_offset!(OynaDropEvent, done, 8);
+    assert_offset!(OynaDropEvent, total, 16);
+    assert_offset!(OynaDropEvent, peer_key, 24);
+    assert_offset!(OynaDropEvent, peer_name, 32);
+    assert_offset!(OynaDropEvent, text, 40);
+    assert_offset!(OynaDropEvent, data, 48);
+    assert_offset!(OynaDropEvent, data_len, 56);
+    assert_offset!(OynaDropEvent, kind, 64);
+    assert_offset!(OynaDropEvent, value, 68);
+    assert_offset!(OynaDropEvent, through, 72);
+    assert_offset!(OynaDropEvent, offset, 76);
+    assert_offset!(OynaDropEvent, speed, 80);
+    assert_offset!(OynaDropEvent, count, 84);
+    assert_offset!(OynaDropEvent, port, 86);
+    assert_offset!(OynaDropEvent, peer_kind, 88);
+    assert_offset!(OynaDropEvent, ask, 89);
+    assert_offset!(OynaDropEvent, risky, 90);
+    assert_offset!(OynaDropEvent, reserved, 91);
+
+    assert_eq!(size_of::<OynaDropFrame>(), 24);
+    assert_offset!(OynaDropFrame, phase, 0);
+    assert_offset!(OynaDropFrame, cues, 4);
+    assert_offset!(OynaDropFrame, through, 8);
+    assert_offset!(OynaDropFrame, offset, 12);
+    assert_offset!(OynaDropFrame, speed, 16);
+    assert_offset!(OynaDropFrame, moved, 20);
+    assert_offset!(OynaDropFrame, would_send, 21);
+    assert_offset!(OynaDropFrame, still, 22);
+}
+
+/// Every `OYNA_DROP_*` number in the header is the crate's.
+#[test]
+fn drop_numbers_match_the_header() {
+    let header = include_str!("../include/oyna_win_ffi.h");
+    let written: std::collections::BTreeMap<&str, i64> = header
+        .lines()
+        .filter_map(|line| {
+            let (name, rest) = line
+                .strip_prefix("#define ")?
+                .split_once(char::is_whitespace)?;
+            let number = rest.split_whitespace().next()?.trim_end_matches('u');
+            Some((name, number.parse().ok()?))
+        })
+        .filter(|(name, _)| name.starts_with("OYNA_DROP_"))
+        .collect();
+    let mut known = std::collections::BTreeMap::new();
+    macro_rules! same {
+        ($($name:ident)*) => {
+            $(known.insert(stringify!($name), i64::from(oyna_win_ffi::$name));)*
+        };
+    }
+    same!(
+        OYNA_DROP_OFF
+        OYNA_DROP_KNOWN
+        OYNA_DROP_EVERYONE
+        OYNA_DROP_READY
+        OYNA_DROP_NEAR
+        OYNA_DROP_GONE
+        OYNA_DROP_MOVED
+        OYNA_DROP_PREVIEW
+        OYNA_DROP_OFFER
+        OYNA_DROP_PROGRESS
+        OYNA_DROP_SAVED
+        OYNA_DROP_SHOW
+        OYNA_DROP_OPEN
+        OYNA_DROP_ENDED
+        OYNA_DROP_CONNECTED
+        OYNA_DROP_ACCEPTED
+        OYNA_DROP_SENDING
+        OYNA_DROP_SENT
+        OYNA_DROP_FAILED
+        OYNA_DROP_END_SENDER_CANCELLED
+        OYNA_DROP_END_DECLINED
+        OYNA_DROP_END_NO_ANSWER
+        OYNA_DROP_END_REFUSED
+        OYNA_DROP_END_FAILED
+        OYNA_DROP_FAIL_UNREACHABLE
+        OYNA_DROP_FAIL_BAD_FILES
+        OYNA_DROP_FAIL_CANCELLED
+        OYNA_DROP_FAIL_DECLINED
+        OYNA_DROP_FAIL_NOT_ALLOWED
+        OYNA_DROP_FAIL_BUSY
+        OYNA_DROP_FAIL_TOO_LARGE
+        OYNA_DROP_FAIL_NO_SPACE
+        OYNA_DROP_FAIL_STOPPED
+        OYNA_DROP_STRANGER
+        OYNA_DROP_SENDER
+        OYNA_DROP_RECEIVER
+        OYNA_DROP_APART
+        OYNA_DROP_TOGETHER
+        OYNA_DROP_HELD
+        OYNA_DROP_FLYING
+        OYNA_DROP_LANDED
+        OYNA_DROP_CUE_MEET
+        OYNA_DROP_CUE_SEND
+        OYNA_DROP_CUE_LAND
+        OYNA_DROP_CUE_SAVED
+        OYNA_DROP_CUE_BACK
+        OYNA_DROP_ACT_NEAR
+        OYNA_DROP_ACT_APART
+        OYNA_DROP_ACT_SEND
+        OYNA_DROP_ACT_OFFERED
+        OYNA_DROP_ACT_RECEIVED
+        OYNA_DROP_ACT_SAVED
+        OYNA_DROP_ACT_FAILED
+        OYNA_DROP_TOUCH_DOWN
+        OYNA_DROP_TOUCH_MOVE
+        OYNA_DROP_TOUCH_UP
+        OYNA_DROP_TOUCH_CANCEL
+    );
+    assert_eq!(written, known);
 }

@@ -3,12 +3,11 @@
 //!
 //! Every listener is called on a background thread and must not block it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::fs::File;
-use std::net::{Ipv4Addr, Ipv6Addr, TcpListener as StdTcpListener};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::SystemTime;
 
 use oyna_core as oc;
 use oyna_drop as od;
@@ -25,19 +24,6 @@ use crate::{Core, CoreError, DeviceKind, TrustedDevice, key32};
 /// or a cancel always fits.
 const COMMANDS: usize = 64;
 const KEPT_FREE: usize = 16;
-/// Always the same, so a device that missed the news of a restart, as happens
-/// on a weak Wi-Fi, still knocks at the right door.
-const DROP_PORT: u16 = 5905;
-
-/// Opens `port`, or any free one when another program has it.
-fn drop_socket(port: u16) -> std::io::Result<StdTcpListener> {
-    // The first two take IPv4 too; the last is for a system without IPv6.
-    StdTcpListener::bind((Ipv6Addr::UNSPECIFIED, port))
-        .or_else(|_| StdTcpListener::bind((Ipv6Addr::UNSPECIFIED, 0)))
-        .or_else(|_| StdTcpListener::bind((Ipv4Addr::UNSPECIFIED, port)))
-        .or_else(|_| StdTcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)))
-}
-
 fn runtime() -> Result<&'static Runtime, CoreError> {
     static RUNTIME: OnceLock<Option<Runtime>> = OnceLock::new();
     RUNTIME
@@ -578,7 +564,7 @@ impl Core {
         // Not `block_on`: `on_receiver_stopped` runs on this runtime and may
         // well start the next receiver.
         let _entered = runtime.enter();
-        let socket = drop_socket(DROP_PORT)
+        let socket = od::drop_socket(od::DROP_PORT)
             .and_then(|socket| {
                 socket.set_nonblocking(true)?;
                 TcpListener::from_std(socket)
@@ -684,31 +670,35 @@ impl Core {
         host: String,
         port: u16,
     ) -> Result<DropIdentity, CoreError> {
-        let known = |device| DropIdentity {
-            device: Some(device),
-            again: false,
-        };
-        if let Some(device) = self.resolve_advertising_rid(rid.clone())? {
-            return Ok(known(device));
-        }
-        let Some(last) = self.may_meet(rid)? else {
-            return Ok(DropIdentity::default());
-        };
-        match self.meet_drop_device(host, port) {
-            Ok(peer) => Ok(self
-                .trusted_devices()?
-                .into_iter()
-                .find(|device| device.public_key == peer.public_key)
-                .map_or_else(DropIdentity::default, known)),
-            Err(error) => {
-                tracing::info!(%error, last, "an unknown device was not met");
-                Ok(DropIdentity {
-                    device: None,
-                    again: !last,
-                })
-            }
-        }
+        let rid: [u8; oc::RID_LEN] = rid
+            .try_into()
+            .map_err(|_| CoreError::InvalidArgument("a rid is 8 bytes".into()))?;
+        // An unreadable trust list has an error of its own.
+        drop(self.lock_trust()?);
+        let device = self.drop_device();
+        let meetings = Arc::clone(&self.meetings);
+        let found =
+            wait_for(async move { meetings.identify(&device, rid, (host.as_str(), port)).await })?
+                .map_err(|error| CoreError::Internal(error.to_string()))?;
+        Ok(DropIdentity {
+            device: found.device.as_ref().map(TrustedDevice::from),
+            again: found.again,
+        })
     }
+}
+
+/// Runs `work` on Drop's own threads and waits for it.
+fn wait_for<T: Send + 'static>(
+    work: impl Future<Output = T> + Send + 'static,
+) -> Result<T, CoreError> {
+    let (sender, done) = std::sync::mpsc::sync_channel(1);
+    runtime()?.spawn(async move {
+        if sender.send(work.await).is_err() {
+            tracing::debug!("nobody waited for the answer");
+        }
+    });
+    done.recv()
+        .map_err(|_| CoreError::Internal("the Drop runtime stopped".into()))
 }
 
 /// Who is behind a scanned id.
@@ -721,69 +711,6 @@ pub struct DropIdentity {
     pub again: bool,
 }
 
-/// Times one unknown id is asked who it is, for one state of the trust list.
-const MEETINGS: u8 = 3;
-/// Ids remembered at once. Anyone on the network can make them up.
-const MAX_MEETINGS: usize = 256;
-
-/// Which unknown ids were already asked, so strangers aren't asked for ever.
-#[derive(Default)]
-pub(crate) struct Meetings {
-    /// Whom this device trusted then. A new one may be behind any id.
-    trusted: BTreeSet<[u8; 32]>,
-    tries: HashMap<Vec<u8>, u8>,
-}
-
-impl Core {
-    /// Whether to ask who is behind `rid`, and then whether it is the last time.
-    fn may_meet(&self, rid: Vec<u8>) -> Result<Option<bool>, CoreError> {
-        let (trusted, unmet) = {
-            let trust = self.lock_trust()?;
-            let devices = trust.devices();
-            (
-                devices.iter().map(|device| device.public_key).collect(),
-                devices
-                    .iter()
-                    .any(|device| trust.advertising_key_for(&device.public_key).is_none()),
-            )
-        };
-        // Every change below is one step, so a poisoned state is still whole.
-        let mut meetings = self.meetings.lock().unwrap_or_else(PoisonError::into_inner);
-        if meetings.trusted != trusted || meetings.tries.len() >= MAX_MEETINGS {
-            *meetings = Meetings {
-                trusted,
-                tries: HashMap::new(),
-            };
-        }
-        if !unmet {
-            return Ok(None);
-        }
-        let tries = meetings.tries.entry(rid).or_insert(0);
-        if *tries >= MEETINGS {
-            return Ok(None);
-        }
-        *tries += 1;
-        Ok(Some(*tries == MEETINGS))
-    }
-
-    /// Learns which trusted device answers there, and swaps keys with it so it
-    /// is recognised from now on.
-    fn meet_drop_device(&self, host: String, port: u16) -> Result<DropPeer, CoreError> {
-        let device = self.drop_device();
-        let (sender, met) = std::sync::mpsc::sync_channel(1);
-        runtime()?.spawn(async move {
-            let result = od::meet(&device, (host.as_str(), port)).await;
-            if sender.send(result).is_err() {
-                tracing::debug!("nobody waited for the meeting");
-            }
-        });
-        met.recv()
-            .map_err(|_| CoreError::Internal("the meeting was dropped".into()))?
-            .map(DropPeer::from)
-            .map_err(|error| CoreError::Session(error.to_string()))
-    }
-}
-
 // ---- which device is near ----
 
 /// What this device broadcasts over Bluetooth, and for how long.
@@ -794,79 +721,17 @@ pub struct DropBeacon {
     pub seconds_left: u32,
 }
 
-/// Service UUIDs remembered at once, and for how long. Every reading of a
-/// device repeats the same one, and working out whose it is costs a hash for
-/// each trusted device.
-const MOST_BEACONS: usize = 256;
-const BEACON_MEMORY: Duration = Duration::from_secs(60);
-
-#[derive(Default)]
-struct Listening {
-    near: od::near::Nearness,
-    whose: HashMap<[u8; oc::BEACON_LEN], (Instant, Option<[u8; 32]>)>,
-}
-
 /// Names the nearest of the trusted devices from what Bluetooth hears. Make one
 /// for each time the sending screen opens. It only suggests; the person sends.
-#[derive(uniffi::Object)]
-pub struct DropNearness {
-    trust: Arc<Mutex<oc::TrustStore>>,
-    began: Instant,
-    listening: Mutex<Listening>,
-}
-
-impl std::fmt::Debug for DropNearness {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DropNearness").finish_non_exhaustive()
-    }
-}
-
-impl DropNearness {
-    fn lock(&self) -> MutexGuard<'_, Listening> {
-        self.listening
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn whose(&self, beacon: &[u8; oc::BEACON_LEN]) -> Option<[u8; 32]> {
-        oc::lock_trust(&self.trust)
-            .ok()?
-            .device_for_beacon(beacon, SystemTime::now())
-            .map(|device| device.public_key)
-    }
-}
+#[derive(Debug, uniffi::Object)]
+pub struct DropNearness(od::NearestDevice);
 
 #[uniffi::export]
 impl DropNearness {
     /// One service UUID from the air, with its strength in dBm. Anything that
     /// isn't a trusted device's is ignored.
     pub fn heard(&self, uuid: Vec<u8>, dbm: i16) {
-        let Ok(beacon) = <[u8; oc::BEACON_LEN]>::try_from(uuid) else {
-            return;
-        };
-        if !oc::is_beacon(&beacon) {
-            return;
-        }
-        let now = Instant::now();
-        let mut listening = self.lock();
-        listening
-            .whose
-            .retain(|_, (at, _)| now.duration_since(*at) < BEACON_MEMORY);
-        let known = listening.whose.get(&beacon).map(|(_, device)| *device);
-        let device = match known {
-            Some(device) => device,
-            // Somebody is filling the air with false ones.
-            None if listening.whose.len() >= MOST_BEACONS => None,
-            None => {
-                let device = self.whose(&beacon);
-                listening.whose.insert(beacon, (now, device));
-                device
-            }
-        };
-        if let Some(device) = device {
-            let at = now.duration_since(self.began).as_secs_f64();
-            listening.near.heard(device, dbm, at);
-        }
+        self.0.heard(&uuid, dbm);
     }
 
     /// The key of the nearest device among those `ready` to receive, or nothing
@@ -874,17 +739,13 @@ impl DropNearness {
     #[must_use]
     pub fn nearest(&self, ready: Vec<Vec<u8>>) -> Option<Vec<u8>> {
         let ready: Vec<[u8; 32]> = ready.iter().filter_map(|key| key32(key).ok()).collect();
-        let at = self.began.elapsed().as_secs_f64();
-        self.lock()
-            .near
-            .nearest(&ready, at)
-            .map(|device| device.to_vec())
+        self.0.nearest(&ready).map(|device| device.to_vec())
     }
 
     /// How strongly a device is heard, in dBm, for measuring.
     #[must_use]
     pub fn level(&self, key: Vec<u8>) -> Option<i16> {
-        self.lock().near.level(&key32(&key).ok()?)
+        self.0.level(&key32(&key).ok()?)
     }
 }
 
@@ -903,11 +764,9 @@ impl Core {
 
     #[must_use]
     pub fn drop_nearness(&self) -> Arc<DropNearness> {
-        Arc::new(DropNearness {
-            trust: Arc::clone(&self.trust),
-            began: Instant::now(),
-            listening: Mutex::default(),
-        })
+        Arc::new(DropNearness(od::NearestDevice::new(Arc::clone(
+            &self.trust,
+        ))))
     }
 }
 
@@ -1222,7 +1081,7 @@ mod tests {
         }
         assert_eq!(near.level(honor.public_key()), Some(-45));
         assert_eq!(near.level(stranger.public_key()), None);
-        assert_eq!(near.lock().whose.len(), 2);
+        assert_eq!(near.0.remembered(), 2);
         assert_eq!(near.nearest(ready()), None);
         std::thread::sleep(Duration::from_millis(1100));
         assert_eq!(near.nearest(ready()), Some(honor.public_key()));
@@ -1325,7 +1184,12 @@ mod tests {
         let port = receiver.port();
         std::mem::drop(receiver);
         std::thread::sleep(Duration::from_millis(200));
-        assert!(iphone.meet_drop_device("127.0.0.1".into(), port).is_err());
+        let (device, address) = (iphone.drop_device(), ("127.0.0.1", port));
+        assert!(
+            wait_for(async move { od::meet(&device, address).await })
+                .unwrap()
+                .is_err()
+        );
     }
 
     /// Both apps were open and had seen each other before they were paired.
@@ -1361,16 +1225,6 @@ mod tests {
             .add_local_sibling(mac.public_key(), "Mac".into(), Platform::MacOs)
             .unwrap();
         assert_eq!(look().device.unwrap().public_key, honor.public_key());
-    }
-
-    #[test]
-    fn a_restarted_receiver_keeps_its_port_unless_it_is_taken() {
-        let port_of = |socket: &StdTcpListener| socket.local_addr().unwrap().port();
-        let first = drop_socket(0).unwrap();
-        let port = port_of(&first);
-        assert_ne!(port_of(&drop_socket(port).unwrap()), port);
-        drop(first);
-        assert_eq!(port_of(&drop_socket(port).unwrap()), port);
     }
 
     #[test]

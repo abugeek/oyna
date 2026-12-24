@@ -9,11 +9,11 @@ namespace Oyna.WinUI;
 /// presenter are all in Rust. The layout tests in
 /// <c>crates/oyna-win-ffi/tests/header_layout.rs</c> pin the structs.
 /// </summary>
-internal static unsafe class Native
+internal static unsafe partial class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 19;
+    internal const uint AbiVersionExpected = 20;
     internal const ushort DefaultPort = 5901;
 
     internal const int Ok = 0;

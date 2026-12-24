@@ -39,11 +39,32 @@ jobs:
       - name: Build the Windows app
         run: dotnet build windows-app/Oyna.WinUI.sln -c Release
 
+  # The library behind the app, with the parts only Windows compiles: saving
+  # received files and drawing a Drop with Direct3D (in software here).
+  windows-library:
+    name: Windows Library Tests
+    runs-on: windows-latest
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Clippy
+        run: cargo clippy -p oyna-win-ffi --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test -p oyna-win-ffi -p oyna-drop
+
   # Builds the app the way a release does, opens it on a real Windows desktop,
   # and keeps the result to download and try on a PC.
   windows-app:
     name: Windows app, opened and kept
     runs-on: windows-latest
+    env:
+      # A release squeezes the library for over 20 minutes; this one is to try.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
