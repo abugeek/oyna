@@ -267,9 +267,10 @@ function Swipe-Card($process) {
     Get-Element $process 'SwipeRemove' 1 | Out-Null
     Start-Sleep -Milliseconds 500
     Save-Screen 'swiped-left'
-    # A tap closes it, and does nothing else.
-    [Hand]::Swipe($x - 60, $y, 0)
+    # A tap on what still shows of the card closes it, and does nothing else.
+    [Hand]::Swipe([int]$at.X + 16, $y, 0)
     Wait-Gone $process 'SwipeRename'
+    if (Find-Element $process 'PrimaryButton' 1) { throw 'the tap opened something' }
     Write-Host 'a finger swipes the card both ways'
 
     $away = [System.Windows.Forms.Cursor]::Position
