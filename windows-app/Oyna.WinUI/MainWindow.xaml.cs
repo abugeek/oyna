@@ -90,6 +90,7 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
         AppTitleText.Text = Title;
         WindowLayout.SetInitialSize(this, 960, 680);
+        SwipeCard.AllClosed += () => DispatcherQueue.TryEnqueue(Rebuild);
         YoursGrid.ItemsSource = _yours;
         SavedGrid.ItemsSource = _saved;
         NearbyGrid.ItemsSource = _nearby;
@@ -406,7 +407,8 @@ public sealed partial class MainWindow : Window
         if (sender is SelectorItem row)
         {
             AnimateCardScale(row, 1.018f);
-            if (row.Content is DeviceCard host)
+            // A finger that lands on a card may be about to swipe it.
+            if (row.Content is DeviceCard host && e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Touch)
             {
                 TryPreconnect(host);
             }
@@ -646,6 +648,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowPlace(NavigationViewItem? item)
     {
+        SwipeCard.CloseOpen();
         var place = item ?? DevicesNav;
         UIElement target = DevicesPlace;
         if (place == ThisPcNav)
@@ -926,9 +929,9 @@ public sealed partial class MainWindow : Window
     /// <summary>Recomputes My Devices, Saved, and Nearby card lists.</summary>
     private void Rebuild()
     {
-        if (_cardMenuOpen)
+        if (_cardMenuOpen || SwipeCard.IsAnyOpen)
         {
-            // It runs again when the menu closes.
+            // It runs again when the menu or the swiped card closes.
             return;
         }
         var details = _memory.ShowDetails;

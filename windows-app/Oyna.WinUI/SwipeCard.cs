@@ -24,6 +24,24 @@ public sealed partial class SwipeCard : Grid
 {
     private static SwipeCard? s_open;
 
+    /// <summary>A card is open or being slid; replacing cards now would shut it under the finger.</summary>
+    internal static bool IsAnyOpen => s_open is not null;
+
+    /// <summary>The last open card closed.</summary>
+    internal static event Action? AllClosed;
+
+    internal static void CloseOpen() => s_open?.Close();
+
+    private static void SetOpen(SwipeCard? card)
+    {
+        var closed = s_open is not null && card is null;
+        s_open = card;
+        if (closed)
+        {
+            AllClosed?.Invoke();
+        }
+    }
+
     private readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed };
     private readonly DispatcherTimer _settle = new() { Interval = TimeSpan.FromMilliseconds(140) };
     private List<CardAction> _start = [];
@@ -58,7 +76,7 @@ public sealed partial class SwipeCard : Grid
         _sliding = false;
         if (s_open == this)
         {
-            s_open = null;
+            SetOpen(null);
         }
         Move(0, animate: false);
     }
@@ -81,7 +99,7 @@ public sealed partial class SwipeCard : Grid
     {
         if (s_open == this)
         {
-            s_open = null;
+            SetOpen(null);
         }
         Move(0, animate: true);
     }
@@ -98,7 +116,7 @@ public sealed partial class SwipeCard : Grid
             if (s_open != this)
             {
                 s_open?.Close();
-                s_open = this;
+                SetOpen(this);
             }
         }
         return _start.Count + _end.Count > 0;
@@ -120,7 +138,7 @@ public sealed partial class SwipeCard : Grid
         var rest = SwipePolicy.Rest(_offset, speed, _start.Count, _end.Count);
         if (rest == 0 && s_open == this)
         {
-            s_open = null;
+            SetOpen(null);
         }
         Move(rest, animate: true);
     }

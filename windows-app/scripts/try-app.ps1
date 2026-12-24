@@ -270,7 +270,9 @@ function Swipe-Card($process) {
     # A tap on what still shows of the card closes it, and does nothing else.
     [Hand]::Swipe([int]$at.X + 16, $y, 0)
     Wait-Gone $process 'SwipeRename'
-    if (Find-Element $process 'PrimaryButton' 1) { throw 'the tap opened something' }
+    foreach ($id in 'PrimaryButton', 'VideoPanel') {
+        if (Find-Element $process $id 1) { throw 'the tap opened something' }
+    }
     Write-Host 'a finger swipes the card both ways'
 
     $away = [System.Windows.Forms.Cursor]::Position
