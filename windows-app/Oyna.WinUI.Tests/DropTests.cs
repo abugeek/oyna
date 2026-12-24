@@ -64,10 +64,14 @@ public class DropTests
     [Fact]
     public void ALongSlideClosesAnOpenCardAndStopsThere()
     {
-        Assert.Equal(0, SwipePolicy.SameSide(-120, from: 1));
-        Assert.Equal(40, SwipePolicy.SameSide(40, from: 1));
-        Assert.Equal(0, SwipePolicy.SameSide(120, from: -1));
-        Assert.Equal(-120, SwipePolicy.SameSide(-120, from: 0));
+        Assert.Equal(0, SwipePolicy.SameSide(-120, side: 1));
+        Assert.Equal(40, SwipePolicy.SameSide(40, side: 1));
+        Assert.Equal(0, SwipePolicy.SameSide(120, side: -1));
+        Assert.Equal(-120, SwipePolicy.SameSide(-120, side: 0));
+        // A small start the wrong way decides nothing.
+        Assert.Equal(0, SwipePolicy.Side(0, 20));
+        Assert.Equal(1, SwipePolicy.Side(0, 60));
+        Assert.Equal(1, SwipePolicy.Side(1, -60));
     }
 
     [Fact]

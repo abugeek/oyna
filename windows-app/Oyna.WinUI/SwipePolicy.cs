@@ -20,11 +20,17 @@ internal static class SwipePolicy
         Math.Clamp(offset, -end * ActionWidth, start * ActionWidth);
 
     /// <summary>
-    /// A slide that began on an open card closes it at most. Without this, a
+    /// The side a slide belongs to from now on: 1 right, -1 left, 0 not decided.
+    /// It is the open side, or the first one it shows half an action of.
+    /// </summary>
+    internal static int Side(int side, double offset) =>
+        side != 0 || Math.Abs(offset) < ActionWidth / 2 ? side : Math.Sign(offset);
+
+    /// <summary>
+    /// A slide stays on its side, and closes the card at most. Without this, a
     /// long slide to close would open Remove on the other side.
     /// </summary>
-    /// <param name="from">The side that was open: 1 right, -1 left, 0 closed.</param>
-    internal static double SameSide(double offset, int from) => from switch
+    internal static double SameSide(double offset, int side) => side switch
     {
         > 0 => Math.Max(offset, 0),
         < 0 => Math.Min(offset, 0),
