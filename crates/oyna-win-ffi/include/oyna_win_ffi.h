@@ -32,7 +32,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 19u
+#define OYNA_WIN_FFI_ABI_VERSION 20u
 
 /* Controller driver state (ABI 10, OynaHostStatus.controller_driver). */
 #define OYNA_DRIVER_MISSING 0 /* not installed: offer the installer */
@@ -280,6 +280,9 @@ typedef void (*OynaModeCallback)(void *user_data, int32_t mode, int32_t source);
  * Called from a viewer thread, and only when the state changes. */
 typedef void (*OynaCursorCapturedCallback)(void *user_data, int32_t captured);
 
+/* A picture from the host is on this PC's clipboard now, ready to paste. */
+typedef void (*OynaClipboardPictureCallback)(void *user_data);
+
 typedef struct OynaSessionCallbacks {
     OynaStateCallback on_state; /* required */
     OynaInfoCallback on_info;
@@ -290,6 +293,7 @@ typedef struct OynaSessionCallbacks {
     OynaRumbleCallback on_rumble;                  /* optional */
     OynaModeCallback on_mode;                      /* optional */
     OynaCursorCapturedCallback on_cursor_captured; /* optional, ABI 12 */
+    OynaClipboardPictureCallback on_clipboard_picture; /* optional, ABI 20 */
     void *user_data;
 } OynaSessionCallbacks;
 
@@ -327,6 +331,12 @@ int32_t oyna_session_send_pointer(void *session, uint16_t x, uint16_t y,
 int32_t oyna_session_send_key(void *session, int32_t down, uint32_t keysym);
 
 int32_t oyna_session_send_clipboard(void *session, const char *text);
+/* ABI 20: send the picture on this PC's clipboard, if it holds a new one.
+ * Returns at once and works on a thread of its own.
+ * OYNA_ERROR_NOT_AVAILABLE: the host takes only text. */
+int32_t oyna_session_send_clipboard_picture(void *session);
+/* Text arrives through on_clipboard. Since ABI 20 a picture is put on this
+ * PC's clipboard and then on_clipboard_picture runs. */
 int32_t oyna_session_request_clipboard(void *session);
 
 /* File drop (plan 06). One transfer per session. `paths` is an array of
@@ -659,6 +669,186 @@ int32_t oyna_host_set_prompt_callbacks(OynaHostPromptCallback on_prompt,
                                        OynaHostPromptCancelCallback on_cancel,
                                        void *user_data);
 int32_t oyna_host_answer_prompt(uint32_t id, int32_t answer);
+
+/* ---- Drop (ABI 20) --------------------------------------------------------
+ *
+ * Files from one device to another with one gesture, outside any session, and
+ * "Show my screen here". It has a port of its own, so it works while this PC is
+ * not shared. Every rule about who may send is decided behind this ABI.
+ *
+ * Events come on Rust threads; copy what is needed, post to the UI thread and
+ * return. oyna_drop_free waits for the running ones; never call it from one.
+ */
+
+#define OYNA_DROP_OFF 0      /* oyna_drop_set_receiving */
+#define OYNA_DROP_KNOWN 1    /* My Devices and Saved */
+#define OYNA_DROP_EVERYONE 2 /* everyone nearby for ten minutes, then KNOWN */
+
+/* OynaDropEvent.kind. The fields a kind does not name are zero or null. */
+#define OYNA_DROP_READY 1      /* the devices of oyna_drop_ready_at changed */
+/* To this PC: */
+#define OYNA_DROP_NEAR 10      /* a gesture started: peer, value = content,
+                                  count, data = 16x16 RGB or nothing */
+#define OYNA_DROP_GONE 11      /* the sender let go again */
+#define OYNA_DROP_MOVED 12     /* through, offset, speed */
+#define OYNA_DROP_PREVIEW 13   /* data = a small JPEG */
+#define OYNA_DROP_OFFER 14     /* peer, count, total, text = names, risky; with
+                                  ask it waits for oyna_drop_answer */
+#define OYNA_DROP_PROGRESS 15  /* done of total bytes */
+#define OYNA_DROP_SAVED 16     /* count, text = the names in the folder */
+#define OYNA_DROP_SHOW 17      /* peer wants to show its screen here: ask */
+#define OYNA_DROP_OPEN 18      /* after that yes: open text:port */
+#define OYNA_DROP_ENDED 19     /* value = OYNA_DROP_END_* */
+/* From this PC: */
+#define OYNA_DROP_CONNECTED 30 /* peer */
+#define OYNA_DROP_ACCEPTED 31
+#define OYNA_DROP_SENDING 32   /* done of total bytes */
+#define OYNA_DROP_SENT 33      /* count files saved there; 0 = yes to a screen */
+#define OYNA_DROP_FAILED 34    /* value = OYNA_DROP_FAIL_* */
+
+#define OYNA_DROP_END_SENDER_CANCELLED 0
+#define OYNA_DROP_END_DECLINED 1
+#define OYNA_DROP_END_NO_ANSWER 2
+#define OYNA_DROP_END_REFUSED 3
+#define OYNA_DROP_END_FAILED 4
+
+#define OYNA_DROP_FAIL_UNREACHABLE 0
+#define OYNA_DROP_FAIL_BAD_FILES 1
+#define OYNA_DROP_FAIL_CANCELLED 2
+#define OYNA_DROP_FAIL_DECLINED 3
+#define OYNA_DROP_FAIL_NOT_ALLOWED 4
+#define OYNA_DROP_FAIL_BUSY 5
+#define OYNA_DROP_FAIL_TOO_LARGE 6
+#define OYNA_DROP_FAIL_NO_SPACE 7
+#define OYNA_DROP_FAIL_STOPPED 8
+
+#define OYNA_DROP_STRANGER 2 /* peer_kind: 0 My Devices, 1 Saved, 2 not stored */
+
+typedef struct OynaDropEvent {
+    uint64_t id;          /* Drops from this PC and to it are counted apart */
+    uint64_t done;
+    uint64_t total;
+    const uint8_t *peer_key; /* 32 bytes, proved by the other device */
+    const char *peer_name;   /* a stranger's own word for itself */
+    const char *text;        /* file names, one on each line, or an address */
+    const uint8_t *data;
+    uintptr_t data_len;
+    int32_t kind;
+    int32_t value;
+    float through;
+    float offset;
+    float speed;
+    uint16_t count;
+    uint16_t port;
+    uint8_t peer_kind;
+    uint8_t ask;
+    uint8_t risky;        /* a file could run something: warn */
+    uint8_t reserved[5];
+} OynaDropEvent;
+
+typedef void (*OynaDropCallback)(void *user_data, const OynaDropEvent *event);
+
+/* Files are saved into folder, which is made when the first one comes.
+ * Receiving is off until oyna_drop_set_receiving. */
+void *oyna_drop_start(const void *identity, const char *folder, OynaDropCallback callback,
+                      void *user_data, int32_t *out_error);
+/* Can take a few seconds. */
+void oyna_drop_free(void *drop);
+int32_t oyna_drop_set_receiving(const void *drop, int32_t receiving);
+/* The person added, renamed or removed a device. */
+int32_t oyna_drop_refresh(const void *drop);
+/* Devices that take a Drop now, by name; OYNA_ERROR_NOT_AVAILABLE after the
+ * last. out_kind is 0 for My Devices and 1 for Saved. */
+int32_t oyna_drop_ready_at(const void *drop, uint32_t index, uint8_t *out_key, char *name,
+                           uintptr_t capacity, uint8_t *out_kind, uint8_t *out_platform);
+int32_t oyna_drop_answer(const void *drop, uint64_t id, int32_t accept);
+int32_t oyna_drop_cancel(const void *drop, uint64_t id);
+/* Connects when the person picks a device, before the flick. */
+int32_t oyna_drop_send_start(const void *drop, const uint8_t *key, uint64_t *out_id);
+/* count 0 gives the gesture up. content: 0 files, 1 photos, 2 videos. grid is
+ * null or 16x16 RGB. */
+int32_t oyna_drop_send_near(const void *drop, uint64_t id, int32_t content, uint16_t count,
+                            const uint8_t *grid);
+int32_t oyna_drop_send_moved(const void *drop, uint64_t id, float through, float offset,
+                             float speed);
+/* A JPEG of at most 65536 bytes. */
+int32_t oyna_drop_send_preview(const void *drop, uint64_t id, const uint8_t *jpeg,
+                               uintptr_t len);
+/* The flick: 1 to 256 paths. OYNA_ERROR_NOT_AVAILABLE: one can't be opened, and
+ * nothing was offered. */
+int32_t oyna_drop_send_files(const void *drop, uint64_t id, const char *const *paths,
+                             uint32_t count);
+/* Asks to open this PC's screen there; it is already shared on port. */
+int32_t oyna_drop_send_show(const void *drop, uint64_t id, uint16_t port);
+int32_t oyna_drop_send_cancel(const void *drop, uint64_t id);
+/* Which device is nearest, from Bluetooth: seek when the sending screen opens,
+ * heard for each service UUID (16 bytes, network order) with its strength, and
+ * nearest until it returns OYNA_OK. It only suggests; the person sends. */
+int32_t oyna_drop_seek(const void *drop);
+int32_t oyna_drop_heard(const void *drop, const uint8_t *uuid, int16_t dbm);
+int32_t oyna_drop_nearest(const void *drop, uint8_t *out_key);
+
+/* The moment of a Drop on this screen, drawn into a swap chain for a
+ * SwapChainPanel, with its sounds. One thread owns a stage. Lengths are points
+ * from the top left corner. */
+#define OYNA_DROP_SENDER 0
+#define OYNA_DROP_RECEIVER 1
+
+#define OYNA_DROP_APART 0    /* OynaDropFrame.phase */
+#define OYNA_DROP_TOGETHER 1
+#define OYNA_DROP_HELD 2
+#define OYNA_DROP_FLYING 3
+#define OYNA_DROP_LANDED 4
+
+#define OYNA_DROP_CUE_MEET 2u   /* OynaDropFrame.cues, bits */
+#define OYNA_DROP_CUE_SEND 16u  /* the flick: offer the files now */
+#define OYNA_DROP_CUE_LAND 32u
+#define OYNA_DROP_CUE_SAVED 64u
+#define OYNA_DROP_CUE_BACK 128u
+
+#define OYNA_DROP_ACT_NEAR 0     /* the other device is there */
+#define OYNA_DROP_ACT_APART 1
+#define OYNA_DROP_ACT_SEND 2     /* send without the gesture */
+#define OYNA_DROP_ACT_OFFERED 3  /* receiver: offered and taken */
+#define OYNA_DROP_ACT_RECEIVED 4 /* value, 0 to 1 */
+#define OYNA_DROP_ACT_SAVED 5
+#define OYNA_DROP_ACT_FAILED 6
+
+#define OYNA_DROP_TOUCH_DOWN 0
+#define OYNA_DROP_TOUCH_MOVE 1
+#define OYNA_DROP_TOUCH_UP 2
+#define OYNA_DROP_TOUCH_CANCEL 3
+
+typedef struct OynaDropFrame {
+    int32_t phase;
+    uint32_t cues;
+    float through;      /* with moved: for oyna_drop_send_moved */
+    float offset;
+    float speed;
+    uint8_t moved;
+    uint8_t would_send; /* letting go now would send */
+    uint8_t still;      /* no more frames needed until something changes */
+    uint8_t reserved;
+} OynaDropFrame;
+
+float oyna_drop_unit_mm(void);
+void *oyna_drop_stage_new(int32_t side, int32_t calm, int32_t *out_error);
+/* Take the swap chain out of the panel first. */
+void oyna_drop_stage_free(void *stage);
+/* Borrowed IDXGISwapChain1*; null when nothing can be drawn. */
+void *oyna_drop_stage_swap_chain(void *stage);
+/* scale: pixels in a point. unit: oyna_drop_unit_mm in points here. */
+int32_t oyna_drop_stage_resize(void *stage, float width, float height, float scale, float unit);
+/* Blue, green, red and an unused byte; at most 4096 a side. 16x16 are only its
+ * colours. */
+int32_t oyna_drop_stage_photo(void *stage, const uint8_t *bgra, uint32_t width, uint32_t height);
+/* time: seconds since the stage opened. Returns 1 when a press took the photo. */
+int32_t oyna_drop_stage_touch(void *stage, int32_t action, float x, float y, float time);
+int32_t oyna_drop_stage_act(void *stage, int32_t act, float value);
+int32_t oyna_drop_stage_moved(void *stage, float through, float offset, float speed);
+/* Draws the next frame. OYNA_ERROR_NOT_AVAILABLE: the graphics driver
+ * restarted; give the panel the new swap chain. The frame still counts. */
+int32_t oyna_drop_stage_frame(void *stage, float dt, OynaDropFrame *out_frame);
 
 #ifdef __cplusplus
 }

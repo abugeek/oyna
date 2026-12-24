@@ -11,11 +11,13 @@ use std::time::Instant;
 
 use oyna_protocol::files::codec::peek_transfer_id;
 use oyna_protocol::files::is_host_transfer;
+use oyna_protocol::{CLIPBOARD_ONLY_NEW_PICTURE, CLIPBOARD_TAKES_PICTURES};
 use tokio::sync::mpsc;
 
 use crate::admission::ViewerAccess;
 use crate::backend::Clipboard;
-use crate::clipboard_sync::ClipboardSync;
+use crate::clipboard_pictures::ClipboardPictures;
+use crate::clipboard_sync::{ClipboardNews, ClipboardSync};
 use crate::observer::HostObserver;
 use crate::outgoing_files::{self, SendFilesOutcome, SendRefusal};
 use crate::permissions::HostAction;
@@ -32,6 +34,7 @@ struct Outgoing {
 #[derive(Debug)]
 pub(crate) struct SessionExtras {
     clipboard_sync: ClipboardSync,
+    clipboard_pictures: ClipboardPictures,
     clipboard_sync_offered: bool,
     send_files_offered: bool,
     viewer_receives_files: bool,
@@ -44,6 +47,7 @@ impl SessionExtras {
         let paired_device = paired && !access.one_off();
         Self {
             clipboard_sync: ClipboardSync::new(),
+            clipboard_pictures: ClipboardPictures::default(),
             clipboard_sync_offered: paired_device
                 && access.may_eventually_allow(HostAction::ClipboardRead)
                 && access.may_eventually_allow(HostAction::ClipboardWrite),
@@ -62,12 +66,14 @@ impl SessionExtras {
         self.send_files_offered
     }
 
-    /// `CONTROL_CLIPBOARD_SYNC`: returns the text to push now, if any.
+    /// `CONTROL_CLIPBOARD_SYNC`: returns the text to push now, if any. A
+    /// picture goes out on its own as soon as it has been read.
     pub(crate) fn set_clipboard_sync(
         &mut self,
-        on: bool,
+        value: u32,
         access: ViewerAccess,
-        clipboard: &dyn Clipboard,
+        clipboard: &Arc<dyn Clipboard>,
+        packet_tx: &mpsc::Sender<Vec<u8>>,
     ) -> Option<String> {
         if !self.clipboard_sync_offered {
             return None;
@@ -75,19 +81,64 @@ impl SessionExtras {
         let now = Instant::now();
         let allowed = access.allows(HostAction::ClipboardRead, now)
             && access.allows(HostAction::ClipboardWrite, now);
-        self.clipboard_sync.set_enabled(on && allowed, clipboard)
+        let news = self.clipboard_sync.set_enabled(
+            value != 0 && allowed,
+            value & CLIPBOARD_TAKES_PICTURES != 0,
+            clipboard.as_ref(),
+        );
+        self.deliver(news, clipboard, packet_tx)
+    }
+
+    /// `CONTROL_CLIPBOARD_READ`, already allowed: the text to answer with, or
+    /// `None` when a picture is on its way instead.
+    pub(crate) fn read_clipboard(
+        &self,
+        value: u32,
+        clipboard: &Arc<dyn Clipboard>,
+        packet_tx: &mpsc::Sender<Vec<u8>>,
+    ) -> Option<String> {
+        let text = clipboard.read_text().unwrap_or_default();
+        let takes_pictures = value & CLIPBOARD_TAKES_PICTURES != 0;
+        if text.is_empty() && takes_pictures && clipboard.carries_pictures() {
+            let only_new = value & CLIPBOARD_ONLY_NEW_PICTURE != 0;
+            self.clipboard_pictures
+                .asked(only_new, clipboard, packet_tx);
+            return None;
+        }
+        if !text.is_empty() {
+            self.clipboard_pictures.forget();
+        }
+        Some(text)
     }
 
     /// A text the viewer wrote here; it must not bounce back.
     pub(crate) fn remember_clipboard(&mut self, text: &str) {
         self.clipboard_sync.remember(text);
+        self.clipboard_pictures.forget();
+    }
+
+    /// A picture from the viewer, already allowed. `false` when this host does
+    /// not take it.
+    pub(crate) fn write_clipboard_picture(
+        &mut self,
+        picture: Vec<u8>,
+        clipboard: &Arc<dyn Clipboard>,
+        packet_tx: &mpsc::Sender<Vec<u8>>,
+    ) -> bool {
+        let taken = clipboard.carries_pictures()
+            && self.clipboard_pictures.write(picture, clipboard, packet_tx);
+        if taken {
+            self.clipboard_sync.forget_text();
+        }
+        taken
     }
 
     /// Called on the session tick: the host's new clipboard text, if any.
     pub(crate) fn poll_clipboard(
         &mut self,
         access: ViewerAccess,
-        clipboard: &dyn Clipboard,
+        clipboard: &Arc<dyn Clipboard>,
+        packet_tx: &mpsc::Sender<Vec<u8>>,
     ) -> Option<String> {
         if !self.clipboard_sync.enabled() {
             return None;
@@ -95,7 +146,26 @@ impl SessionExtras {
         if !access.allows(HostAction::ClipboardRead, Instant::now()) {
             return None;
         }
-        self.clipboard_sync.poll(clipboard, Instant::now())
+        let news = self.clipboard_sync.poll(clipboard.as_ref(), Instant::now());
+        self.deliver(news, clipboard, packet_tx)
+    }
+
+    fn deliver(
+        &self,
+        news: Option<ClipboardNews>,
+        clipboard: &Arc<dyn Clipboard>,
+        packet_tx: &mpsc::Sender<Vec<u8>>,
+    ) -> Option<String> {
+        match news? {
+            ClipboardNews::Text(text) => {
+                self.clipboard_pictures.forget();
+                Some(text)
+            }
+            ClipboardNews::Picture => {
+                self.clipboard_pictures.changed(clipboard, packet_tx);
+                None
+            }
+        }
     }
 
     /// `CONTROL_RECEIVE_FILES`.

@@ -1101,6 +1101,7 @@ checksum = "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
 dependencies = [
  "bitflags 2.13.2",
  "objc2",
+ "objc2-core-foundation",
 ]
 
 [[package]]
@@ -1254,6 +1255,7 @@ dependencies = [
  "oyna-protocol",
  "rand",
  "rustls",
+ "socket2",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
@@ -1499,6 +1501,7 @@ dependencies = [
  "oyna-bonjour-discovery",
  "oyna-core",
  "oyna-device",
+ "oyna-drop",
  "oyna-host-engine",
  "oyna-pairing",
  "oyna-policy",
@@ -1511,6 +1514,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "windows",
 ]
 
 [[package]]

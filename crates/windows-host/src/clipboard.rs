@@ -1,4 +1,5 @@
-//! Native Windows text clipboard bridge for the OYN1 host.
+//! Native Windows text clipboard bridge for the OYN1 host. Pictures are in
+//! [`crate::clipboard_picture`].
 //!
 //! The clipboard is opened only for the duration of a read or write. All
 //! operations retry briefly because another process can hold the clipboard
@@ -116,7 +117,7 @@ unsafe fn write_locked(wide: &[u16]) -> bool {
     true
 }
 
-fn retry_open() -> bool {
+pub(crate) fn retry_open() -> bool {
     for attempt in 0..OPEN_ATTEMPTS {
         // SAFETY: A null owner opens the clipboard for the current task.
         if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {

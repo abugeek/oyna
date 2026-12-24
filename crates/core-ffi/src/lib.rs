@@ -728,7 +728,7 @@ pub struct Core {
     listener: Mutex<Option<Arc<dyn DeviceEventListener>>>,
     resumption: oc::Resumption,
     #[cfg(unix)]
-    meetings: Mutex<drop::Meetings>,
+    meetings: Arc<oyna_drop::Meetings>,
     data_dir: String,
 }
 
@@ -794,7 +794,7 @@ impl Core {
             listener: Mutex::new(None),
             resumption: oc::Resumption::new(),
             #[cfg(unix)]
-            meetings: Mutex::default(),
+            meetings: Arc::default(),
             data_dir,
         }))
     }

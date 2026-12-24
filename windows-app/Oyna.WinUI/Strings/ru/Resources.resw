@@ -1364,4 +1364,136 @@
   <data name="devices.remove_named" xml:space="preserve">
     <value>Удалить {0}</value>
   </data>
+  <data name="drop.let_go" xml:space="preserve">
+    <value>Отпустите, чтобы отправить</value>
+  </data>
+  <data name="drop.push" xml:space="preserve">
+    <value>Толкните вверх, чтобы отправить</value>
+  </data>
+  <data name="drop.to" xml:space="preserve">
+    <value>Кому: {0}</value>
+  </data>
+  <data name="drop.from" xml:space="preserve">
+    <value>От: {0}</value>
+  </data>
+  <data name="drop.send_to" xml:space="preserve">
+    <value>Отправить на {0}</value>
+  </data>
+  <data name="drop.another" xml:space="preserve">
+    <value>Другое устройство</value>
+  </data>
+  <data name="drop.looking" xml:space="preserve">
+    <value>Ищем {0}…</value>
+  </data>
+  <data name="drop.looking_any" xml:space="preserve">
+    <value>Ищем ваши устройства…</value>
+  </data>
+  <data name="drop.open_any" xml:space="preserve">
+    <value>Откройте Oyna на другом устройстве</value>
+  </data>
+  <data name="drop.bring_close" xml:space="preserve">
+    <value>Поднесите устройства друг к другу</value>
+  </data>
+  <data name="drop.or_choose" xml:space="preserve">
+    <value>Или выберите устройство ниже.</value>
+  </data>
+  <data name="drop.choose_device" xml:space="preserve">
+    <value>Выберите устройство</value>
+  </data>
+  <data name="drop.open_there" xml:space="preserve">
+    <value>Откройте Oyna на {0}</value>
+  </data>
+  <data name="drop.sending" xml:space="preserve">
+    <value>Отправка…</value>
+  </data>
+  <data name="drop.saved_on" xml:space="preserve">
+    <value>Сохранено на {0}</value>
+  </data>
+  <data name="drop.accept" xml:space="preserve">
+    <value>Принять</value>
+  </data>
+  <data name="drop.decline" xml:space="preserve">
+    <value>Отклонить</value>
+  </data>
+  <data name="drop.wants_one" xml:space="preserve">
+    <value>{0} хочет отправить вам файл</value>
+  </data>
+  <data name="drop.wants_many" xml:space="preserve">
+    <value>{0} хочет отправить вам файлы ({1})</value>
+  </data>
+  <data name="drop.risky" xml:space="preserve">
+    <value>Файл может запустить программу. Примите его, только если ждёте.</value>
+  </data>
+  <data name="drop.not_arrived" xml:space="preserve">
+    <value>Не дошло</value>
+  </data>
+  <data name="drop.again" xml:space="preserve">
+    <value>Снова подключаемся к {0}…</value>
+  </data>
+  <data name="drop.said_no" xml:space="preserve">
+    <value>{0}: отказ</value>
+  </data>
+  <data name="drop.not_allowed" xml:space="preserve">
+    <value>{0} не принимает файлы с этого устройства</value>
+  </data>
+  <data name="drop.busy" xml:space="preserve">
+    <value>{0} занят другим файлом</value>
+  </data>
+  <data name="drop.busy_detail" xml:space="preserve">
+    <value>Попробуйте чуть позже.</value>
+  </data>
+  <data name="drop.too_large" xml:space="preserve">
+    <value>Слишком большой файл для {0}</value>
+  </data>
+  <data name="drop.no_space" xml:space="preserve">
+    <value>На {0} нет места</value>
+  </data>
+  <data name="drop.done" xml:space="preserve">
+    <value>Готово</value>
+  </data>
+  <data name="drop.ready" xml:space="preserve">
+    <value>Готово принимать файлы</value>
+  </data>
+  <data name="drop.receiving" xml:space="preserve">
+    <value>Приём файлов</value>
+  </data>
+  <data name="drop.receiving_known" xml:space="preserve">
+    <value>Мои устройства и сохранённые</value>
+  </data>
+  <data name="drop.receiving_off" xml:space="preserve">
+    <value>Выкл.</value>
+  </data>
+  <data name="drop.saved_downloads" xml:space="preserve">
+    <value>Сохранено в Загрузки</value>
+  </data>
+  <data name="devices.show_here" xml:space="preserve">
+    <value>Показать мой экран здесь</value>
+  </data>
+  <data name="show.asking" xml:space="preserve">
+    <value>Ждём ответа от {0}…</value>
+  </data>
+  <data name="show.asking_detail" xml:space="preserve">
+    <value>Примите запрос там, чтобы увидеть этот экран.</value>
+  </data>
+  <data name="show.opening" xml:space="preserve">
+    <value>Ваш экран открывается на {0}</value>
+  </data>
+  <data name="show.failed" xml:space="preserve">
+    <value>Не удалось показать ваш экран на {0}</value>
+  </data>
+  <data name="show.failed_detail" xml:space="preserve">
+    <value>Откройте там Oyna и попробуйте ещё раз.</value>
+  </data>
+  <data name="show.wants" xml:space="preserve">
+    <value>{0} хочет показать вам свой экран</value>
+  </data>
+  <data name="drop.open_there_detail" xml:space="preserve">
+    <value>Всё готово: отправим, как только устройство появится.</value>
+  </data>
+  <data name="drop.bad_files" xml:space="preserve">
+    <value>Это нельзя отправить</value>
+  </data>
+  <data name="drop.receiving_hint" xml:space="preserve">
+    <value>Файлы попадают в Загрузки. Мои устройства отправляют без вопросов.</value>
+  </data>
 </root>

@@ -67,6 +67,8 @@ final class ClientSession {
     @ObservationIgnored private var fileReceiver: PhoneFileReceiver?
     /// The host offers automatic clipboard sync (only to its owner's devices).
     private(set) var clipboardSyncOffered = false
+    /// Pictures travel on the clipboard with this host, not only text.
+    private(set) var clipboardPicturesOffered = false
     /// Something was copied on this device since the last sync; the session
     /// offers to send it with the system Paste button.
     private(set) var copiedHere = false
@@ -481,12 +483,16 @@ final class ClientSession {
         }, onFilePacket: { [weak self] kind, payload in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.files.receive(kind: kind, payload: payload)
-        }, onOffers: { [weak self] clipboardSync, sendFiles in
+        }, onOffers: { [weak self] clipboardSync, clipboardPictures, sendFiles in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
+            self.clipboardPicturesOffered = clipboardPictures
             self.applyOffers(clipboardSync: clipboardSync, sendFiles: sendFiles)
         }, onClipboardSync: { [weak self] text in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.receiveSyncedClipboard(text)
+        }, onClipboardPicture: { [weak self] picture, synced in
+            guard let self, self.generation == id, self.attemptID == attempt else { return }
+            self.receiveClipboardPicture(picture, synced: synced)
         }, onIncomingFilePacket: { [weak self] kind, payload in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.receiveIncomingFiles(kind: kind, payload: payload)
@@ -518,7 +524,7 @@ final class ClientSession {
         clipboardSyncOffered = clipboardSync
         if clipboardSync, ClipboardSyncSetting.isOn {
             syncStartPending = true
-            enqueue([.control(31, value: 1)])
+            enqueue([.control(31, value: ClipboardPicture.syncOn)])
         }
         if sendFiles, fileReceiver == nil {
             do {
@@ -537,7 +543,7 @@ final class ClientSession {
         if !on { copiedHere = false }
         guard isConnected, clipboardSyncOffered else { return }
         syncStartPending = on
-        enqueue([.control(31, value: on ? 1 : 0)])
+        enqueue([.control(31, value: on ? ClipboardPicture.syncOn : 0)])
     }
 
     /// Text the computer copied. Writing the pasteboard needs no prompt.
@@ -548,19 +554,42 @@ final class ClientSession {
     private func receiveSyncedClipboard(_ text: String) {
         guard ClipboardSyncSetting.isOn else { return }
         clipboardText = text
+        if keepsCopyMadeHere() { return }
         let pasteboard = UIPasteboard.general
-        if syncStartPending {
-            syncStartPending = false
-            if let last = ClipboardSyncSetting.lastSyncedChangeCount,
-               last != pasteboard.changeCount, pasteboard.hasStrings {
-                copiedHere = true
-                return
-            }
-        }
         pasteboard.string = text
         ClipboardSyncSetting.lastSyncedChangeCount = pasteboard.changeCount
         copiedHere = false
         logger.info("clipboard sync: from computer chars=\(text.count, privacy: .public)")
+    }
+
+    /// The start of a session: whether something was copied here since the last
+    /// sync, which is then offered to the computer instead of being replaced.
+    private func keepsCopyMadeHere() -> Bool {
+        guard syncStartPending else { return false }
+        syncStartPending = false
+        let pasteboard = UIPasteboard.general
+        guard let last = ClipboardSyncSetting.lastSyncedChangeCount, last != pasteboard.changeCount,
+              pasteboard.hasStrings || (clipboardPicturesOffered && pasteboard.hasImages) else { return false }
+        copiedHere = true
+        return true
+    }
+
+    /// A picture the computer copied, or the answer to Fetch. The same rules as
+    /// for text.
+    private func receiveClipboardPicture(_ picture: Data, synced: Bool) {
+        if synced {
+            guard ClipboardSyncSetting.isOn, !keepsCopyMadeHere() else { return }
+        } else {
+            guard clipboardFetchPending else { return }
+            clipboardFetchPending = false
+        }
+        let pasteboard = UIPasteboard.general
+        pasteboard.setData(picture, forPasteboardType: ClipboardPicture.pasteboardType(for: picture))
+        clipboardText = nil
+        ClipboardSyncSetting.lastSyncedChangeCount = pasteboard.changeCount
+        copiedHere = false
+        logger.info("clipboard: picture from computer bytes=\(picture.count, privacy: .public)")
+        if !synced { tell(String(localized: "Copied the computer's clipboard to this device.")) }
     }
 
     func dismissCopiedHere() {
@@ -858,6 +887,7 @@ final class ClientSession {
         fileReceiver = nil
         incoming.connectionEnded()
         clipboardSyncOffered = false
+        clipboardPicturesOffered = false
         copiedHere = false
         syncStartPending = false
         filesLimits = nil
@@ -1271,6 +1301,39 @@ final class ClientSession {
         Task { @concurrent in await engine?.setAudioOutput(route) }
     }
 
+    /// What the Paste button handed over: text, or a picture when there is no
+    /// text.
+    func pasteToHost(_ items: [PastedItem]) {
+        switch items.first {
+        case .text(let text): pasteToHost([text])
+        case .picture(let picture): pastePictureToHost(picture)
+        case nil: return
+        }
+    }
+
+    private func pastePictureToHost(_ picture: Data) {
+        guard features.clipboard, clipboardPicturesOffered else {
+            tell(String(localized: "This computer takes only text from the clipboard."))
+            return
+        }
+        let copied = UIPasteboard.general.changeCount
+        Task { [weak self] in
+            // Off the main actor: a photo is made again, which takes a moment.
+            let file = await Task.detached { ClipboardPicture.fileToSend(picture) }.value
+            guard let self, self.isConnected else { return }
+            guard let file else {
+                self.tell(String(localized: "Couldn't send this picture."))
+                return
+            }
+            self.enqueue([.clipboardPicture(file)])
+            self.tell(String(localized: "Clipboard sent to host."))
+            if self.clipboardSyncOffered {
+                self.copiedHere = false
+                ClipboardSyncSetting.lastSyncedChangeCount = copied
+            }
+        }
+    }
+
     func pasteToHost(_ strings: [String]) {
         guard features.clipboard, let text = strings.first, text.utf8.count <= 65_536 else { return }
         enqueue([.clipboard(text)])
@@ -1286,7 +1349,7 @@ final class ClientSession {
     func fetchClipboard() {
         guard features.clipboard else { return }
         clipboardFetchPending = true
-        enqueue([.control(23)])
+        enqueue([.control(23, value: ClipboardPicture.taken)])
     }
     func copyClipboard() { if let clipboardText { UIPasteboard.general.string = clipboardText; tell(String(localized: "Copied host clipboard.")) } }
 

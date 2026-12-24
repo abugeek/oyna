@@ -278,7 +278,10 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     private func moveClipboard(send: Bool) {
         guard let boundSession else { return }
         guard send else { return boundSession.requestClipboard() }
-        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
+        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
+            Task.detached { _ = boundSession.sendClipboardPicture(again: true) }
+            return
+        }
         do {
             try boundSession.sendClipboard(text: text)
         } catch {

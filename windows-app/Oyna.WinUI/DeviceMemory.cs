@@ -60,6 +60,21 @@ internal sealed class DeviceMemory
         }
     }
 
+    /// <summary>My Devices and Saved may send files to this PC. On unless they turned it off.</summary>
+    internal bool ReceivesFiles
+    {
+        get => _stored.ReceivesFiles;
+        set
+        {
+            if (_stored.ReceivesFiles == value)
+            {
+                return;
+            }
+            _stored.ReceivesFiles = value;
+            Save();
+        }
+    }
+
     internal static DeviceMemory Load(string? dataDirectory = null)
     {
         var dir = string.IsNullOrWhiteSpace(dataDirectory) ? App.DataDirectory : dataDirectory;
@@ -205,6 +220,9 @@ internal sealed class DeviceMemory
 
         [JsonPropertyName("shareAtSignIn")]
         public bool ShareAtSignIn { get; set; } = true;
+
+        [JsonPropertyName("receivesFiles")]
+        public bool ReceivesFiles { get; set; } = true;
     }
 }
 

@@ -126,7 +126,11 @@ iPhone and iPad Apple's own window asks first, each time.
 my screen here. To the left: Rename, Remove, with Remove at the edge. Removing a
 paired device still asks first. One card is open at a time, and a nearby device
 that isn't added has nothing to swipe to. On a Mac it is two fingers sideways
-(macOS 27). Windows doesn't have it yet.
+(macOS 27); on Windows a finger, a pen, or two fingers on a touchpad.
+
+**The clipboard** carries text and pictures between My Devices while a session is
+open. Text comes first when a copy holds both. iPhone and iPad send with one tap
+on Paste, because iOS asks before an app reads the clipboard.
 
 **Outside the app**, the Mac menu bar and the Windows tray show the same list:
 share switch, Watching now, My Devices, Open Oyna, Settings, Quit. Android uses

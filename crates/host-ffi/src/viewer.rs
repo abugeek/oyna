@@ -21,13 +21,15 @@ use std::time::Duration;
 
 use oyna_bonjour_discovery::OynaHost;
 use oyna_device::{DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest};
+use oyna_host_engine::Clipboard;
+use oyna_host_macos::clipboard::MacClipboard;
 use oyna_host_macos::keystore::{self, KeySource, KeyStoreChoice};
 use oyna_transport::codec::{Codec, CodecSet};
 use oyna_viewer::{
     AccessUnit, AudioPacket, CloseReason, CodecRequest, ConnectRequest, FileTransfer,
-    FileTransferListener, MediaTransport, PointerAction, PointerEvent, ResumeProgress,
-    SessionHandle, SessionSink, StreamInfo, TransferOutcome, TransferState, ViewerError,
-    ViewerRuntime,
+    FileTransferListener, MediaTransport, PictureDesk, PointerAction, PointerEvent, ResumeProgress,
+    SessionHandle, SessionSink, SharedPictures, StreamInfo, TransferOutcome, TransferState,
+    ViewerError, ViewerRuntime,
 };
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
@@ -300,6 +302,8 @@ pub trait ViewerEvents: Send + Sync {
     );
     /// The host's clipboard text.
     fn on_clipboard(&self, text: String);
+    /// The host's picture is on this Mac's clipboard now, ready to paste.
+    fn on_clipboard_picture(&self);
     /// A short message for the person.
     fn on_notice(&self, text: String);
     /// A network blip is being retried, or the link is back.
@@ -337,6 +341,24 @@ struct SinkBridge {
     /// Swift plain interleaved PCM to schedule.
     audio: Mutex<Option<opus_decoder::OpusDecoder>>,
     audio_packets: std::sync::atomic::AtomicU64,
+    pictures: Arc<SharedPictures>,
+}
+
+/// This Mac's clipboard, for pictures.
+struct MacDesk;
+
+impl PictureDesk for MacDesk {
+    fn sequence(&self) -> u64 {
+        MacClipboard.change_count().unwrap_or_default()
+    }
+
+    fn read(&self) -> Option<Vec<u8>> {
+        MacClipboard.read_picture()
+    }
+
+    fn write(&self, picture: &[u8]) -> bool {
+        MacClipboard.write_picture(picture)
+    }
 }
 
 /// Longest run of lost frames the decoder conceals. Past 60 ms the repeated
@@ -415,7 +437,33 @@ impl SessionSink for SinkBridge {
         );
     }
 
+    fn takes_clipboard_pictures(&self) -> bool {
+        self.pictures.wanted()
+    }
+
+    fn on_clipboard_picture(&self, picture: &[u8], _sync: bool) {
+        let picture = picture.to_vec();
+        let pictures = Arc::clone(&self.pictures);
+        let events = Arc::clone(&self.events);
+        // Decoding must not hold up the session's reader.
+        let work = move || {
+            if pictures.take_into(&MacDesk, &picture) {
+                tracing::info!(bytes = picture.len(), "clipboard picture from the host");
+                events.on_clipboard_picture();
+            }
+        };
+        if let Err(error) = std::thread::Builder::new()
+            .name("oyna-clipboard-receive".to_owned())
+            .spawn(work)
+        {
+            tracing::warn!(%error, "no thread for a clipboard picture");
+        }
+    }
+
     fn on_clipboard(&self, text: &str) {
+        if !text.is_empty() {
+            self.pictures.forget();
+        }
         self.events.on_clipboard(text.to_owned());
     }
 
@@ -446,6 +494,8 @@ pub struct RemoteSession {
     handle: SessionHandle,
     /// The one file drop this session may have running, polled by the shell.
     files: Mutex<Option<FileTransfer>>,
+    /// What this Mac's clipboard and the host's last agreed on.
+    pictures: Arc<SharedPictures>,
 }
 
 #[uniffi::export]
@@ -471,10 +521,12 @@ impl RemoteSession {
                 ViewerRuntime::with_device(device)
             }
         };
+        let pictures = Arc::new(SharedPictures::default());
         let sink = Arc::new(SinkBridge {
             events,
             audio: Mutex::new(None),
             audio_packets: std::sync::atomic::AtomicU64::new(0),
+            pictures: Arc::clone(&pictures),
         });
         let handle = runtime
             .block_on(viewer.connect(&request, sink))
@@ -489,6 +541,7 @@ impl RemoteSession {
         Ok(Arc::new(Self {
             handle,
             files: Mutex::new(None),
+            pictures,
         }))
     }
 
@@ -542,24 +595,65 @@ impl RemoteSession {
         self.handle.set_audio(enabled, true);
     }
 
-    /// Send this Mac's clipboard to the host.
+    /// Send this Mac's clipboard text to the host.
     pub fn send_clipboard(&self, text: String) -> Result<(), ViewerFailure> {
         self.handle
             .send_clipboard(&text)
             .map_err(|error| ViewerFailure::Connect {
                 message: error.to_string(),
-            })
+            })?;
+        self.pictures.forget();
+        Ok(())
     }
 
-    /// Ask the host to send its clipboard.
+    /// Send the picture on this Mac's clipboard. `again` sends it even when the
+    /// host has it, because the person asked.
+    ///
+    /// Returns whether a picture went; `false` when there is none, the host has
+    /// it, or its clipboard takes only text. Encodes the picture first, so call
+    /// it off the main thread.
+    pub fn send_clipboard_picture(&self, again: bool) -> bool {
+        if !self.handle.clipboard_pictures_offered() {
+            return false;
+        }
+        if again {
+            self.pictures.forget();
+        }
+        let mut sent = false;
+        self.pictures.send_from(&MacDesk, |picture| {
+            match self.handle.send_clipboard_picture(picture) {
+                Ok(()) => sent = true,
+                Err(error) => tracing::warn!(%error, "the clipboard picture was not sent"),
+            }
+            tracing::info!(bytes = picture.len(), sent, "clipboard picture to the host");
+            sent
+        });
+        sent
+    }
+
+    /// Ask the host to send its clipboard, text or a picture, because the
+    /// person asked for it.
     pub fn request_clipboard(&self) {
+        self.pictures.want();
+        self.pictures.forget();
         self.handle.request_clipboard();
+    }
+
+    /// Look at the host's clipboard without being asked. A picture this Mac has
+    /// already does not come again.
+    pub fn refresh_clipboard(&self) {
+        self.pictures.want();
+        self.handle.refresh_clipboard();
     }
 
     /// Turn automatic clipboard sync on or off. The host offers it to a paired
     /// device only and ignores it otherwise; with it on, every copy on the
-    /// host arrives through `on_clipboard` without asking.
+    /// host arrives without asking, text through `on_clipboard` and a picture
+    /// straight on this Mac's clipboard.
     pub fn set_clipboard_sync(&self, on: bool) {
+        if on {
+            self.pictures.want();
+        }
         self.handle.set_clipboard_sync(on);
     }
 

@@ -9,11 +9,11 @@ namespace Oyna.WinUI;
 /// presenter are all in Rust. The layout tests in
 /// <c>crates/oyna-win-ffi/tests/header_layout.rs</c> pin the structs.
 /// </summary>
-internal static unsafe class Native
+internal static unsafe partial class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 19;
+    internal const uint AbiVersionExpected = 20;
     internal const ushort DefaultPort = 5901;
 
     internal const int Ok = 0;
@@ -345,6 +345,10 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_session_request_clipboard(IntPtr session);
+
+    /// <summary>ABI 20: sends the picture on this PC's clipboard, if it is a new one. Returns at once.</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_send_clipboard_picture(IntPtr session);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_session_send_files(IntPtr session, IntPtr paths, nuint count);
@@ -697,6 +701,8 @@ internal unsafe struct SessionCallbacks
     public delegate* unmanaged[Cdecl]<void*, int, int, void> OnMode;
     /// <summary>ABI 12: the host's game took or released the mouse.</summary>
     public delegate* unmanaged[Cdecl]<void*, int, void> OnCursorCaptured;
+    /// <summary>ABI 20: the host's picture is on this PC's clipboard now.</summary>
+    public delegate* unmanaged[Cdecl]<void*, void> OnClipboardPicture;
     public void* UserData;
 }
 

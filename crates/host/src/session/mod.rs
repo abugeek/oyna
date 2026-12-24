@@ -587,6 +587,11 @@ where
     )
     .with_files(files.as_ref().map(SessionFiles::capability))
     .with_clipboard_sync(extras.clipboard_sync_offered())
+    .with_clipboard_pictures(
+        backends.clipboard.carries_pictures()
+            && (access.may_eventually_allow(HostAction::ClipboardRead)
+                || access.may_eventually_allow(HostAction::ClipboardWrite)),
+    )
     .with_send_files(extras.send_files_offered())
     .with_multi_display(multi_offered)
     .with_wake(wake_interfaces(trust.is_some(), backends.wake.as_deref()))
@@ -1017,7 +1022,7 @@ where
                         }
                     }
                 }
-                if let Some(text) = extras.poll_clipboard(access, backends.clipboard.as_ref()) {
+                if let Some(text) = extras.poll_clipboard(access, &backends.clipboard, &packet_tx) {
                     tracing::info!(bytes = text.len(), "clipboard synced to the viewer");
                     let packet = protocol::clipboard_packet_with_flags(&text, protocol::CLIPBOARD_FLAG_SYNC);
                     if let Err(error) = packet_tx.send(packet).await {

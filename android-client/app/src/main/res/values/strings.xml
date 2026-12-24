@@ -18,11 +18,13 @@
     <string name="clipboard_description">Clipboard</string>
     <string name="display_description">Choose which screen to show</string>
     <string name="clipboard_title">Clipboard</string>
-    <string name="clipboard_help">Send what you copied here to the other device, or get what was copied there. Text you get is copied here for you.</string>
+    <string name="clipboard_help">Send what you copied here to the other device, or get what was copied there. What you get is copied here for you.</string>
     <string name="clipboard_send">Send from here</string>
     <string name="clipboard_fetch">Get from there</string>
     <string name="clipboard_empty">Device clipboard is empty</string>
     <string name="clipboard_sent">Sent to the other device</string>
+    <string name="clipboard_only_text">The other device takes only text from the clipboard</string>
+    <string name="clipboard_picture_failed">Couldn’t send this picture</string>
     <string name="clipboard_requested">Asking the other device for its clipboard…</string>
     <string name="clipboard_received">Copied from the other device</string>
     <string name="display_title">Select display</string>

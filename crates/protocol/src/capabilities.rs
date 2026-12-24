@@ -363,6 +363,8 @@ pub struct CapabilityExtras<'a> {
     /// Automatic clipboard sync (`CONTROL_CLIPBOARD_SYNC`); only for a paired
     /// device that may read and write this host's clipboard.
     pub clipboard_sync: bool,
+    /// The clipboard carries pictures too (type 51).
+    pub clipboard_pictures: bool,
     /// The host can send files to this viewer (`CONTROL_RECEIVE_FILES`); only
     /// for a paired device that may exchange files with this host.
     pub send_files: bool,
@@ -448,6 +450,12 @@ pub fn capabilities_packet_with_extras(
         if extras.clipboard_sync {
             map.insert(
                 alloc::string::String::from("clipboardSync"),
+                serde_json::json!({"version": 1}),
+            );
+        }
+        if extras.clipboard_pictures {
+            map.insert(
+                alloc::string::String::from("clipboardPictures"),
                 serde_json::json!({"version": 1}),
             );
         }
@@ -550,6 +558,7 @@ pub fn capabilities_packet_with_options(
             pause: false,
             view_only: false,
             clipboard_sync: false,
+            clipboard_pictures: false,
             send_files: false,
         },
     )

@@ -825,8 +825,16 @@ final class ViewerModel: ObservableObject {
     func syncClipboard(windowIsKey: Bool) {
         guard let session else { return }
         if windowIsKey {
-            guard let text = NSPasteboard.general.string(forType: .string),
-                  !text.isEmpty, text != lastClipboardText else { return }
+            guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
+                // Off the main thread: it is encoded first. The library skips a
+                // picture the other device has already.
+                Task.detached { [weak self] in
+                    guard session.sendClipboardPicture(again: false) else { return }
+                    await self?.sharedClipboardPicture()
+                }
+                return
+            }
+            guard text != lastClipboardText else { return }
             lastClipboardText = text
             do {
                 try session.sendClipboard(text: text)
@@ -834,12 +842,19 @@ final class ViewerModel: ObservableObject {
                 log("viewer: clipboard not sent: \(error)")
             }
         } else {
-            session.requestClipboard()
+            session.refreshClipboard()
         }
     }
 
+    /// Both clipboards hold a picture now, so the last text is no longer what
+    /// the two share.
+    func sharedClipboardPicture() {
+        lastClipboardText = nil
+    }
+
     func receiveClipboard(_ text: String) {
-        guard text != lastClipboardText else { return }
+        // Empty means nothing to paste over there; keep what is here.
+        guard !text.isEmpty, text != lastClipboardText else { return }
         lastClipboardText = text
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
@@ -1153,6 +1168,12 @@ final class ViewerEventsBridge: ViewerEvents, @unchecked Sendable {
     func onClipboard(text: String) {
         Task { @MainActor [weak self] in
             self?.model?.receiveClipboard(text)
+        }
+    }
+
+    func onClipboardPicture() {
+        Task { @MainActor [weak self] in
+            self?.model?.sharedClipboardPicture()
         }
     }
 

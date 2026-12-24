@@ -1364,4 +1364,136 @@
   <data name="devices.remove_named" xml:space="preserve">
     <value>Quitar {0}</value>
   </data>
+  <data name="drop.let_go" xml:space="preserve">
+    <value>Suelta para enviar</value>
+  </data>
+  <data name="drop.push" xml:space="preserve">
+    <value>Empújala hacia arriba para enviarla</value>
+  </data>
+  <data name="drop.to" xml:space="preserve">
+    <value>Para {0}</value>
+  </data>
+  <data name="drop.from" xml:space="preserve">
+    <value>De {0}</value>
+  </data>
+  <data name="drop.send_to" xml:space="preserve">
+    <value>Enviar a {0}</value>
+  </data>
+  <data name="drop.another" xml:space="preserve">
+    <value>Otro dispositivo</value>
+  </data>
+  <data name="drop.looking" xml:space="preserve">
+    <value>Buscando {0}…</value>
+  </data>
+  <data name="drop.looking_any" xml:space="preserve">
+    <value>Buscando tus dispositivos…</value>
+  </data>
+  <data name="drop.open_any" xml:space="preserve">
+    <value>Abre Oyna en tu otro dispositivo</value>
+  </data>
+  <data name="drop.bring_close" xml:space="preserve">
+    <value>Acerca tus dispositivos</value>
+  </data>
+  <data name="drop.or_choose" xml:space="preserve">
+    <value>O elige uno abajo.</value>
+  </data>
+  <data name="drop.choose_device" xml:space="preserve">
+    <value>Elige un dispositivo</value>
+  </data>
+  <data name="drop.open_there" xml:space="preserve">
+    <value>Abre Oyna en {0}</value>
+  </data>
+  <data name="drop.sending" xml:space="preserve">
+    <value>Enviando…</value>
+  </data>
+  <data name="drop.saved_on" xml:space="preserve">
+    <value>Guardada en {0}</value>
+  </data>
+  <data name="drop.accept" xml:space="preserve">
+    <value>Aceptar</value>
+  </data>
+  <data name="drop.decline" xml:space="preserve">
+    <value>Rechazar</value>
+  </data>
+  <data name="drop.wants_one" xml:space="preserve">
+    <value>{0} quiere enviarte un archivo</value>
+  </data>
+  <data name="drop.wants_many" xml:space="preserve">
+    <value>{0} quiere enviarte {1} archivos</value>
+  </data>
+  <data name="drop.risky" xml:space="preserve">
+    <value>Podría ejecutar un programa. Acéptalo solo si lo esperas.</value>
+  </data>
+  <data name="drop.not_arrived" xml:space="preserve">
+    <value>No llegó</value>
+  </data>
+  <data name="drop.again" xml:space="preserve">
+    <value>Volviendo a conectar con {0}…</value>
+  </data>
+  <data name="drop.said_no" xml:space="preserve">
+    <value>{0} dijo que no</value>
+  </data>
+  <data name="drop.not_allowed" xml:space="preserve">
+    <value>{0} no acepta archivos de este dispositivo</value>
+  </data>
+  <data name="drop.busy" xml:space="preserve">
+    <value>{0} está ocupado con otro archivo</value>
+  </data>
+  <data name="drop.busy_detail" xml:space="preserve">
+    <value>Inténtalo de nuevo en un momento.</value>
+  </data>
+  <data name="drop.too_large" xml:space="preserve">
+    <value>Es demasiado grande para {0}</value>
+  </data>
+  <data name="drop.no_space" xml:space="preserve">
+    <value>{0} no tiene espacio</value>
+  </data>
+  <data name="drop.done" xml:space="preserve">
+    <value>Listo</value>
+  </data>
+  <data name="drop.ready" xml:space="preserve">
+    <value>Listo para recibir archivos</value>
+  </data>
+  <data name="drop.receiving" xml:space="preserve">
+    <value>Recepción</value>
+  </data>
+  <data name="drop.receiving_known" xml:space="preserve">
+    <value>Mis dispositivos y guardados</value>
+  </data>
+  <data name="drop.receiving_off" xml:space="preserve">
+    <value>Desactivada</value>
+  </data>
+  <data name="drop.saved_downloads" xml:space="preserve">
+    <value>Guardado en Descargas</value>
+  </data>
+  <data name="devices.show_here" xml:space="preserve">
+    <value>Mostrar mi pantalla aquí</value>
+  </data>
+  <data name="show.asking" xml:space="preserve">
+    <value>Preguntando a {0}…</value>
+  </data>
+  <data name="show.asking_detail" xml:space="preserve">
+    <value>Acéptalo allí para ver esta pantalla.</value>
+  </data>
+  <data name="show.opening" xml:space="preserve">
+    <value>Tu pantalla se está abriendo en {0}</value>
+  </data>
+  <data name="show.failed" xml:space="preserve">
+    <value>No se pudo mostrar tu pantalla en {0}</value>
+  </data>
+  <data name="show.failed_detail" xml:space="preserve">
+    <value>Abre Oyna allí e inténtalo de nuevo.</value>
+  </data>
+  <data name="show.wants" xml:space="preserve">
+    <value>{0} quiere mostrarte su pantalla</value>
+  </data>
+  <data name="drop.open_there_detail" xml:space="preserve">
+    <value>Estará listo en cuanto aparezca ese dispositivo.</value>
+  </data>
+  <data name="drop.bad_files" xml:space="preserve">
+    <value>Esto no se puede enviar</value>
+  </data>
+  <data name="drop.receiving_hint" xml:space="preserve">
+    <value>Los archivos van a Descargas. Mis dispositivos envían sin preguntar.</value>
+  </data>
 </root>

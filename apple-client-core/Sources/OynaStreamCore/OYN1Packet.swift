@@ -67,6 +67,12 @@ public struct OYN1Packet: Sendable, Equatable {
         return Self(kind: 14, payload: payload)
     }
 
+    /// One PNG or JPEG file for the computer's clipboard. Only to a host that
+    /// offers `clipboardPictures`.
+    public static func clipboardPicture(_ picture: Data) -> Self {
+        Self(kind: 51, payload: picture)
+    }
+
     public static func mouse(x: UInt16, y: UInt16, buttons: UInt8, action: UInt8,
                              scrollX: Int16 = 0, scrollY: Int16 = 0) -> Self {
         var payload = Data()

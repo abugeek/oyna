@@ -38,6 +38,9 @@ param(
     # Reuse the existing publish output instead of running dotnet publish.
     [switch]$SkipBuild,
 
+    # Stop after the app folder is complete; no installer, so no vpk needed.
+    [switch]$NoPack,
+
     # Release version; defaults to the repository-root VERSION file.
     [string]$Version
 )
@@ -255,6 +258,12 @@ if ($SignTool) {
     if ($sig.Status -ne 'Valid') {
         throw "signature on $MainExe is $($sig.Status): $($sig.StatusMessage)"
     }
+}
+
+if ($NoPack) {
+    Write-Step 'done, without an installer'
+    Write-Host "  app      $MainExe"
+    return
 }
 
 # --- pack -------------------------------------------------------------------

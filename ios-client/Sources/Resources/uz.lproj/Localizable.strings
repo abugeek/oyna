@@ -513,8 +513,10 @@
 "What the computer copies is ready to paste here. What you copy here goes with one tap on Paste, because iOS asks before an app reads your clipboard." = "Kompyuterda nusxalangan narsa bu yerda qo'yishga tayyor bo'ladi. Bu yerda nusxalaganingiz esa «Qo'yish» tugmasini bir marta bosganda yuboriladi, chunki ilova almashish buferini o'qishidan oldin iOS so'raydi.";
 "Off. Text moves only when you tap below." = "O'chiq. Matn faqat quyidagi tugmani bosganingizda uzatiladi.";
 "Send to the computer" = "Kompyuterga yuborish";
-"Paste text to the computer's clipboard" = "Matnni kompyuterning almashish buferiga qo'yish";
+"Paste to the computer's clipboard" = "Kompyuterning almashish buferiga qo'yish";
+"This computer takes only text from the clipboard." = "Bu kompyuter almashish buferidan faqat matn oladi.";
+"Couldn't send this picture." = "Bu rasmni yuborib bo'lmadi.";
 "Copy the computer's clipboard here" = "Kompyuterning almashish buferini bu yerga nusxalash";
 "Get from the computer" = "Kompyuterdan olish";
-"Clipboard text moves only when you tap one of these, up to 64 KB at a time. iOS asks before any app reads your clipboard, so sending stays a tap." = "Almashish buferidagi matn faqat shulardan birini bosganingizda, bir safar 64 KB gacha uzatiladi. Har qanday ilova uni o'qishidan oldin iOS so'raydi, shuning uchun yuborish bir bosish bilan bo'ladi.";
+"The clipboard moves only when you tap one of these. iOS asks before any app reads your clipboard, so sending stays a tap." = "Almashish buferi faqat shulardan birini bosganingizda uzatiladi. Har qanday ilova uni o'qishidan oldin iOS so'raydi, shuning uchun yuborish bir bosish bilan bo'ladi.";
 "Tap to click, tap with two fingers to right-click, drag to move the remote pointer. A mouse, trackpad or Apple Pencil works directly. Use Keyboard to type text." = "Bosish uchun teging, o'ng tugma uchun ikki barmoq bilan teging, masofaviy ko'rsatkichni surish uchun torting. Sichqoncha, trekpad yoki Apple Pencil to'g'ridan-to'g'ri ishlaydi. Matn yozish uchun Klaviaturadan foydalaning.";

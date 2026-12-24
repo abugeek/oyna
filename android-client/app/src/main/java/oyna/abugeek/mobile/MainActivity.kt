@@ -1271,6 +1271,9 @@ class MainActivity : ComponentActivity() {
                 stream.syncedClipboard.collect { text -> onSyncedClipboard(stream, text) }
             }
             launch {
+                stream.clipboardPictures.collect { picture -> onHostPicture(stream, picture) }
+            }
+            launch {
                 stream.incomingFiles.collect { event -> onIncomingFiles(event) }
             }
             launch {
@@ -3120,10 +3123,17 @@ class MainActivity : ComponentActivity() {
             .setTitle(R.string.clipboard_title)
             .setMessage(R.string.clipboard_help)
             .setPositiveButton(R.string.clipboard_send) { _, _ ->
-                val manager = getSystemService(ClipboardManager::class.java)
-                val text = manager?.primaryClip?.takeIf { it.itemCount > 0 }
-                    ?.getItemAt(0)?.coerceToText(this)?.toString()
-                if (text.isNullOrEmpty()) {
+                val clip = getSystemService(ClipboardManager::class.java)?.primaryClip
+                val picture = ClipboardPictures.find(clip)
+                val text = textOf(clip)
+                if (picture != null && stream.clipboardPicturesOffered) {
+                    sendPicture(stream, picture) { sent ->
+                        val said = if (sent) R.string.clipboard_sent else R.string.clipboard_picture_failed
+                        Toast.makeText(this, said, Toast.LENGTH_SHORT).show()
+                    }
+                } else if (picture != null) {
+                    Toast.makeText(this, R.string.clipboard_only_text, Toast.LENGTH_SHORT).show()
+                } else if (text.isNullOrEmpty()) {
                     Toast.makeText(this, R.string.clipboard_empty, Toast.LENGTH_SHORT).show()
                 } else {
                     stream.sendClipboard(text)
@@ -3179,33 +3189,84 @@ class MainActivity : ComponentActivity() {
     private fun onSyncedClipboard(stream: StreamClient, text: String) {
         if (!ClipboardSyncSetting.isOn(this)) return
         val manager = getSystemService(ClipboardManager::class.java) ?: return
-        if (syncStartPending) {
-            syncStartPending = false
-            val clip = manager.primaryClip?.takeIf { it.itemCount > 0 }
-            val local = clip?.getItemAt(0)?.coerceToText(this)?.toString()
-            val copiedAt = clip?.description?.timestamp ?: 0L
-            val since = if (lastSyncedAt > 0) lastSyncedAt else System.currentTimeMillis() - FRESH_COPY_MS
-            if (!local.isNullOrEmpty() && local != text && local != lastSyncedText && copiedAt > since) {
-                rememberSynced(local)
-                stream.sendClipboard(local)
-                Log.i("Oyna", "clipboard sync: phone copy is newer chars=${local.length}")
-                return
-            }
-        }
+        if (sentNewerPhoneCopy(stream, manager, text)) return
         rememberSynced(text)
-        val current = manager.primaryClip?.takeIf { it.itemCount > 0 }
-            ?.getItemAt(0)?.coerceToText(this)?.toString()
-        if (current == text) return
+        if (textOf(manager.primaryClip) == text) return
         manager.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
         Log.i("Oyna", "clipboard sync: from computer chars=${text.length}")
+    }
+
+    /**
+     * The start of a session: a copy made here since the last sync goes to the
+     * computer instead of being replaced. [theirs] is the computer's text, or
+     * null when it holds a picture.
+     */
+    private fun sentNewerPhoneCopy(stream: StreamClient, manager: ClipboardManager, theirs: String?): Boolean {
+        if (!syncStartPending) return false
+        syncStartPending = false
+        val clip = manager.primaryClip?.takeIf { it.itemCount > 0 } ?: return false
+        val since = if (lastSyncedAt > 0) lastSyncedAt else System.currentTimeMillis() - FRESH_COPY_MS
+        if (clip.description.timestamp <= since) return false
+        val picture = ClipboardPictures.find(clip)
+        if (picture != null) {
+            if (!stream.clipboardPicturesOffered || ClipboardPictures.isOurs(this, picture)) return false
+            rememberSynced(null)
+            sendPicture(stream, picture)
+            return true
+        }
+        val local = textOf(clip)
+        if (local.isNullOrEmpty() || local == theirs || local == lastSyncedText) return false
+        rememberSynced(local)
+        stream.sendClipboard(local)
+        Log.i("Oyna", "clipboard sync: phone copy is newer chars=${local.length}")
+        return true
+    }
+
+    /** A picture the computer copied, or the answer to Fetch. */
+    private fun onHostPicture(stream: StreamClient, picture: StreamClient.HostPicture) {
+        if (picture.synced) {
+            if (!ClipboardSyncSetting.isOn(this)) return
+            val manager = getSystemService(ClipboardManager::class.java) ?: return
+            if (sentNewerPhoneCopy(stream, manager, null)) return
+        } else {
+            if (!clipboardFetchPending) return
+            clipboardFetchPending = false
+        }
+        lifecycleScope.launch {
+            val copied = withContext(Dispatchers.IO) { ClipboardPictures.put(this@MainActivity, picture.file) }
+            if (!copied) return@launch
+            rememberSynced(null)
+            Log.i("Oyna", "clipboard picture from computer bytes=${picture.file.size}")
+            if (!picture.synced) {
+                Toast.makeText(this@MainActivity, R.string.clipboard_received, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /** Reads and sends a picture copied on this phone; says whether it went. */
+    private fun sendPicture(stream: StreamClient, picture: Uri, done: (Boolean) -> Unit = {}) {
+        lifecycleScope.launch {
+            val file = withContext(Dispatchers.IO) { ClipboardPictures.fileToSend(this@MainActivity, picture) }
+            if (file != null) stream.sendClipboardPicture(file)
+            done(file != null)
+        }
     }
 
     /** A copy made on this phone while Oyna is in front goes to the computer. */
     private fun pushClipboardIfChanged() {
         val stream = client ?: return
         if (!stream.clipboardSyncOffered.value || !ClipboardSyncSetting.isOn(this)) return
-        val text = getSystemService(ClipboardManager::class.java)?.primaryClip
-            ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+        val clip = getSystemService(ClipboardManager::class.java)?.primaryClip
+        val picture = ClipboardPictures.find(clip)
+        if (picture != null) {
+            // Ours came from the computer.
+            if (!stream.clipboardPicturesOffered || ClipboardPictures.isOurs(this, picture)) return
+            syncStartPending = false
+            rememberSynced(null)
+            sendPicture(stream, picture)
+            return
+        }
+        val text = textOf(clip)
         if (text.isNullOrEmpty() || text == lastSyncedText) return
         // A copy made before the first text arrived is settled there.
         syncStartPending = false
@@ -3214,7 +3275,13 @@ class MainActivity : ComponentActivity() {
         Log.i("Oyna", "clipboard sync: to computer chars=${text.length}")
     }
 
-    private fun rememberSynced(text: String) {
+    /** The clipboard as text; a picture has none, only an address. */
+    private fun textOf(clip: ClipData?): String? = clip
+        ?.takeIf { it.itemCount > 0 && ClipboardPictures.find(it) == null }
+        ?.getItemAt(0)?.coerceToText(this)?.toString()
+
+    /** What both clipboards hold now: this text, or null for a picture. */
+    private fun rememberSynced(text: String?) {
         lastSyncedText = text
         lastSyncedAt = System.currentTimeMillis()
     }

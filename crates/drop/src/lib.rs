@@ -13,6 +13,7 @@
 //! One message asks for a screen to be opened; after the person's yes that
 //! happens over an ordinary session, with every check a session has.
 
+mod finding;
 pub mod near;
 mod receive;
 pub mod scene;
@@ -33,6 +34,7 @@ use oyna_protocol::{
 };
 use tokio::io::AsyncRead;
 
+pub use finding::{DROP_PORT, Identified, Meetings, NearestDevice, drop_socket};
 pub use oyna_protocol::files::{FileSink, RiskKind, SinkError};
 pub use oyna_protocol::{DropKind, DropMotion, DropNear};
 pub use receive::{

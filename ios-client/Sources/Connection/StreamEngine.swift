@@ -334,6 +334,7 @@ actor StreamEngine {
             await callbacks.onFilesLimits(phoneFilesLimits(capabilities: packet.payload))
             await callbacks.onOffers(
                 phoneClipboardSyncOffered(capabilities: packet.payload),
+                phoneClipboardPicturesOffered(capabilities: packet.payload),
                 phoneSendFilesOffered(capabilities: packet.payload)
             )
             let wakeInterfaces = HostWake.interfaces(fromCapabilities: packet.payload)
@@ -364,6 +365,10 @@ actor StreamEngine {
             } else {
                 await callbacks.onClipboard(text)
             }
+        case 51:
+            // Checked before anything decodes it: format, bytes and pixels.
+            guard phoneClipboardPictureOk(picture: packet.payload) else { return }
+            await callbacks.onClipboardPicture(packet.payload, packet.flags & 0x01 != 0)
         case 15:
             await callbacks.onNotice(String(decoding: packet.payload.prefix(2048), as: UTF8.self))
         case 17:
