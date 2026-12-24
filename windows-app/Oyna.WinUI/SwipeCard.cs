@@ -49,6 +49,8 @@ public sealed partial class SwipeCard : Grid
     private UIElement? _face;
     private double _offset;
     private bool _sliding;
+    /// <summary>The side that was open when this slide began: 1 right, -1 left, 0 closed.</summary>
+    private int _slidFrom;
     private DateTime _slidAt;
 
     public SwipeCard()
@@ -109,6 +111,7 @@ public sealed partial class SwipeCard : Grid
         if (!_sliding)
         {
             _sliding = true;
+            _slidFrom = Math.Sign(_offset);
             if (_offset == 0)
             {
                 (_start, _end) = Actions();
@@ -124,7 +127,8 @@ public sealed partial class SwipeCard : Grid
 
     private void Slide(double by)
     {
-        Move(SwipePolicy.Hold(_offset + by, _start.Count, _end.Count), animate: false);
+        var to = SwipePolicy.Hold(_offset + by, _start.Count, _end.Count);
+        Move(SwipePolicy.SameSide(to, _slidFrom), animate: false);
         if (Math.Abs(_offset) > SwipePolicy.Slack)
         {
             _slidAt = DateTime.UtcNow;
@@ -135,7 +139,7 @@ public sealed partial class SwipeCard : Grid
     {
         _settle.Stop();
         _sliding = false;
-        var rest = SwipePolicy.Rest(_offset, speed, _start.Count, _end.Count);
+        var rest = SwipePolicy.SameSide(SwipePolicy.Rest(_offset, speed, _start.Count, _end.Count), _slidFrom);
         if (rest == 0 && s_open == this)
         {
             SetOpen(null);

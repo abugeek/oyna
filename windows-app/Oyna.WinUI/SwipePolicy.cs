@@ -19,6 +19,18 @@ internal static class SwipePolicy
     internal static double Hold(double offset, int start, int end) =>
         Math.Clamp(offset, -end * ActionWidth, start * ActionWidth);
 
+    /// <summary>
+    /// A slide that began on an open card closes it at most. Without this, a
+    /// long slide to close would open Remove on the other side.
+    /// </summary>
+    /// <param name="from">The side that was open: 1 right, -1 left, 0 closed.</param>
+    internal static double SameSide(double offset, int from) => from switch
+    {
+        > 0 => Math.Max(offset, 0),
+        < 0 => Math.Min(offset, 0),
+        _ => offset,
+    };
+
     /// <summary>Where a card that was let go comes to rest: open on one side, or closed.</summary>
     internal static double Rest(double offset, double speed, int start, int end)
     {

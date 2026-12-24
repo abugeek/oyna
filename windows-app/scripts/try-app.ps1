@@ -281,8 +281,11 @@ function Swipe-Card($process) {
     # The wheel turns to the left when the fingers push the card to the right.
     [Hand]::Scroll(-240)
     Get-Element $process 'SwipeSendFiles' 5 | Out-Null
-    [Hand]::Scroll(480)
+    # A long one back closes it, and does not go on to Remove.
+    [Hand]::Scroll(360)
     Wait-Gone $process 'SwipeSendFiles'
+    Start-Sleep -Milliseconds 600
+    if (Find-Element $process 'SwipeRemove' 1) { throw 'closing the card opened the other side' }
     [System.Windows.Forms.Cursor]::Position = $away
     Start-Sleep -Milliseconds 600
     Write-Host 'two fingers on a touchpad do too'

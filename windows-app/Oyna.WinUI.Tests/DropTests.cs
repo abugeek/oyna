@@ -62,6 +62,15 @@ public class DropTests
     }
 
     [Fact]
+    public void ALongSlideClosesAnOpenCardAndStopsThere()
+    {
+        Assert.Equal(0, SwipePolicy.SameSide(-120, from: 1));
+        Assert.Equal(40, SwipePolicy.SameSide(40, from: 1));
+        Assert.Equal(0, SwipePolicy.SameSide(120, from: -1));
+        Assert.Equal(-120, SwipePolicy.SameSide(-120, from: 0));
+    }
+
+    [Fact]
     public void A_card_only_slides_to_a_side_with_something_behind_it()
     {
         Assert.Equal(0, SwipePolicy.Hold(300, start: 0, end: 2));
