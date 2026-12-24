@@ -100,6 +100,7 @@ de-duplication. Non-zero values and wraparound are valid.
 | 48 | `dropPreview` | Drop sender → receiver | section 3.19 |
 | 49 | `dropShow` | Drop sender → receiver | section 3.19 |
 | 50 | `dropShowReply` | Drop receiver → sender | section 3.19 |
+| 51 | `clipboardPicture` | either | section 3.13 |
 | other | unknown | — | section 2.3 |
 
 Types 17–19 carry signed trust records and approvals (plan 03); 20–25 are the
@@ -278,9 +279,10 @@ Modifier keys are sent as their own key events (Shift `0xFFE1`, Control
 | 20 | absent | request a `capabilities` packet |
 | 21 | `0`/`1`/`2` | audio off / PCM / Opus |
 | 22 | display id | switch display and send a fresh `helloAck` |
-| 23 | absent | read the host clipboard into a type 14 packet |
+| 23 | flags | read the host clipboard into a type 14 or 51 packet (section 3.13) |
 | 28 | `mode \| source << 8` | set the session mode (Phase 3 plan 02) |
 | 30 | `0` | send one still picture of the screen (pre-connected session only) |
+| 31 | flags | automatic clipboard sync: `0` off, bit `0x01` on (section 3.13) |
 
 Command 30 `THUMBNAIL` asks a pre-connected session (hello flag `PRECONNECT`,
 not yet activated with command 27) for one still picture. The host sends one
@@ -412,6 +414,8 @@ of them sends exactly the version 1 document above.
 | `cursor` | `{"version": 1, "maxSide": 256}` | host cursor shapes |
 | `gamepad` | `{"version": 1, "maxPads": 4, "kinds": ["xbox360"]}` | virtual pads (Phase 3 plan 03) |
 | `game` | `{"version": 1}` | Desk/Game session mode (Phase 3 plan 02) |
+| `clipboardSync` | `{"version": 1}` | this paired device may turn on automatic clipboard sync (control 31) |
+| `clipboardPictures` | `{"version": 1}` | the clipboard carries pictures too (type 51) |
 | `viewOnly` | `true` | this viewer may watch but not control; sent only then. A hint for the viewer's screen: the host refuses the input either way |
 
 An optional `files` object enables the file transfer of section 3.16:
@@ -454,12 +458,36 @@ the body is one or more `u16` big-endian length-prefixed Opus packets, each
 PCM is the only encoding that is little-endian; every other integer in OYN1 is
 big-endian.
 
-### 3.13 `clipboard` (type 14)
+### 3.13 `clipboard` and `clipboardPicture` (types 14 and 51)
 
 UTF-8 text, at most **65,536 bytes**, truncated only at a Unicode scalar
 boundary. Invalid UTF-8 is dropped. A sender that has more text truncates; a
 receiver that has less capability ignores the packet. Clipboard content is
 never split across packets.
+
+Header flag `0x01` marks a packet the host sent by itself because its clipboard
+changed while sync is on (control 31), here and on type 51.
+
+**Pictures (type 51).** The payload is one whole PNG or JPEG file and nothing
+else; its first bytes say which. At most **4,194,304 bytes**, 16,384 pixels a
+side and 40,000,000 pixels. A sender makes a bigger picture again as a JPEG, or
+leaves it out. A receiver reads the size from the picture's own header before it
+decodes anything, and drops a payload that is no such picture; the connection
+stays open.
+
+Neither side sends type 51 to a peer that has not said it takes pictures:
+
+- a host says so with the `clipboardPictures` capability;
+- a viewer says so with bit `0x02` in the value of control 23 or 31. An older
+  host reads a control 31 value of `0x03` as on, and ignores the value of 23.
+
+Text comes first: a clipboard that holds both is sent as text. Bit `0x04` in the
+value of control 23 means the viewer looks by itself rather than because the
+person asked. The host then sends a picture only when the viewer does not have
+it, and nothing at all when there is none; without the bit a host with neither
+text nor picture answers with an empty type 14 packet. The permissions are those
+of clipboard text. A side remembers the last picture the two exchanged and what
+its system's change counter read then, so a picture never bounces back.
 
 ### 3.14 `notice` (type 15)
 
@@ -544,6 +572,7 @@ Rules:
 | `timing` | 24, 40, or 80 |
 | `capabilities` | 32 KiB |
 | `clipboard` | 65,536 bytes |
+| `clipboardPicture` | 4,194,304 bytes, 40,000,000 pixels |
 | `notice` | 2,048 bytes |
 | `gamepad` | 13 |
 | `padAttach` | 3 + `0..=64` |

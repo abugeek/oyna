@@ -53,6 +53,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "clipboard_picture"
+path = "fuzz_targets/clipboard_picture.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "oyn1_parse"
 path = "fuzz_targets/oyn1_parse.rs"
 test = false

@@ -584,7 +584,7 @@ final class ClientSession {
             clipboardFetchPending = false
         }
         let pasteboard = UIPasteboard.general
-        ClipboardPicture.put(picture, on: pasteboard)
+        pasteboard.setData(picture, forPasteboardType: ClipboardPicture.pasteboardType(for: picture))
         clipboardText = nil
         ClipboardSyncSetting.lastSyncedChangeCount = pasteboard.changeCount
         copiedHere = false
@@ -1318,7 +1318,8 @@ final class ClientSession {
         }
         let copied = UIPasteboard.general.changeCount
         Task { [weak self] in
-            let file = await ClipboardPicture.fileToSend(picture)
+            // Off the main actor: a photo is made again, which takes a moment.
+            let file = await Task.detached { ClipboardPicture.fileToSend(picture) }.value
             guard let self, self.isConnected else { return }
             guard let file else {
                 self.tell(String(localized: "Couldn't send this picture."))
