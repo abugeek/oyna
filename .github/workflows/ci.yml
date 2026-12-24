@@ -39,6 +39,46 @@ jobs:
       - name: Build the Windows app
         run: dotnet build windows-app/Oyna.WinUI.sln -c Release
 
+  # Builds the app the way a release does, opens it on a real Windows desktop,
+  # and keeps the result to download and try on a PC.
+  windows-app:
+    name: Windows app, opened and kept
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-app-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: windows-app-${{ hashFiles('Cargo.lock') }}-
+      - name: Build
+        shell: pwsh
+        run: windows-app/scripts/release-windows.ps1 -Unsigned -NoPack
+      - name: Keep the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: Oyna-Windows-x64
+          path: windows-app/artifacts/publish
+          retention-days: 30
+      - name: Open the app and look at every page
+        shell: pwsh
+        timeout-minutes: 12
+        run: windows-app/scripts/try-app.ps1 -App windows-app/artifacts/publish/Oyna.exe -Out try-app
+      - name: Keep the pictures and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: try-app
+          path: try-app
+          retention-days: 14
+
   msrv-check:
     name: Minimum Supported Rust Version (1.99.1)
     runs-on: ubuntu-latest
