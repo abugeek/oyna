@@ -4,11 +4,11 @@
   Opens the built app twice on this desktop, as two PCs, and tries it.
 
 .DESCRIPTION
-  Walks through the welcome and every page, adds one copy to the other, sends
-  files with Drop, shows a screen, and takes pictures on the way. The copies
-  have data folders of their own, so an installed Oyna and its pairings stay as
-  they are; the files that are sent do land in Downloads\Oyna. Fails when the app
-  closes by itself or something does not appear.
+  Walks through the welcome and every page, adds one copy to the other, swipes
+  its card, sends files with Drop, shows a screen, and takes pictures on the
+  way. The copies have data folders of their own, so an installed Oyna and its
+  pairings stay as they are; the files that are sent do land in Downloads\Oyna.
+  Fails when the app closes by itself or something does not appear.
 
 .EXAMPLE
   pwsh -File windows-app\scripts\try-app.ps1 -App windows-app\artifacts\publish\Oyna.exe -Out try-app
@@ -22,6 +22,79 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+
+# A finger and a touchpad for this desktop: Windows takes both from a program.
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class Hand
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Spot { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Area { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Touch
+    {
+        public uint PointerType, PointerId, FrameId, PointerFlags;
+        public IntPtr SourceDevice, Target;
+        public Spot Pixel, Himetric, PixelRaw, HimetricRaw;
+        public uint Time, HistoryCount;
+        public int InputData;
+        public uint KeyStates;
+        public ulong PerformanceCount;
+        public int ButtonChange;
+        public int Padding;
+        public uint TouchFlags, TouchMask;
+        public Area Contact, ContactRaw;
+        public uint Orientation, Pressure;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool InitializeTouchInjection(uint count, uint mode);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool InjectTouchInput(uint count, [In] Touch[] contacts);
+
+    [DllImport("user32.dll")]
+    private static extern void mouse_event(uint flags, uint x, uint y, int data, UIntPtr extra);
+
+    private const uint Down = 0x10006, Move = 0x20006, Up = 0x40000;
+
+    private static void Send(int x, int y, uint flags)
+    {
+        var touch = new Touch
+        {
+            PointerType = 2, PointerFlags = flags, TouchMask = 7, Orientation = 90, Pressure = 512,
+            Pixel = new Spot { X = x, Y = y },
+            Contact = new Area { Left = x - 2, Top = y - 2, Right = x + 2, Bottom = y + 2 },
+        };
+        if (!InjectTouchInput(1, new[] { touch })) { throw new Win32Exception(); }
+        Thread.Sleep(12);
+    }
+
+    public static void Swipe(int x, int y, int by)
+    {
+        if (!InitializeTouchInjection(1, 1)) { throw new Win32Exception(); }
+        Send(x, y, Down);
+        for (var step = 1; by != 0 && step <= 24; step++) { Send(x + by * step / 24, y, Move); }
+        // Held still at the end, so it is a slide and not a throw.
+        for (var step = 0; by != 0 && step < 6; step++) { Send(x + by, y, Move); }
+        Send(x + by, y, Up);
+    }
+
+    /// Two fingers sideways on a touchpad, as Windows hands them to an app.
+    public static void Scroll(int by)
+    {
+        for (var step = 0; step < 12; step++) { mouse_event(0x1000, 0, 0, by / 12, UIntPtr.Zero); Thread.Sleep(15); }
+    }
+}
+'@
 
 $App = (Resolve-Path -LiteralPath $App).Path
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
@@ -168,6 +241,50 @@ function Invoke-CardMenu($process, [string]$item) {
 }
 
 # Types into the system's own window for choosing files.
+function Wait-Gone($process, [string]$id) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    while (Find-Element $process $id 0) {
+        if ([DateTime]::UtcNow -gt $deadline) { throw "'$id' did not go away" }
+        Start-Sleep -Milliseconds 200
+    }
+}
+
+function Swipe-Card($process) {
+    $card = Find-Card $process 'YoursGrid' 10
+    $card.SetFocus()
+    Start-Sleep -Milliseconds 500
+    $at = $card.Current.BoundingRectangle
+    $x, $y = [int]($at.X + $at.Width / 2), [int]($at.Y + $at.Height / 2)
+    [Hand]::Swipe($x, $y, 170)
+    Get-Element $process 'SwipeSendFiles' 5 | Out-Null
+    Get-Element $process 'SwipeShowScreen' 1 | Out-Null
+    Start-Sleep -Milliseconds 500
+    Save-Screen 'swiped-right'
+    [Hand]::Swipe($x, $y, -170)
+    Wait-Gone $process 'SwipeSendFiles'
+    [Hand]::Swipe($x, $y, -170)
+    Get-Element $process 'SwipeRename' 5 | Out-Null
+    Get-Element $process 'SwipeRemove' 1 | Out-Null
+    Start-Sleep -Milliseconds 500
+    Save-Screen 'swiped-left'
+    # A tap closes it, and does nothing else.
+    [Hand]::Swipe($x - 60, $y, 0)
+    Wait-Gone $process 'SwipeRename'
+    Write-Host 'a finger swipes the card both ways'
+
+    $away = [System.Windows.Forms.Cursor]::Position
+    [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new($x, $y)
+    Start-Sleep -Milliseconds 400
+    # The wheel turns to the left when the fingers push the card to the right.
+    [Hand]::Scroll(-240)
+    Get-Element $process 'SwipeSendFiles' 5 | Out-Null
+    [Hand]::Scroll(480)
+    Wait-Gone $process 'SwipeSendFiles'
+    [System.Windows.Forms.Cursor]::Position = $away
+    Start-Sleep -Milliseconds 600
+    Write-Host 'two fingers on a touchpad do too'
+}
+
 function Select-Files([string[]]$paths) {
     Start-Sleep -Seconds 3
     Save-Screen 'choose-files'
@@ -268,7 +385,15 @@ function Show-Screen($one, $two) {
     Start-Sleep -Seconds 6
     Save-Screen 'show-opened'
     Write-Host 'the screen opened there'
-    Invoke-Button $two 'DisconnectButton'
+    # The bar with Disconnect hides by itself; the window's own button stays.
+    $byProcess = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $two.Id)
+    $session = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+        [System.Windows.Automation.TreeScope]::Children, $byProcess) |
+        Where-Object { $_.Current.Name -like 'Oyna — *' } | Select-Object -First 1
+    $session.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+    Wait-Gone $one 'SharingBanner'
+    Write-Host 'and closed again'
 }
 
 # A pointer that rests on a card warms up a connection to it. Both copies share
@@ -292,6 +417,7 @@ try {
     Select-Place $one 'DevicesNav'
     Write-Host 'every page opened'
     Add-Device $one $two
+    Swipe-Card $one
     Send-Files $one $two
     Show-Screen $one $two
 } catch {
@@ -301,7 +427,7 @@ try {
         $logs = Join-Path $Out "data-$name\logs"
         Get-ChildItem -LiteralPath $logs -File -ErrorAction SilentlyContinue | ForEach-Object {
             Write-Host "--- $name, $($_.Name):"
-            Get-Content -LiteralPath $_.FullName | Where-Object { $_ -notmatch 'mdns_sd' } |
+            Get-Content -LiteralPath $_.FullName | Where-Object { $_ -notmatch 'mdns_sd|receiver report|: pong ' } |
                 Select-Object -Last 60 | Write-Host
         }
     }
