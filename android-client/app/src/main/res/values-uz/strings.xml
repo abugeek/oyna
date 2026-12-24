@@ -17,11 +17,13 @@
     <string name="clipboard_description">Bufer</string>
     <string name="display_description">Qaysi ekran ko‘rsatilishini tanlash</string>
     <string name="clipboard_title">Almashish buferi</string>
-    <string name="clipboard_help">Bu yerda nusxalaganingizni boshqa qurilmaga yuboring yoki u yerda nusxalanganini oling. Olingan matn bu yerga nusxalanadi.</string>
+    <string name="clipboard_help">Bu yerda nusxalaganingizni boshqa qurilmaga yuboring yoki u yerda nusxalanganini oling. Olinganlar bu yerga nusxalanadi.</string>
     <string name="clipboard_send">Shu yerdan yuborish</string>
     <string name="clipboard_fetch">U yerdan olish</string>
     <string name="clipboard_empty">Qurilma buferi bo‘sh</string>
     <string name="clipboard_sent">Boshqa qurilmaga yuborildi</string>
+    <string name="clipboard_only_text">Boshqa qurilma buferdan faqat matn oladi</string>
+    <string name="clipboard_picture_failed">Bu rasmni yuborib bo‘lmadi</string>
     <string name="clipboard_requested">Boshqa qurilmadan bufer so‘ralmoqda…</string>
     <string name="clipboard_received">Boshqa qurilmadan nusxalandi</string>
     <string name="display_title">Ekranni tanlash</string>

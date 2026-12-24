@@ -49,6 +49,8 @@ import uniffi.oyna_viewer_ffi.LinkSampleFfi
 import uniffi.oyna_viewer_ffi.PhoneFileReceiver
 import uniffi.oyna_viewer_ffi.PhoneFilesLimits
 import uniffi.oyna_viewer_ffi.PhoneReceiveEvent
+import uniffi.oyna_viewer_ffi.phoneClipboardPictureOk
+import uniffi.oyna_viewer_ffi.phoneClipboardPicturesOffered
 import uniffi.oyna_viewer_ffi.phoneClipboardSyncOffered
 import uniffi.oyna_viewer_ffi.phoneFilePacketIsIncoming
 import uniffi.oyna_viewer_ffi.phoneFilesLimits
@@ -336,6 +338,20 @@ class StreamClient(
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     val syncedClipboard: SharedFlow<String> = _syncedClipboard.asSharedFlow()
+
+    /** A picture from the host's clipboard: one PNG or JPEG file, checked. */
+    class HostPicture(val file: ByteArray, val synced: Boolean)
+
+    private val _clipboardPictures = MutableSharedFlow<HostPicture>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val clipboardPictures: SharedFlow<HostPicture> = _clipboardPictures.asSharedFlow()
+
+    /** Pictures travel on the clipboard with this host, not only text. */
+    @Volatile
+    var clipboardPicturesOffered = false
+        private set
 
     /** The host offers clipboard sync (a paired device that may use the clipboard). */
     private val _clipboardSyncOffered = MutableStateFlow(false)
@@ -816,7 +832,7 @@ class StreamClient(
 
     fun requestClipboard() {
         if (connected && _features.value.clipboard) {
-            sendControl(CONTROL_CLIPBOARD_READ)
+            sendControl(CONTROL_CLIPBOARD_READ, CLIPBOARD_TAKES_PICTURES)
         }
     }
 
@@ -836,7 +852,7 @@ class StreamClient(
         if (clipboardSyncSent == on) return
         clipboardSyncSent = on
         Log.i(TAG, "clipboard sync on=$on")
-        sendControl(CONTROL_CLIPBOARD_SYNC, if (on) 1 else 0)
+        sendControl(CONTROL_CLIPBOARD_SYNC, if (on) 1 or CLIPBOARD_TAKES_PICTURES else 0)
     }
 
     /** Stops files the computer is sending, from this side. */
@@ -942,6 +958,13 @@ class StreamClient(
             }.array()
         }
         enqueue(Packet(TYPE_CONTROL, payload))
+    }
+
+    /** Sends one PNG or JPEG file; the host needs [clipboardPicturesOffered]. */
+    fun sendClipboardPicture(file: ByteArray) {
+        if (!connected || !clipboardPicturesOffered || !phoneClipboardPictureOk(file)) return
+        Log.i(TAG, "sending clipboard picture bytes=${file.size}")
+        enqueue(Packet(TYPE_CLIPBOARD_PICTURE, file))
     }
 
     private fun clipboardBytes(text: String): ByteArray? {
@@ -1413,6 +1436,15 @@ class StreamClient(
                         }
                     }
                 }
+                TYPE_CLIPBOARD_PICTURE -> {
+                    // Checked before anything decodes it: format, bytes and pixels.
+                    if (phoneClipboardPictureOk(packet.payload)) {
+                        Log.i(TAG, "host clipboard picture bytes=${packet.payload.size}")
+                        _clipboardPictures.tryEmit(
+                            HostPicture(packet.payload, synced = packet.flags and CLIPBOARD_FLAG_SYNC != 0),
+                        )
+                    }
+                }
                 TYPE_TRUST -> {
                     val core = deviceCore
                     if (core != null && !oneOff) {
@@ -1582,6 +1614,7 @@ class StreamClient(
         }
         _filesLimits.value = runCatching { phoneFilesLimits(payload) }.getOrNull()
         _clipboardSyncOffered.value = runCatching { phoneClipboardSyncOffered(payload) }.getOrDefault(false)
+        clipboardPicturesOffered = runCatching { phoneClipboardPicturesOffered(payload) }.getOrDefault(false)
         applyClipboardSync()
         val canReceive = runCatching { phoneSendFilesOffered(payload) }.getOrDefault(false)
         if (canReceive && fileReceiver != null && !receiveFilesSent) {
@@ -2207,6 +2240,7 @@ class StreamClient(
         connected = false
         _filesLimits.value = null
         _clipboardSyncOffered.value = false
+        clipboardPicturesOffered = false
         clipboardSyncSent = null
         receiveFilesSent = false
         // A transfer cannot survive the connection: drop the partial file.
@@ -2285,6 +2319,7 @@ class StreamClient(
         private const val TYPE_CAPABILITIES = 12
         private const val TYPE_AUDIO = 13
         private const val TYPE_CLIPBOARD = 14
+        private const val TYPE_CLIPBOARD_PICTURE = 51
         private const val TYPE_FILE_OFFER = 20
         private const val TYPE_FILE_DATA = 22
         private const val TYPE_FILE_REPLY = 21
@@ -2314,6 +2349,9 @@ class StreamClient(
         private const val CONTROL_RECEIVE_FILES = 32
         /** OYN1 header flag on a type 14 the host pushed for sync. */
         private const val CLIPBOARD_FLAG_SYNC = 0x01
+
+        /** In the value of controls 23 and 31: this phone takes pictures too. */
+        private const val CLIPBOARD_TAKES_PICTURES = 0x02
         private const val CLIPBOARD_LIMIT = 65_536
         private const val MAX_DATAGRAM_SIZE = 2_048
         private const val ACTION_MOVE = 0

@@ -511,8 +511,10 @@
 "What the computer copies is ready to paste here. What you copy here goes with one tap on Paste, because iOS asks before an app reads your clipboard." = "Lo que copia el ordenador queda listo para pegar aquí. Lo que copias aquí se envía con un toque en Pegar, porque iOS pregunta antes de que una app lea tu portapapeles.";
 "Off. Text moves only when you tap below." = "Desactivado. El texto solo se mueve cuando tocas abajo.";
 "Send to the computer" = "Enviar al ordenador";
-"Paste text to the computer's clipboard" = "Pegar texto en el portapapeles del ordenador";
+"Paste to the computer's clipboard" = "Pegar en el portapapeles del ordenador";
+"This computer takes only text from the clipboard." = "Este ordenador solo acepta texto del portapapeles.";
+"Couldn't send this picture." = "No se pudo enviar esta imagen.";
 "Copy the computer's clipboard here" = "Copiar aquí el portapapeles del ordenador";
 "Get from the computer" = "Obtener del ordenador";
-"Clipboard text moves only when you tap one of these, up to 64 KB at a time. iOS asks before any app reads your clipboard, so sending stays a tap." = "El texto del portapapeles solo se mueve cuando tocas uno de estos botones, hasta 64 KB cada vez. iOS pregunta antes de que una app lea tu portapapeles, así que enviar requiere un toque.";
+"The clipboard moves only when you tap one of these. iOS asks before any app reads your clipboard, so sending stays a tap." = "El portapapeles solo se mueve cuando tocas uno de estos botones. iOS pregunta antes de que una app lea tu portapapeles, así que enviar requiere un toque.";
 "Tap to click, tap with two fingers to right-click, drag to move the remote pointer. A mouse, trackpad or Apple Pencil works directly. Use Keyboard to type text." = "Toca para hacer clic, toca con dos dedos para el clic derecho y arrastra para mover el puntero remoto. Un ratón, un trackpad o el Apple Pencil funcionan directamente. Usa Teclado para escribir texto.";

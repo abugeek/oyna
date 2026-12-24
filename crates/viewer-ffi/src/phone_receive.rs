@@ -48,6 +48,23 @@ pub fn phone_clipboard_sync_offered(capabilities: Vec<u8>) -> bool {
         .is_some_and(oyna_viewer::HostFeatureVersion::is_usable)
 }
 
+/// Whether pictures travel on the clipboard with this host, not only text
+/// (`clipboardPictures`). Only then does the shell send one (type 51).
+#[uniffi::export]
+pub fn phone_clipboard_pictures_offered(capabilities: Vec<u8>) -> bool {
+    HostFeatures::parse(&capabilities)
+        .and_then(|features| features.clipboard_pictures)
+        .is_some_and(oyna_viewer::HostFeatureVersion::is_usable)
+}
+
+/// Whether these bytes are a clipboard picture the other side accepts: one PNG
+/// or JPEG file, within the size limits. The shell checks a picture both before
+/// it sends one and before it decodes one from the host.
+#[uniffi::export]
+pub fn phone_clipboard_picture_ok(picture: Vec<u8>) -> bool {
+    oyna_protocol::clipboard_picture_info(&picture).is_some()
+}
+
 /// Whether a host packet belongs to a transfer the host started.
 ///
 /// Types 20 (offer) and 22 (data) always do; type 24 (cancel) does when its
@@ -351,11 +368,14 @@ mod tests {
     #[test]
     fn capabilities_say_what_the_host_offers() {
         let paired =
-            br#"{"version":1,"clipboardSync":{"version":1},"sendFiles":{"version":1}}"#.to_vec();
+            br#"{"version":1,"clipboardSync":{"version":1},"clipboardPictures":{"version":1},"sendFiles":{"version":1}}"#.to_vec();
         assert!(phone_send_files_offered(paired.clone()));
+        assert!(phone_clipboard_pictures_offered(paired.clone()));
         assert!(phone_clipboard_sync_offered(paired));
         let visitor = br#"{"version":1,"clipboard":true}"#.to_vec();
         assert!(!phone_send_files_offered(visitor.clone()));
+        assert!(!phone_clipboard_pictures_offered(visitor.clone()));
         assert!(!phone_clipboard_sync_offered(visitor));
+        assert!(!phone_clipboard_picture_ok(b"words".to_vec()));
     }
 }

@@ -29,9 +29,12 @@ struct StreamCallbacks: Sendable {
     let onFilePacket: @MainActor @Sendable (UInt8, Data) -> Void
     /// What the host offers a paired device of its owner: automatic
     /// clipboard sync, and sending files to this phone.
-    let onOffers: @MainActor @Sendable (_ clipboardSync: Bool, _ sendFiles: Bool) -> Void
+    let onOffers: @MainActor @Sendable (_ clipboardSync: Bool, _ clipboardPictures: Bool, _ sendFiles: Bool) -> Void
     /// Text the computer copied while clipboard sync is on.
     let onClipboardSync: @MainActor @Sendable (String) -> Void
+    /// A picture from the computer's clipboard, one PNG or JPEG file. `synced`
+    /// is true when the computer sent it by itself.
+    let onClipboardPicture: @MainActor @Sendable (_ picture: Data, _ synced: Bool) -> Void
     /// A packet of files the computer sends to this phone (types 20 and 22,
     /// and 24 when the transfer is the host's).
     let onIncomingFilePacket: @MainActor @Sendable (UInt8, Data) -> Void

@@ -17,11 +17,13 @@
     <string name="clipboard_description">Portapapeles</string>
     <string name="display_description">Elegir qué pantalla mostrar</string>
     <string name="clipboard_title">Portapapeles</string>
-    <string name="clipboard_help">Envía lo que copiaste aquí al otro dispositivo o trae lo que se copió allí. El texto que traigas se copia aquí.</string>
+    <string name="clipboard_help">Envía lo que copiaste aquí al otro dispositivo o trae lo que se copió allí. Lo que traigas se copia aquí.</string>
     <string name="clipboard_send">Enviar desde aquí</string>
     <string name="clipboard_fetch">Traer de allí</string>
     <string name="clipboard_empty">El portapapeles está vacío</string>
     <string name="clipboard_sent">Enviado al otro dispositivo</string>
+    <string name="clipboard_only_text">El otro dispositivo solo acepta texto del portapapeles</string>
+    <string name="clipboard_picture_failed">No se pudo enviar esta imagen</string>
     <string name="clipboard_requested">Pidiendo el portapapeles al otro dispositivo…</string>
     <string name="clipboard_received">Copiado del otro dispositivo</string>
     <string name="display_title">Seleccionar pantalla</string>

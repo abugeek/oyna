@@ -513,8 +513,10 @@
 "What the computer copies is ready to paste here. What you copy here goes with one tap on Paste, because iOS asks before an app reads your clipboard." = "То, что скопировано на компьютере, можно сразу вставить здесь. То, что вы копируете здесь, отправляется одним нажатием «Вставить», потому что iOS спрашивает, прежде чем приложение прочитает буфер обмена.";
 "Off. Text moves only when you tap below." = "Выключено. Текст передаётся, только когда вы нажимаете кнопку ниже.";
 "Send to the computer" = "Отправить на компьютер";
-"Paste text to the computer's clipboard" = "Вставить текст в буфер обмена компьютера";
+"Paste to the computer's clipboard" = "Вставить в буфер обмена компьютера";
+"This computer takes only text from the clipboard." = "Этот компьютер принимает из буфера обмена только текст.";
+"Couldn't send this picture." = "Не удалось отправить эту картинку.";
 "Copy the computer's clipboard here" = "Скопировать сюда буфер обмена компьютера";
 "Get from the computer" = "Получить с компьютера";
-"Clipboard text moves only when you tap one of these, up to 64 KB at a time. iOS asks before any app reads your clipboard, so sending stays a tap." = "Текст из буфера обмена передаётся, только когда вы нажимаете одну из этих кнопок, до 64 КБ за раз. iOS спрашивает, прежде чем приложение прочитает буфер обмена, поэтому для отправки нужно нажатие.";
+"The clipboard moves only when you tap one of these. iOS asks before any app reads your clipboard, so sending stays a tap." = "Буфер обмена передаётся, только когда вы нажимаете одну из этих кнопок. iOS спрашивает, прежде чем приложение прочитает буфер обмена, поэтому для отправки нужно нажатие.";
 "Tap to click, tap with two fingers to right-click, drag to move the remote pointer. A mouse, trackpad or Apple Pencil works directly. Use Keyboard to type text." = "Коснитесь, чтобы нажать, коснитесь двумя пальцами для правой кнопки, ведите пальцем, чтобы двигать удалённый указатель. Мышь, трекпад и Apple Pencil работают напрямую. Текст вводите с помощью клавиатуры.";

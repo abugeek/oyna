@@ -116,8 +116,8 @@ struct CopiedHereChip: View {
         HStack(spacing: 10) {
             Image(systemName: "doc.on.clipboard").accessibilityHidden(true)
             Text("Send what you copied here?").font(.footnote)
-            PasteButton(payloadType: String.self) { strings in
-                session.pasteToHost(strings)
+            PasteButton(payloadType: PastedItem.self) { items in
+                session.pasteToHost(items)
             }
             .labelStyle(.titleOnly)
             .controlSize(.small)

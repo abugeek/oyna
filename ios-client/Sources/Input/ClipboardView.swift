@@ -18,8 +18,8 @@ struct ClipboardView: View {
                 }
             }
             Section("Send to the computer") {
-                PasteButton(payloadType: String.self, onPaste: session.pasteToHost)
-                    .accessibilityLabel("Paste text to the computer's clipboard")
+                PasteButton(payloadType: PastedItem.self) { items in session.pasteToHost(items) }
+                    .accessibilityLabel("Paste to the computer's clipboard")
             }
             Section {
                 Button("Copy the computer's clipboard here", systemImage: "arrow.down.doc", action: session.fetchClipboard)
@@ -34,7 +34,7 @@ struct ClipboardView: View {
                 Text("Get from the computer")
             } footer: {
                 if !(session.clipboardSyncOffered && syncOn) {
-                    Text("Clipboard text moves only when you tap one of these, up to 64 KB at a time. iOS asks before any app reads your clipboard, so sending stays a tap.")
+                    Text("The clipboard moves only when you tap one of these. iOS asks before any app reads your clipboard, so sending stays a tap.")
                 }
             }
             // This sheet covers the session's message row.
