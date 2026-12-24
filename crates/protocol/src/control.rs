@@ -51,6 +51,10 @@ pub const CONTROL_THUMBNAIL: u8 = 30;
 /// each time its own clipboard text changes, and the viewer sends its own
 /// changes as ordinary clipboard packets. Each side remembers the text it last
 /// exchanged, so a copy never bounces back.
+///
+/// A viewer that takes pictures as well adds
+/// [`crate::CLIPBOARD_TAKES_PICTURES`] to the value, here and in
+/// [`CONTROL_CLIPBOARD_READ`].
 pub const CONTROL_CLIPBOARD_SYNC: u8 = 31;
 /// Control command: this viewer can receive files from the host (`1`) or no
 /// longer can (`0`).

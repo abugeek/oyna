@@ -114,6 +114,9 @@ pub enum PacketType {
     DropShow = 49,
     /// Drop receiver: the person's answer to `dropShow` (type 50).
     DropShowReply = 50,
+    /// Either side: a picture on the clipboard, one PNG or JPEG file. Only to a
+    /// peer that said it takes them (see `clipboard_picture`).
+    ClipboardPicture = 51,
 }
 
 impl PacketType {
@@ -176,6 +179,7 @@ impl PacketType {
             Self::DropPreview => "dropPreview",
             Self::DropShow => "dropShow",
             Self::DropShowReply => "dropShowReply",
+            Self::ClipboardPicture => "clipboardPicture",
         }
     }
 
@@ -232,6 +236,7 @@ impl PacketType {
             48 => Some(Self::DropPreview),
             49 => Some(Self::DropShow),
             50 => Some(Self::DropShowReply),
+            51 => Some(Self::ClipboardPicture),
             _ => None,
         }
     }
@@ -323,6 +328,8 @@ pub const TYPE_DROP_PREVIEW: u8 = PacketType::DropPreview.wire_id();
 pub const TYPE_DROP_SHOW: u8 = PacketType::DropShow.wire_id();
 /// Drop receiver: the person's answer to `dropShow` (Task 29).
 pub const TYPE_DROP_SHOW_REPLY: u8 = PacketType::DropShowReply.wire_id();
+/// Either side: a picture on the clipboard.
+pub const TYPE_CLIPBOARD_PICTURE: u8 = PacketType::ClipboardPicture.wire_id();
 
 /// Decoded OYN1 header.
 ///
@@ -784,6 +791,7 @@ mod tests {
             (TYPE_DROP_PREVIEW, PacketType::DropPreview),
             (TYPE_DROP_SHOW, PacketType::DropShow),
             (TYPE_DROP_SHOW_REPLY, PacketType::DropShowReply),
+            (TYPE_CLIPBOARD_PICTURE, PacketType::ClipboardPicture),
         ];
         for (value, kind) in constants {
             assert_eq!(value, kind.wire_id(), "{kind:?}");

@@ -41,6 +41,7 @@
 
 #![allow(unsafe_code)] // The FFI boundary is the only unsafe code in this crate.
 
+mod clipboard_pictures;
 mod discovery;
 mod drop;
 mod drop_stage;
@@ -125,24 +126,25 @@ pub use prompts::{
     oyna_host_answer_prompt, oyna_host_set_prompt_callbacks,
 };
 pub use session::{
-    OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaClipboardCallback, OynaConnectRequest,
-    OynaCursorCapturedCallback, OynaFileProgress, OynaInfoCallback, OynaMediaPathStats,
-    OynaMetrics, OynaModeCallback, OynaNoticeCallback, OynaRumbleCallback, OynaSession,
-    OynaSessionCallbacks, OynaStateCallback, OynaStreamInfo, OynaVideoCallback, oyna_auto_relative,
-    oyna_session_activate, oyna_session_attach_pad, oyna_session_cancel_files,
-    oyna_session_cancel_pre_connect, oyna_session_clear_mode_pin, oyna_session_connect,
-    oyna_session_cursor_captured, oyna_session_detach_pad, oyna_session_disconnect,
-    oyna_session_display_at, oyna_session_display_count, oyna_session_file_detail,
-    oyna_session_file_progress, oyna_session_free, oyna_session_game_capability,
-    oyna_session_is_paused, oyna_session_is_preconnected, oyna_session_media_path_stats,
-    oyna_session_metrics, oyna_session_mode, oyna_session_pad_capability,
-    oyna_session_pointer_sensitivity, oyna_session_pre_connect, oyna_session_request_clipboard,
-    oyna_session_request_keyframe, oyna_session_select_display, oyna_session_send_clipboard,
-    oyna_session_send_files, oyna_session_send_key, oyna_session_send_pen,
-    oyna_session_send_pointer, oyna_session_send_relative, oyna_session_send_touch,
-    oyna_session_set_audio, oyna_session_set_bitrate, oyna_session_set_mode,
-    oyna_session_set_paused, oyna_session_set_pointer_sensitivity, oyna_session_state,
-    oyna_session_trigger_tcp_fallback, oyna_session_update_pad, oyna_session_update_pad_raw,
+    OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaClipboardCallback,
+    OynaClipboardPictureCallback, OynaConnectRequest, OynaCursorCapturedCallback, OynaFileProgress,
+    OynaInfoCallback, OynaMediaPathStats, OynaMetrics, OynaModeCallback, OynaNoticeCallback,
+    OynaRumbleCallback, OynaSession, OynaSessionCallbacks, OynaStateCallback, OynaStreamInfo,
+    OynaVideoCallback, oyna_auto_relative, oyna_session_activate, oyna_session_attach_pad,
+    oyna_session_cancel_files, oyna_session_cancel_pre_connect, oyna_session_clear_mode_pin,
+    oyna_session_connect, oyna_session_cursor_captured, oyna_session_detach_pad,
+    oyna_session_disconnect, oyna_session_display_at, oyna_session_display_count,
+    oyna_session_file_detail, oyna_session_file_progress, oyna_session_free,
+    oyna_session_game_capability, oyna_session_is_paused, oyna_session_is_preconnected,
+    oyna_session_media_path_stats, oyna_session_metrics, oyna_session_mode,
+    oyna_session_pad_capability, oyna_session_pointer_sensitivity, oyna_session_pre_connect,
+    oyna_session_request_clipboard, oyna_session_request_keyframe, oyna_session_select_display,
+    oyna_session_send_clipboard, oyna_session_send_clipboard_picture, oyna_session_send_files,
+    oyna_session_send_key, oyna_session_send_pen, oyna_session_send_pointer,
+    oyna_session_send_relative, oyna_session_send_touch, oyna_session_set_audio,
+    oyna_session_set_bitrate, oyna_session_set_mode, oyna_session_set_paused,
+    oyna_session_set_pointer_sensitivity, oyna_session_state, oyna_session_trigger_tcp_fallback,
+    oyna_session_update_pad, oyna_session_update_pad_raw,
 };
 pub use thumbnail::{OYNA_THUMBNAIL_MAX_SIDE, nv12_to_bgra, oyna_thumbnail_fetch};
 

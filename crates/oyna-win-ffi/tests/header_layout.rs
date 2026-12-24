@@ -301,7 +301,7 @@ fn file_progress_matches_the_header() {
 
 #[test]
 fn session_callbacks_match_the_header() {
-    assert_eq!(size_of::<OynaSessionCallbacks>(), 80);
+    assert_eq!(size_of::<OynaSessionCallbacks>(), 88);
     assert_eq!(align_of::<OynaSessionCallbacks>(), 8);
     assert_eq!(offset_of!(OynaSessionCallbacks, on_state), 0);
     assert_eq!(offset_of!(OynaSessionCallbacks, on_info), 8);
@@ -312,7 +312,8 @@ fn session_callbacks_match_the_header() {
     assert_eq!(offset_of!(OynaSessionCallbacks, on_rumble), 48);
     assert_eq!(offset_of!(OynaSessionCallbacks, on_mode), 56);
     assert_eq!(offset_of!(OynaSessionCallbacks, on_cursor_captured), 64);
-    assert_eq!(offset_of!(OynaSessionCallbacks, user_data), 72);
+    assert_eq!(offset_of!(OynaSessionCallbacks, on_clipboard_picture), 72);
+    assert_eq!(offset_of!(OynaSessionCallbacks, user_data), 80);
 }
 
 #[test]

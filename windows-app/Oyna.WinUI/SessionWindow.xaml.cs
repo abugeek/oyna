@@ -277,6 +277,7 @@ public sealed partial class SessionWindow : Window
                 OnVideo = (delegate* unmanaged[Cdecl]<void*, AccessUnit*, void>)&OnVideo,
                 OnAudio = (delegate* unmanaged[Cdecl]<void*, AudioPacket*, void>)&OnAudio,
                 OnClipboard = (delegate* unmanaged[Cdecl]<void*, byte*, void>)&OnClipboard,
+                OnClipboardPicture = (delegate* unmanaged[Cdecl]<void*, void>)&OnClipboardPicture,
                 OnNotice = (delegate* unmanaged[Cdecl]<void*, byte*, void>)&OnNotice,
                 OnRumble = (delegate* unmanaged[Cdecl]<void*, byte, ushort, ushort, void>)&OnRumble,
                 OnMode = (delegate* unmanaged[Cdecl]<void*, int, int, void>)&OnMode,
@@ -1919,8 +1920,8 @@ public sealed partial class SessionWindow : Window
         }
     }
 
-    /// Sends this PC's clipboard text to My Device when the person comes back
-    /// to the session, unless it is what the two already share.
+    /// Sends what this PC's clipboard holds, text or a picture, to My Device
+    /// when the person comes back to the session, unless the two share it already.
     private async Task PushLocalClipboardAsync()
     {
         if (!_isStreaming || _session == IntPtr.Zero)
@@ -1932,6 +1933,13 @@ public sealed partial class SessionWindow : Window
             var view = Clipboard.GetContent();
             if (!view.Contains(StandardDataFormats.Text))
             {
+                // Read and sent by the library, which knows a picture it has
+                // sent or received already. Not available: only text over there.
+                if (view.AvailableFormats.Any(format => format is "Bitmap" or "PNG" or "DeviceIndependentBitmap") &&
+                    Native.oyna_session_send_clipboard_picture(_session) == Native.Ok)
+                {
+                    _lastClipboardText = null;
+                }
                 return;
             }
             var text = await view.GetTextAsync();
@@ -1953,7 +1961,8 @@ public sealed partial class SessionWindow : Window
 
     private void ShowClipboard(string text)
     {
-        if (text == _lastClipboardText)
+        // Empty means nothing to paste over there; keep what is here.
+        if (text.Length == 0 || text == _lastClipboardText)
         {
             return;
         }
@@ -2558,6 +2567,18 @@ public sealed partial class SessionWindow : Window
         }
         var copy = text is null ? string.Empty : Marshal.PtrToStringUTF8((IntPtr)text) ?? string.Empty;
         window.Post(() => window.ShowClipboard(copy));
+    }
+
+    /// <summary>The library put the other device's picture on this PC's clipboard.</summary>
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void OnClipboardPicture(void* userData)
+    {
+        var window = WindowFor(userData);
+        window?.Post(() =>
+        {
+            window._lastClipboardText = null;
+            window.ShowContinuityToast(Strings.Get("session.clipboard_synced"));
+        });
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

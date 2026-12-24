@@ -598,6 +598,7 @@ mod windows_e2e {
             on_mode: None,
             on_rumble: None,
             on_cursor_captured: None,
+            on_clipboard_picture: None,
             user_data: harness_ptr,
         };
         let mut connect_err = 0i32;

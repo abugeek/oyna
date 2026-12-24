@@ -10,9 +10,9 @@ use oyna_protocol::{
     CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME, CONTROL_SELECT_DISPLAY,
     CONTROL_SET_BITRATE, CONTROL_SET_FPS, ControlEvent, FeedbackEvent, GamepadEvent, InputBatch,
     KeyEvent, MouseEvent, NackEvent, PacketType, StreamClose, StreamOpen, TYPE_APPROVAL,
-    TYPE_CLIPBOARD, TYPE_CONTROL, TYPE_FEEDBACK, TYPE_FILE_CANCEL, TYPE_FILE_DATA, TYPE_FILE_OFFER,
-    TYPE_GAMEPAD, TYPE_INPUT_SEQ, TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_NAME_UPDATE, TYPE_PING,
-    TYPE_TIER_UPGRADE_ACCEPT, TYPE_TIER_UPGRADE_REQUEST, TYPE_TRUST,
+    TYPE_CLIPBOARD, TYPE_CLIPBOARD_PICTURE, TYPE_CONTROL, TYPE_FEEDBACK, TYPE_FILE_CANCEL,
+    TYPE_FILE_DATA, TYPE_FILE_OFFER, TYPE_GAMEPAD, TYPE_INPUT_SEQ, TYPE_KEY, TYPE_MOUSE, TYPE_NACK,
+    TYPE_NAME_UPDATE, TYPE_PING, TYPE_TIER_UPGRADE_ACCEPT, TYPE_TIER_UPGRADE_REQUEST, TYPE_TRUST,
 };
 use oyna_transport::{NackRequest, ReceiverReport, ThreadedSender};
 use tokio::sync::mpsc;
@@ -345,9 +345,12 @@ pub(super) async fn handle_packet(
                     oyna_protocol::CONTROL_CLIPBOARD_SYNC => {
                         let on = event.value != 0;
                         tracing::info!(%peer, on, "viewer set clipboard sync");
-                        if let Some(text) =
-                            extras.set_clipboard_sync(on, *access, backends.clipboard.as_ref())
-                        {
+                        if let Some(text) = extras.set_clipboard_sync(
+                            event.value,
+                            *access,
+                            &backends.clipboard,
+                            packet_tx,
+                        ) {
                             let packet = protocol::clipboard_packet_with_flags(
                                 &text,
                                 protocol::CLIPBOARD_FLAG_SYNC,
@@ -363,11 +366,15 @@ pub(super) async fn handle_packet(
                         extras.set_viewer_receives_files(on);
                     }
                     CONTROL_CLIPBOARD_READ if access.allows(HostAction::ClipboardRead, now) => {
-                        let text = backends.clipboard.read_text().unwrap_or_default();
-                        tracing::info!(bytes = text.len(), "clipboard read");
-                        if let Err(error) = packet_tx.send(protocol::clipboard_packet(&text)).await
+                        if let Some(text) =
+                            extras.read_clipboard(event.value, &backends.clipboard, packet_tx)
                         {
-                            tracing::debug!(?error, "packet_tx.send failed");
+                            tracing::info!(bytes = text.len(), "clipboard read");
+                            if let Err(error) =
+                                packet_tx.send(protocol::clipboard_packet(&text)).await
+                            {
+                                tracing::debug!(?error, "packet_tx.send failed");
+                            }
                         }
                     }
                     // Plan 16: until MD3 sends a dedicated focus message,
@@ -758,6 +765,11 @@ pub(super) async fn handle_packet(
                 Err(error) => {
                     tracing::warn!(%error, "clipboard payload is not UTF-8");
                 }
+            }
+        }
+        TYPE_CLIPBOARD_PICTURE if access.allows(HostAction::ClipboardWrite, Instant::now()) => {
+            if !extras.write_clipboard_picture(payload, &backends.clipboard, packet_tx) {
+                tracing::warn!(%peer, "ignoring a clipboard picture this host does not take");
             }
         }
         TYPE_PING => {

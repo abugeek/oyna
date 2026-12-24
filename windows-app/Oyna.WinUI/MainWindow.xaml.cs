@@ -440,7 +440,10 @@ public sealed partial class MainWindow : Window
 
     private void HostRow_GotFocus(object sender, RoutedEventArgs e)
     {
-        if (sender is SelectorItem row && row.Content is DeviceCard host)
+        // Only when a person moves to it with the keyboard. Focus also lands here
+        // by itself when a window or dialog closes, and warming up then shows
+        // "is watching" on the other device for no reason.
+        if (sender is SelectorItem { FocusState: FocusState.Keyboard } row && row.Content is DeviceCard host)
         {
             TryPreconnect(host);
         }

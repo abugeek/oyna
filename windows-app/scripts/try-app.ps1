@@ -271,6 +271,11 @@ function Show-Screen($one, $two) {
     Invoke-Button $two 'DisconnectButton'
 }
 
+# A pointer that rests on a card warms up a connection to it. Both copies share
+# this desktop, so keep it out of the way.
+$screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+[System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new($screen.Right - 1, $screen.Bottom - 1)
+
 $copies = [ordered]@{}
 try {
     foreach ($name in 'one', 'two') {

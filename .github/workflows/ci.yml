@@ -55,6 +55,10 @@ jobs:
         run: cargo clippy -p oyna-win-ffi --all-targets -- -D warnings
       - name: Tests
         run: cargo test -p oyna-win-ffi -p oyna-drop
+      # The one test that replaces what is on the clipboard; nobody uses this
+      # machine's.
+      - name: Pictures on the real clipboard
+        run: cargo test -p oyna-windows-host --lib clipboard_picture -- --include-ignored
 
   # Builds the app the way a release does, opens it on a real Windows desktop,
   # and keeps the result to download and try on a PC.

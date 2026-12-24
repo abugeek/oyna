@@ -31,6 +31,7 @@ use oyna_viewer::{
 };
 use tokio::runtime::Runtime;
 
+use crate::clipboard_pictures::{self, SharedPictures};
 use crate::identity::OynaIdentity;
 use crate::strings::{c_string, fail, fail_message, read_string};
 use crate::{
@@ -409,6 +410,10 @@ pub type OynaModeCallback =
 pub type OynaCursorCapturedCallback =
     Option<unsafe extern "C" fn(user_data: *mut c_void, captured: i32)>;
 
+/// A picture from the host is on this PC's clipboard now, ready to paste.
+/// Called from a thread of the DLL's own.
+pub type OynaClipboardPictureCallback = Option<unsafe extern "C" fn(user_data: *mut c_void)>;
+
 /// The callbacks a session reports through. `on_state` is required; the rest
 /// may be null. `user_data` is passed back untouched.
 #[repr(C)]
@@ -432,6 +437,8 @@ pub struct OynaSessionCallbacks {
     pub on_mode: OynaModeCallback,
     /// Optional: the host's cursor was captured or released (plan 07 M6).
     pub on_cursor_captured: OynaCursorCapturedCallback,
+    /// Optional: the host's picture was put on this PC's clipboard (ABI 20).
+    pub on_clipboard_picture: OynaClipboardPictureCallback,
     /// Passed back to every callback.
     pub user_data: *mut c_void,
 }
@@ -462,6 +469,7 @@ struct SessionEvents {
     on_rumble: OynaRumbleCallback,
     on_mode: OynaModeCallback,
     on_cursor_captured: OynaCursorCapturedCallback,
+    on_clipboard_picture: OynaClipboardPictureCallback,
     /// The C# pointer as an integer: keeps the shared state thread-safe, and
     /// it is turned back into a pointer only inside the callback.
     user_data: usize,
@@ -485,7 +493,7 @@ impl Drop for InFlight<'_> {
     }
 }
 
-struct SessionInner {
+pub(crate) struct SessionInner {
     state: AtomicI32,
     /// Set by disconnect/free; suppresses callbacks that have not started yet.
     cancelled: AtomicBool,
@@ -504,6 +512,8 @@ struct SessionInner {
     files: Mutex<Option<FileTransfer>>,
     /// The finished transfer's human-readable outcome, for the status line.
     file_detail: Mutex<Option<CString>>,
+    /// Pictures between this PC's clipboard and the host's.
+    pub(crate) pictures: SharedPictures,
     events: SessionEvents,
 }
 
@@ -512,7 +522,7 @@ impl SessionInner {
         self.cancelled.load(Ordering::Acquire)
     }
 
-    fn lock_handle(&self) -> MutexGuard<'_, Option<SessionHandle>> {
+    pub(crate) fn lock_handle(&self) -> MutexGuard<'_, Option<SessionHandle>> {
         self.handle.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -572,6 +582,19 @@ impl SessionInner {
         CALLBACK_DEPTH.with(|depth| depth.set(depth.get() + 1));
         invoke(self.user_data());
         CALLBACK_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+
+    /// Tells the shell that the host's picture is on this PC's clipboard.
+    pub(crate) fn clipboard_picture_arrived(&self) {
+        if self.is_cancelled() {
+            return;
+        }
+        if let Some(callback) = self.events.on_clipboard_picture {
+            self.call(|user_data| {
+                // SAFETY: validated non-null; the caller owns `user_data`.
+                unsafe { callback(user_data) };
+            });
+        }
     }
 
     /// Stops every later callback and waits for the running ones, so the
@@ -699,6 +722,17 @@ impl SessionSink for FfiSink {
                 unsafe { callback(user_data, text.as_ptr()) };
             });
         }
+    }
+
+    fn takes_clipboard_pictures(&self) -> bool {
+        self.inner.pictures.wanted()
+    }
+
+    fn on_clipboard_picture(&self, picture: &[u8], _sync: bool) {
+        if self.inner.is_cancelled() {
+            return;
+        }
+        clipboard_pictures::receive(&self.inner, picture.to_vec());
     }
 
     fn on_rumble(&self, pad: u8, low: u16, high: u16) {
@@ -863,6 +897,7 @@ pub unsafe extern "C" fn oyna_session_connect(
         info: Mutex::new(None),
         files: Mutex::new(None),
         file_detail: Mutex::new(None),
+        pictures: SharedPictures::default(),
         events: SessionEvents {
             on_state: callbacks.on_state,
             on_info: callbacks.on_info,
@@ -873,6 +908,7 @@ pub unsafe extern "C" fn oyna_session_connect(
             on_rumble: callbacks.on_rumble,
             on_mode: callbacks.on_mode,
             on_cursor_captured: callbacks.on_cursor_captured,
+            on_clipboard_picture: callbacks.on_clipboard_picture,
             user_data: callbacks.user_data.addr(),
         },
     });
@@ -1881,7 +1917,49 @@ pub unsafe extern "C" fn oyna_session_send_clipboard(
     }
 }
 
-/// Ask the host to send its clipboard; the text arrives through `on_clipboard`.
+/// Replace the host's clipboard with the picture on this PC's clipboard.
+///
+/// Returns right away; the picture is read, and made smaller if it must be, on
+/// a thread of the DLL's own. Nothing happens when the clipboard holds no
+/// picture, still holds the one that was exchanged last, or the host takes only
+/// text ([`OYNA_ERROR_NOT_AVAILABLE`] then).
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_send_clipboard_picture(session: *mut OynaSession) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_send_clipboard_picture: session is required",
+        );
+    };
+    let offered = session
+        .inner
+        .lock_handle()
+        .as_ref()
+        .map(SessionHandle::clipboard_pictures_offered);
+    match offered {
+        None => fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        ),
+        Some(false) => fail_message(
+            OYNA_ERROR_NOT_AVAILABLE,
+            "the host's clipboard takes only text",
+        ),
+        Some(true) => {
+            clipboard_pictures::send(&session.inner);
+            OYNA_OK
+        }
+    }
+}
+
+/// Ask the host to send its clipboard. Text arrives through `on_clipboard`; a
+/// picture goes straight to this PC's clipboard, then `on_clipboard_picture`.
+/// A picture this PC already has does not come again.
 ///
 /// # Safety
 ///
@@ -1902,7 +1980,8 @@ pub unsafe extern "C" fn oyna_session_request_clipboard(session: *mut OynaSessio
             "the session has not finished connecting",
         );
     };
-    handle.request_clipboard();
+    session.inner.pictures.want();
+    handle.refresh_clipboard();
     OYNA_OK
 }
 
@@ -2785,6 +2864,7 @@ mod tests {
             info: Mutex::new(None),
             files: Mutex::new(None),
             file_detail: Mutex::new(None),
+            pictures: SharedPictures::default(),
             events: SessionEvents {
                 on_state: None,
                 on_info: None,
@@ -2795,6 +2875,7 @@ mod tests {
                 on_rumble: None,
                 on_mode: None,
                 on_cursor_captured,
+                on_clipboard_picture: None,
                 user_data: 0,
             },
         }

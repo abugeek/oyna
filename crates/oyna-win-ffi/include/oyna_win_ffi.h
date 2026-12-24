@@ -280,6 +280,9 @@ typedef void (*OynaModeCallback)(void *user_data, int32_t mode, int32_t source);
  * Called from a viewer thread, and only when the state changes. */
 typedef void (*OynaCursorCapturedCallback)(void *user_data, int32_t captured);
 
+/* A picture from the host is on this PC's clipboard now, ready to paste. */
+typedef void (*OynaClipboardPictureCallback)(void *user_data);
+
 typedef struct OynaSessionCallbacks {
     OynaStateCallback on_state; /* required */
     OynaInfoCallback on_info;
@@ -290,6 +293,7 @@ typedef struct OynaSessionCallbacks {
     OynaRumbleCallback on_rumble;                  /* optional */
     OynaModeCallback on_mode;                      /* optional */
     OynaCursorCapturedCallback on_cursor_captured; /* optional, ABI 12 */
+    OynaClipboardPictureCallback on_clipboard_picture; /* optional, ABI 20 */
     void *user_data;
 } OynaSessionCallbacks;
 
@@ -327,6 +331,12 @@ int32_t oyna_session_send_pointer(void *session, uint16_t x, uint16_t y,
 int32_t oyna_session_send_key(void *session, int32_t down, uint32_t keysym);
 
 int32_t oyna_session_send_clipboard(void *session, const char *text);
+/* ABI 20: send the picture on this PC's clipboard, if it holds a new one.
+ * Returns at once and works on a thread of its own.
+ * OYNA_ERROR_NOT_AVAILABLE: the host takes only text. */
+int32_t oyna_session_send_clipboard_picture(void *session);
+/* Text arrives through on_clipboard. Since ABI 20 a picture is put on this
+ * PC's clipboard and then on_clipboard_picture runs. */
 int32_t oyna_session_request_clipboard(void *session);
 
 /* File drop (plan 06). One transfer per session. `paths` is an array of
