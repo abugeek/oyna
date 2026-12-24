@@ -1,11 +1,14 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-  Opens the built app on this desktop, walks through it and takes pictures.
+  Opens the built app twice on this desktop, as two PCs, and tries it.
 
 .DESCRIPTION
-  Uses data folders of its own, so an installed Oyna and its pairings stay as
-  they are. Fails when the app closes by itself or a page does not appear.
+  Walks through the welcome and every page, adds one copy to the other, sends
+  files with Drop, shows a screen, and takes pictures on the way. The copies
+  have data folders of their own, so an installed Oyna and its pairings stay as
+  they are; the files that are sent do land in Downloads\Oyna. Fails when the app
+  closes by itself or something does not appear.
 
 .EXAMPLE
   pwsh -File windows-app\scripts\try-app.ps1 -App windows-app\artifacts\publish\Oyna.exe -Out try-app
@@ -97,21 +100,208 @@ function Complete-Welcome($process, [string]$name) {
     Get-Element $process 'DevicesNav' 30 | Out-Null
 }
 
-$processes = @()
-try {
-    $one = Start-Oyna 'one' 5913
-    $processes += $one
-    Complete-Welcome $one 'one'
+# What the app shows now, as text: the pictures are for people.
+function Write-Shown($process, [string]$name) {
+    Write-Host "--- $name shows:"
+    $byProcess = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id)
+    foreach ($element in [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+            [System.Windows.Automation.TreeScope]::Children, $byProcess)) {
+        foreach ($part in $element.FindAll([System.Windows.Automation.TreeScope]::Subtree,
+                [System.Windows.Automation.Automation]::ControlViewCondition)) {
+            $now = $part.Current
+            if ($now.Name -or $now.AutomationId) {
+                $state = if ($now.IsEnabled) { '' } else { ' (off)' }
+                Write-Host ('  {0} [{1}] {2}{3}' -f $now.ControlType.ProgrammaticName.Replace('ControlType.', ''),
+                    $now.AutomationId, $now.Name, $state)
+            }
+        }
+    }
+}
+
+function Find-Named($process, [string]$name, [int]$seconds = 10) {
+    $condition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id),
+        [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::NameProperty, $name))
+    $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
+    do {
+        $found = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
+            [System.Windows.Automation.TreeScope]::Descendants, $condition)
+        if ($found) { return $found }
+        Start-Sleep -Milliseconds 300
+    } while ([DateTime]::UtcNow -lt $deadline)
+    Save-Screen 'missing-name'
+    throw "'$name' did not appear"
+}
+
+function Invoke-Element($element) {
+    $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Start-Sleep -Milliseconds 700
+}
+
+function Find-Card($process, [string]$grid, [int]$seconds) {
+    $isItem = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::ListItem)
+    $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
+    do {
+        $list = Find-Element $process $grid 1
+        $card = if ($list) { $list.FindFirst([System.Windows.Automation.TreeScope]::Children, $isItem) }
+        if ($card) { return $card }
+        Start-Sleep -Milliseconds 300
+    } while ([DateTime]::UtcNow -lt $deadline)
+    return $null
+}
+
+# The menu behind the three dots of the only card.
+function Invoke-CardMenu($process, [string]$item) {
+    $card = Find-Card $process 'YoursGrid' 10
+    if (-not $card) { throw 'the card is gone' }
+    $isButton = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Button)
+    Invoke-Element ($card.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $isButton))
+    Save-Screen 'card-menu'
+    Invoke-Element (Find-Named $process $item)
+}
+
+# Types into the system's own window for choosing files.
+function Select-Files([string[]]$paths) {
+    Start-Sleep -Seconds 3
+    Save-Screen 'choose-files'
+    $names = ($paths | ForEach-Object { "`"$_`"" }) -join ' '
+    [System.Windows.Forms.SendKeys]::SendWait(($names -replace '([+^%~(){}\[\]])', '{$1}'))
+    Start-Sleep -Milliseconds 500
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+}
+
+function Wait-Text($process, [string]$id, [string]$like, [int]$seconds) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
+    $last = ''
+    do {
+        $element = Find-Element $process $id 1
+        $now = if ($element) { $element.Current.Name } else { '' }
+        if ($now -ne $last) { Write-Host "  $id says: $now"; $last = $now }
+        if ($now -like $like) { return }
+        Start-Sleep -Milliseconds 150
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "'$id' never said '$like'; the last was '$last'"
+}
+
+# One adds the other. Both people compare the code and say it is their own.
+function Add-Device($one, $two) {
+    Select-Place $two 'ThisPcNav'
+    (Get-Element $two 'ShareToggle').GetCurrentPattern(
+        [System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+    Start-Sleep -Seconds 3
+    Select-Place $two 'DevicesNav'
+    Invoke-Button $two 'AddDeviceButton'
+    Save-Screen 'two-add-device'
+    $card = Find-Card $one 'NearbyGrid' 40
+    if (-not $card) { throw 'the other copy was not found nearby' }
+    Write-Host "found nearby: $($card.Current.Name)"
+    Invoke-Element $card
     Start-Sleep -Seconds 2
-    Save-Screen 'one-devices'
+    Save-Screen 'pairing'
+    foreach ($try in 1..12) {
+        if ((Find-Card $one 'YoursGrid' 1) -and (Find-Card $two 'YoursGrid' 1)) { break }
+        foreach ($side in $one, $two) {
+            $yes = Find-Element $side 'PrimaryButton' 1
+            if ($yes -and $yes.Current.IsEnabled) {
+                Write-Host "  pressing: $($yes.Current.Name)"
+                Invoke-Element $yes
+            }
+        }
+    }
+    foreach ($side in $one, $two) {
+        $card = Find-Card $side 'YoursGrid' 15
+        if (-not $card) { throw 'the added device has no card' }
+        Write-Host "My Devices has: $($card.Current.Name)"
+    }
+    Save-Screen 'added'
+}
+
+function Send-Files($one, $two) {
+    $folder = Join-Path $Out 'to-send'
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    $stamp = [DateTime]::UtcNow.ToString('HHmmss')
+    $photo = Join-Path $folder "Photo-$stamp.png"
+    $bitmap = [System.Drawing.Bitmap]::new(900, 1200)
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $graphics.Clear([System.Drawing.Color]::OrangeRed)
+    $graphics.FillEllipse([System.Drawing.Brushes]::Gold, 200, 300, 500, 500)
+    $graphics.Dispose()
+    $bitmap.Save($photo)
+    $bitmap.Dispose()
+    $notes = Join-Path $folder "Notes-$stamp.txt"
+    Set-Content -LiteralPath $notes -Value 'Salom'
+
+    Invoke-CardMenu $one 'Send files…'
+    Select-Files $photo, $notes
+    Wait-Text $one 'DropTitle' 'Push it up to send' 30
+    Start-Sleep -Milliseconds 800
+    Save-Screen 'drop-together'
+    Write-Shown $one 'one'
+    Invoke-Button $one 'DropSend'
+    Save-Screen 'drop-flying'
+    Wait-Text $two 'DropTitle' 'Saved to Downloads' 20
+    Save-Screen 'drop-saved'
+    foreach ($file in $photo, $notes) {
+        $there = Join-Path $HOME "Downloads\Oyna\$(Split-Path -Leaf $file)"
+        if ((Get-FileHash -LiteralPath $there).Hash -ne (Get-FileHash -LiteralPath $file).Hash) {
+            throw "$there is not the file that was sent"
+        }
+        Remove-Item -LiteralPath $there
+    }
+    Write-Host 'both files arrived whole'
+    Start-Sleep -Seconds 4
+}
+
+function Show-Screen($one, $two) {
+    Invoke-CardMenu $one 'Show my screen here'
+    Wait-Text $two 'DropTitle' '*wants to show you its screen' 30
+    Save-Screen 'show-asks'
+    Invoke-Button $two 'DropAccept'
+    Get-Element $two 'DisconnectButton' 30 | Out-Null
+    Start-Sleep -Seconds 6
+    Save-Screen 'show-opened'
+    Write-Host 'the screen opened there'
+    Invoke-Button $two 'DisconnectButton'
+}
+
+$copies = [ordered]@{}
+try {
+    foreach ($name in 'one', 'two') {
+        $copies[$name] = Start-Oyna $name (5913 + $copies.Count)
+        Complete-Welcome $copies[$name] $name
+        Start-Sleep -Seconds 2
+        Save-Screen "$name-devices"
+    }
+    $one, $two = $copies['one'], $copies['two']
     Select-Place $one 'ThisPcNav'
     Save-Screen 'one-this-pc'
     Select-Place $one 'SettingsNav'
     Save-Screen 'one-settings'
     Select-Place $one 'DevicesNav'
     Write-Host 'every page opened'
+    Add-Device $one $two
+    Send-Files $one $two
+    Show-Screen $one $two
+} catch {
+    Save-Screen 'stopped-here'
+    foreach ($name in $copies.Keys) {
+        if (-not $copies[$name].HasExited) { Write-Shown $copies[$name] $name }
+        $logs = Join-Path $Out "data-$name\logs"
+        Get-ChildItem -LiteralPath $logs -File -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "--- $name, $($_.Name):"
+            Get-Content -LiteralPath $_.FullName -Tail 60 | Write-Host
+        }
+    }
+    throw
 } finally {
-    foreach ($process in $processes) {
+    foreach ($process in $copies.Values) {
         if (-not $process.HasExited) { $process.Kill() }
     }
 }

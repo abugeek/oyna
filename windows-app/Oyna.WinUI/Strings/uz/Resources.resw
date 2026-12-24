@@ -1364,4 +1364,136 @@
   <data name="devices.remove_named" xml:space="preserve">
     <value>{0} ni olib tashlash</value>
   </data>
+  <data name="drop.let_go" xml:space="preserve">
+    <value>Yuborish uchun qoʻyib yuboring</value>
+  </data>
+  <data name="drop.push" xml:space="preserve">
+    <value>Yuborish uchun tepaga suring</value>
+  </data>
+  <data name="drop.to" xml:space="preserve">
+    <value>Qabul qiluvchi: {0}</value>
+  </data>
+  <data name="drop.from" xml:space="preserve">
+    <value>Yuboruvchi: {0}</value>
+  </data>
+  <data name="drop.send_to" xml:space="preserve">
+    <value>{0} qurilmasiga yuborish</value>
+  </data>
+  <data name="drop.another" xml:space="preserve">
+    <value>Boshqa qurilma</value>
+  </data>
+  <data name="drop.looking" xml:space="preserve">
+    <value>{0} qidirilmoqda…</value>
+  </data>
+  <data name="drop.looking_any" xml:space="preserve">
+    <value>Qurilmalaringiz qidirilmoqda…</value>
+  </data>
+  <data name="drop.open_any" xml:space="preserve">
+    <value>Boshqa qurilmangizda Oynani oching</value>
+  </data>
+  <data name="drop.bring_close" xml:space="preserve">
+    <value>Qurilmalaringizni bir-biriga yaqinlashtiring</value>
+  </data>
+  <data name="drop.or_choose" xml:space="preserve">
+    <value>Yoki quyidan birini tanlang.</value>
+  </data>
+  <data name="drop.choose_device" xml:space="preserve">
+    <value>Qurilmani tanlang</value>
+  </data>
+  <data name="drop.open_there" xml:space="preserve">
+    <value>{0} qurilmasida Oynani oching</value>
+  </data>
+  <data name="drop.sending" xml:space="preserve">
+    <value>Yuborilmoqda…</value>
+  </data>
+  <data name="drop.saved_on" xml:space="preserve">
+    <value>{0} qurilmasida saqlandi</value>
+  </data>
+  <data name="drop.accept" xml:space="preserve">
+    <value>Qabul qilish</value>
+  </data>
+  <data name="drop.decline" xml:space="preserve">
+    <value>Rad etish</value>
+  </data>
+  <data name="drop.wants_one" xml:space="preserve">
+    <value>{0} sizga fayl yubormoqchi</value>
+  </data>
+  <data name="drop.wants_many" xml:space="preserve">
+    <value>{0} sizga {1} ta fayl yubormoqchi</value>
+  </data>
+  <data name="drop.risky" xml:space="preserve">
+    <value>U dastur ishga tushirishi mumkin. Faqat kutgan boʻlsangiz qabul qiling.</value>
+  </data>
+  <data name="drop.not_arrived" xml:space="preserve">
+    <value>Yetib bormadi</value>
+  </data>
+  <data name="drop.again" xml:space="preserve">
+    <value>{0} bilan qayta ulanilmoqda…</value>
+  </data>
+  <data name="drop.said_no" xml:space="preserve">
+    <value>{0} rad etdi</value>
+  </data>
+  <data name="drop.not_allowed" xml:space="preserve">
+    <value>{0} bu qurilmadan fayl qabul qilmaydi</value>
+  </data>
+  <data name="drop.busy" xml:space="preserve">
+    <value>{0} boshqa fayl bilan band</value>
+  </data>
+  <data name="drop.busy_detail" xml:space="preserve">
+    <value>Birozdan keyin qayta urinib koʻring.</value>
+  </data>
+  <data name="drop.too_large" xml:space="preserve">
+    <value>Bu {0} uchun juda katta</value>
+  </data>
+  <data name="drop.no_space" xml:space="preserve">
+    <value>{0} qurilmasida joy qolmagan</value>
+  </data>
+  <data name="drop.done" xml:space="preserve">
+    <value>Tayyor</value>
+  </data>
+  <data name="drop.ready" xml:space="preserve">
+    <value>Fayl qabul qilishga tayyor</value>
+  </data>
+  <data name="drop.receiving" xml:space="preserve">
+    <value>Qabul qilish</value>
+  </data>
+  <data name="drop.receiving_known" xml:space="preserve">
+    <value>Mening qurilmalarim va saqlanganlar</value>
+  </data>
+  <data name="drop.receiving_off" xml:space="preserve">
+    <value>Oʻchiq</value>
+  </data>
+  <data name="drop.saved_downloads" xml:space="preserve">
+    <value>Yuklanmalarga saqlandi</value>
+  </data>
+  <data name="devices.show_here" xml:space="preserve">
+    <value>Ekranimni shu yerda koʻrsatish</value>
+  </data>
+  <data name="show.asking" xml:space="preserve">
+    <value>{0} javobi kutilmoqda…</value>
+  </data>
+  <data name="show.asking_detail" xml:space="preserve">
+    <value>Bu ekranni koʻrish uchun oʻsha yerda qabul qiling.</value>
+  </data>
+  <data name="show.opening" xml:space="preserve">
+    <value>Ekraningiz {0} qurilmasida ochilmoqda</value>
+  </data>
+  <data name="show.failed" xml:space="preserve">
+    <value>Ekraningizni {0} qurilmasida koʻrsatib boʻlmadi</value>
+  </data>
+  <data name="show.failed_detail" xml:space="preserve">
+    <value>U yerda Oynani ochib, qayta urinib koʻring.</value>
+  </data>
+  <data name="show.wants" xml:space="preserve">
+    <value>{0} sizga ekranini koʻrsatmoqchi</value>
+  </data>
+  <data name="drop.open_there_detail" xml:space="preserve">
+    <value>Hammasi tayyor: qurilma topilishi bilan yuborish mumkin.</value>
+  </data>
+  <data name="drop.bad_files" xml:space="preserve">
+    <value>Buni yuborib boʻlmaydi</value>
+  </data>
+  <data name="drop.receiving_hint" xml:space="preserve">
+    <value>Fayllar Yuklanmalarga tushadi. Mening qurilmalarim soʻramasdan yuboradi.</value>
+  </data>
 </root>

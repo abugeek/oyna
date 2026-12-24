@@ -109,6 +109,7 @@ public sealed partial class MainWindow : Window
         ShowPlace(DevicesNav);
         Rebuild();
         RefreshTrustedDevices();
+        StartDrop();
         UpdateHomeBanners();
 
         _self = GCHandle.Alloc(this);
@@ -503,12 +504,11 @@ public sealed partial class MainWindow : Window
             {
                 Log.Write("preconnect", $"pre-connecting to {host.Name} ({h}:{port})");
                 // Pre-connect session auto-drops after 3 s if user doesn't click
-                _preconnectCancelTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-                _preconnectCancelTimer.Tick += (_, _) =>
+                if (_preconnectCancelTimer is null)
                 {
-                    _preconnectCancelTimer.Stop();
-                    Native.oyna_session_cancel_pre_connect();
-                };
+                    _preconnectCancelTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+                    _preconnectCancelTimer.Tick += (_, _) => CancelPreconnect();
+                }
                 _preconnectCancelTimer.Start();
             }
         }
@@ -1099,6 +1099,10 @@ public sealed partial class MainWindow : Window
         {
             card.Preview = _previews.SlotFor(card.CardKey);
         }
+        foreach (var card in yours.Concat(saved))
+        {
+            card.TakesDrop = _drops?.Find(card.PublicKeyHex) is not null;
+        }
         nearby.Sort((left, right) => byName.Compare(left.Name, right.Name));
         var featured = yours.Concat(saved)
             .Where(card => card.IsNearby && !card.NeedsUpdate && !card.IsLoginScreen)
@@ -1187,6 +1191,11 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetHelpText(args.ItemContainer, card.AccessibleHint);
         var key = string.IsNullOrEmpty(card.CanonicalName) ? card.Name : card.CanonicalName;
         args.ItemContainer.ContextFlyout = BuildCardMenu(key);
+        if (SwipeOf(args.ItemContainer) is { } swipe)
+        {
+            swipe.Reset();
+            swipe.Actions = () => SwipeActionsFor(key);
+        }
         // Phase 2 D8: warm a connection while the pointer or focus rests on a
         // known device, so opening it is near-instant.
         var row = args.ItemContainer;
@@ -1202,6 +1211,11 @@ public sealed partial class MainWindow : Window
         row.GotFocus += HostRow_GotFocus;
         row.LostFocus -= HostRow_LostFocus;
         row.LostFocus += HostRow_LostFocus;
+        row.AllowDrop = card.IsKnown;
+        row.DragOver -= Card_DragOver;
+        row.DragOver += Card_DragOver;
+        row.Drop -= Card_Drop;
+        row.Drop += Card_Drop;
 
         if (_animatedCards.Add(key) && new UISettings().AnimationsEnabled)
         {
@@ -1238,17 +1252,33 @@ public sealed partial class MainWindow : Window
             {
                 return;
             }
-            var primary = new MenuFlyoutItem
+            var item = FindTrustedItem(card.PublicKeyHex);
+            if (!card.IsFilesOnly)
             {
-                Text = Strings.Get(card.IsKnown ? "ui.open" : "ui.add")
-            };
-            primary.Click += (_, _) => OpenOrAdd(card);
-            menu.Items.Add(primary);
-            if (card.IsKnown && !card.NeedsUpdate)
+                var primary = new MenuFlyoutItem
+                {
+                    Text = Strings.Get(card.IsKnown ? "ui.open" : "ui.add")
+                };
+                primary.Click += (_, _) => OpenOrAdd(card);
+                menu.Items.Add(primary);
+            }
+            if (item is not null && !card.IsNearby && !card.TakesDrop)
+            {
+                var wake = new MenuFlyoutItem { Text = Strings.Get("devices.wake") };
+                wake.Click += (_, _) => _ = WakeDeviceAsync(card.CanonicalName, item);
+                menu.Items.Add(wake);
+            }
+            if (CanSendFiles(card))
             {
                 var sendFiles = new MenuFlyoutItem { Text = Strings.Get("devices.send_files") };
                 sendFiles.Click += (_, _) => _ = PickAndSendFilesToCardAsync(card);
                 menu.Items.Add(sendFiles);
+            }
+            if (card.TakesDrop)
+            {
+                var showHere = new MenuFlyoutItem { Text = Strings.Get("devices.show_here") };
+                showHere.Click += (_, _) => _ = ShowScreenOnAsync(card);
+                menu.Items.Add(showHere);
             }
             if (!card.IsKnown && !card.NeedsUpdate)
             {
@@ -1256,38 +1286,24 @@ public sealed partial class MainWindow : Window
                 help.Click += (_, _) => OpenDevice(card.Name, card.Host, card.Port, Native.AuthOneOff, string.Empty);
                 menu.Items.Add(help);
             }
-            if (!string.IsNullOrEmpty(card.PublicKeyHex))
+            if (item is not null)
             {
-                var item = FindTrustedItem(card.PublicKeyHex);
-                if (item is not null)
-                {
-                    if (!card.IsNearby)
-                    {
-                        var wake = new MenuFlyoutItem { Text = Strings.Get("devices.wake") };
-                        wake.Click += (_, _) => _ = WakeDeviceAsync(card.CanonicalName, item);
-                        menu.Items.Insert(1, wake);
-                    }
-                    menu.Items.Add(new MenuFlyoutSeparator());
-                    var rename = new MenuFlyoutItem { Text = Strings.Get("devices.rename") };
-                    rename.Click += (_, _) => _ = EditNicknameAsync(item);
-                    menu.Items.Add(rename);
-                    var access = new MenuFlyoutItem { Text = Strings.Get("devices.access") };
-                    access.Click += (_, _) => _ = EditAccessAsync(item);
-                    menu.Items.Add(access);
-                    var remove = new MenuFlyoutItem { Text = Strings.Get("devices.remove") };
-                    remove.Click += (_, _) => _ = RevokeDeviceAsync(item);
-                    menu.Items.Add(remove);
-                }
+                menu.Items.Add(new MenuFlyoutSeparator());
+                var rename = new MenuFlyoutItem { Text = Strings.Get("devices.rename") };
+                rename.Click += (_, _) => _ = EditNicknameAsync(item);
+                menu.Items.Add(rename);
+                var access = new MenuFlyoutItem { Text = Strings.Get("devices.access") };
+                access.Click += (_, _) => _ = EditAccessAsync(item);
+                menu.Items.Add(access);
+                var remove = new MenuFlyoutItem { Text = Strings.Get("devices.remove") };
+                remove.Click += (_, _) => _ = RevokeDeviceAsync(item);
+                menu.Items.Add(remove);
             }
             else if (card.IsKnown && _memory.Contains(card.CanonicalName))
             {
                 menu.Items.Add(new MenuFlyoutSeparator());
                 var forget = new MenuFlyoutItem { Text = Strings.Get("main.remove_from_list") };
-                forget.Click += (_, _) =>
-                {
-                    _memory.Forget(card.CanonicalName);
-                    Rebuild();
-                };
+                forget.Click += (_, _) => ForgetCard(card);
                 menu.Items.Add(forget);
             }
             if (card.ShowDetails)
@@ -1305,10 +1321,12 @@ public sealed partial class MainWindow : Window
 
     private void DeviceGrid_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is DeviceCard card)
+        if (e.ClickedItem is not DeviceCard card ||
+            SwipeOf((sender as ListViewBase)?.ContainerFromItem(card))?.TakesClick() == true)
         {
-            OpenOrAdd(card);
+            return;
         }
+        OpenOrAdd(card);
     }
 
     /// One primary action per card: open a paired device or add one nearby.
@@ -1323,6 +1341,11 @@ public sealed partial class MainWindow : Window
         }
         if (card.IsKnown)
         {
+            if (card.IsFilesOnly)
+            {
+                _ = PickAndSendFilesToCardAsync(card);
+                return;
+            }
             if (!card.IsNearby || string.IsNullOrWhiteSpace(card.Host))
             {
                 ShowDevicesInfo(
@@ -1384,23 +1407,6 @@ public sealed partial class MainWindow : Window
                 ShowDevicesInfo(Strings.Format("pairing.added_saved", rememberedName), InfoBarSeverity.Success);
             }
         });
-    }
-
-    private async Task PickAndSendFilesToCardAsync(DeviceCard card)
-    {
-        var picker = new FileOpenPicker();
-        picker.FileTypeFilter.Add("*");
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        var files = await picker.PickMultipleFilesAsync();
-        if (files is null || files.Count == 0)
-        {
-            return;
-        }
-        var paths = files.Where(f => !string.IsNullOrEmpty(f.Path)).Select(f => f.Path).ToList();
-        if (paths.Count > 0)
-        {
-            OpenDevice(card.Name, card.Host, card.Port, Native.AuthDevice, string.Empty, paths);
-        }
     }
 
     /// <summary>
@@ -1468,8 +1474,9 @@ public sealed partial class MainWindow : Window
         window.Start();
     }
 
-    private void ShowDevicesInfo(string message, InfoBarSeverity severity)
+    private void ShowDevicesInfo(string message, InfoBarSeverity severity, ButtonBase? action = null)
     {
+        DevicesInfo.ActionButton = action;
         DevicesInfo.Severity = severity;
         DevicesInfo.Message = message;
         DevicesInfo.IsOpen = true;
@@ -2094,10 +2101,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowFiles_Click(object sender, RoutedEventArgs e)
     {
-        var folder = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            "Downloads",
-            "Oyna");
+        var folder = DropCenter.Folder;
         try
         {
             Process.Start(new ProcessStartInfo
@@ -2318,6 +2322,7 @@ public sealed partial class MainWindow : Window
         }
 
         UpdateStaleMyDevicesBanner();
+        _drops?.Refresh();
     }
 
     private void UpdateStaleMyDevicesBanner()
@@ -2787,6 +2792,7 @@ public sealed partial class MainWindow : Window
         App.RefreshDeviceName();
         DeviceNameBox.Text = App.BaseDeviceName;
         Title = string.IsNullOrWhiteSpace(App.InstanceId) ? "Oyna" : $"Oyna ({App.DeviceName})";
+        _drops?.Renamed();
         DeviceNameStatusText.Text = Strings.Get("settings.name_saved");
         DeviceNameStatusText.Visibility = Visibility.Visible;
         Log.Write("app", $"device name updated to {App.BaseDeviceName}");
@@ -3086,6 +3092,7 @@ public sealed partial class MainWindow : Window
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        StopDrop();
         _watchingBanner?.CloseBanner();
         try
         {

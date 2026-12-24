@@ -111,17 +111,6 @@ public sealed partial class SessionWindow : Window
     /// the next activation (and still lets a click into the picture lock).
     private bool _windowActive = true;
 
-    // WinUI 3's SwapChainPanel uses the Microsoft.UI.Xaml.Media IID, not the
-    // UWP Windows.UI.Xaml.Media one (F92F19D2…).
-    [ComImport]
-    [Guid("63AAD0B8-7C24-40FF-85A8-640D944CC325")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface ISwapChainPanelNative
-    {
-        [PreserveSig]
-        int SetSwapChain(IntPtr swapChain);
-    }
-
     internal SessionWindow(SessionOptions options)
     {
         _options = options;
@@ -1174,34 +1163,7 @@ public sealed partial class SessionWindow : Window
             return false;
         }
 
-        ISwapChainPanelNative? panelNative;
-        try
-        {
-            var unknown = ((IWinRTObject)VideoPanel).NativeObject.ThisPtr;
-            var iid = typeof(ISwapChainPanelNative).GUID;
-            var hr = Marshal.QueryInterface(unknown, ref iid, out var panelPointer);
-            if (hr != 0 || panelPointer == IntPtr.Zero)
-            {
-                Native.oyna_presenter_destroy(presenter);
-                Log.Write("presenter", $"SwapChainPanel QueryInterface failed: 0x{hr:X8}");
-                return false;
-            }
-            try
-            {
-                panelNative = (ISwapChainPanelNative)Marshal.GetObjectForIUnknown(panelPointer);
-            }
-            finally
-            {
-                _ = Marshal.Release(panelPointer);
-            }
-        }
-        catch (Exception error)
-        {
-            Native.oyna_presenter_destroy(presenter);
-            Log.Write("presenter", $"SwapChainPanel interop failed: {error.Message}");
-            return false;
-        }
-
+        var panelNative = PanelSwapChain.Of(VideoPanel);
         if (panelNative is null || panelNative.SetSwapChain(swapChain) != 0)
         {
             Native.oyna_presenter_destroy(presenter);

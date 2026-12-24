@@ -56,9 +56,8 @@
         <NavigationView.Resources>
             <!-- One device: silhouette, tier badge, live status dot, name, and overflow menu. -->
             <DataTemplate x:Key="DeviceCardTemplate" x:DataType="local:DeviceCard">
+                <local:SwipeCard Width="248" Height="{x:Bind CardHeight}">
                 <Grid
-                    Width="248"
-                    Height="{x:Bind CardHeight}"
                     CornerRadius="20"
                     Background="{ThemeResource OynaSurfaceBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -159,6 +158,7 @@
                         </Button>
                     </Grid>
                 </Grid>
+                </local:SwipeCard>
             </DataTemplate>
 
             <Style x:Key="PlaceCardStyle" TargetType="Border">
@@ -229,7 +229,11 @@
 
         <Grid x:Name="RootGrid">
             <!-- ============ Devices ============ -->
-            <ScrollViewer x:Name="DevicesPlace">
+            <ScrollViewer
+                x:Name="DevicesPlace"
+                AllowDrop="True"
+                DragOver="DevicesPlace_DragOver"
+                Drop="DevicesPlace_Drop">
                 <StackPanel Padding="32,24,32,32" Spacing="14">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
@@ -505,6 +509,44 @@
                                 Toggled="ShareToggle_Toggled"
                                 local:Loc.AutomationName="main.share_this_pc"
                                 AutomationProperties.AutomationId="ShareToggle" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Who may send files here with Drop, whether or not this PC is shared. -->
+                    <Border
+                        x:Name="ReceivingPanel"
+                        Style="{StaticResource PlaceCardStyle}"
+                        AutomationProperties.AutomationId="ReceivingPanel">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE896;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                    <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" local:Loc.Text="drop.receiving" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                </Grid>
+                                <TextBlock
+                                    local:Loc.Text="drop.receiving_hint"
+                                    TextWrapping="Wrap"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <ComboBox
+                                x:Name="ReceivingCombo"
+                                Grid.Column="1"
+                                MinWidth="180"
+                                VerticalAlignment="Center"
+                                SelectionChanged="ReceivingCombo_SelectionChanged"
+                                local:Loc.AutomationName="drop.receiving"
+                                AutomationProperties.AutomationId="ReceivingCombo">
+                                <ComboBoxItem local:Loc.Content="drop.receiving_known" />
+                                <ComboBoxItem local:Loc.Content="drop.receiving_off" />
+                            </ComboBox>
                         </Grid>
                     </Border>
 
