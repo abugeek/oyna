@@ -246,7 +246,10 @@ final class ClientSession {
     }
 
     func connect(tapped: CFTimeInterval? = nil) {
-        let startup = FirstFrameTrace(start: tapped ?? CACurrentMediaTime(), fromCard: tapped != nil)
+        connect(startup: FirstFrameTrace(start: tapped ?? CACurrentMediaTime(), fromCard: tapped != nil))
+    }
+
+    private func connect(startup: FirstFrameTrace) {
         disconnect()
         audio.resetCounters()
         guard settings.isValid else { errorMessage = String(localized: "Enter a valid host, port, and stream size."); return }
@@ -1218,9 +1221,71 @@ final class ClientSession {
         discovery.start()
         guard !didAutoConnect else { return }
         didAutoConnect = true
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--diagnostics"), args.contains("--host"),
+           let i = args.firstIndex(of: "--startup-trials"), i + 1 < args.count,
+           let trials = Int(args[i + 1]), (1...50).contains(trials) {
+            Task { await runStartupTrials(trials, pinned: args.contains("--startup-pin")) }
+            return
+        }
+        #endif
         if ProcessInfo.processInfo.arguments.contains("--pair-device") { pair() }
         else if ProcessInfo.processInfo.arguments.contains("--autoconnect") { connect() }
     }
+
+    #if DEBUG
+    // Exercise the normal Connect action and session view. A dedicated rig
+    // credential lives in memory for this batch only, never in the library.
+    private func runStartupTrials(_ count: Int, pinned: Bool) async {
+        let code: String
+        if pinned {
+            let file = URL.documentsDirectory.appending(path: "oyna-startup.key")
+            do {
+                code = try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+                try FileManager.default.removeItem(at: file)
+                guard PairingCode.key(from: code) != nil else { throw ClientError.authentication }
+            } catch {
+                DebugLog.write("startup rig: credential unavailable")
+                return
+            }
+        } else {
+            code = ""
+        }
+        let target = settings.id
+        oneTimeVisitID = target
+        let reconnect = settings.automaticReconnect
+        defer {
+            if pairingCode == code { pairingCode = "" }
+            if settings.id == target { settings.automaticReconnect = reconnect }
+        }
+        settings.automaticReconnect = false
+        DebugLog.write("startup rig: begin trials=\(count)")
+        for trial in 1...count {
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled, settings.id == target, !wantsConnection,
+                  UIApplication.shared.applicationState == .active else { break }
+            pairingCode = code
+            DebugLog.write("startup rig: attempt=\(trial)")
+            let trace = FirstFrameTrace(fromCard: false)
+            connect(startup: trace)
+            let attempt = generation
+            let deadline = CACurrentMediaTime() + 10
+            while !Task.isCancelled && trace.pending && generation == attempt &&
+                  wantsConnection && CACurrentMediaTime() < deadline {
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            guard generation == attempt else { break }
+            disconnect()
+            pairingCode = ""
+            if trace.pending {
+                DebugLog.write("startup rig: no presentation")
+                break
+            }
+        }
+        DebugLog.write("startup rig: end")
+    }
+    #endif
 
     func setDeviceName(_ name: String) throws {
         try CoreDevice.shared.setDeviceName(name)

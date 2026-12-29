@@ -65,6 +65,61 @@ The analyzer separates platform, origin and endpoint. `card` starts at opening a
 
 The earliest milestone in each stage wins. If the first drawable is skipped, the present interval includes the wait for a later successful display. Percentiles are computed per interval. Adding the per-stage percentiles will generally give a different number from the total percentile.
 
+### Live first-frame checks
+
+For a paired device, start a fresh log, click the device card 20 times, and close each session after the first frame. Keep a separate count of failed opens. On Windows use the WinUI log above with a matching native presenter. For Android use the device log, for example `adb logcat -T 1 -s Oyna:I`. Filter to timing lines before sharing. Run each condition separately.
+
+```sh
+python3 scripts/measure-startup.py --origin card --expected-attempts 20 viewer.log
+```
+
+The count check exits nonzero for missing or extra samples, including zero presentations. It cannot distinguish a duplicate from a failure if both occur. Check the attempt log as well. A viewer timestamp does not include touch digitization or the time between presentation and light reaching the eye.
+
+The live runners use a real desktop and a fresh session for each opening. Use a dedicated, view-only test host with temporary TLS credentials. Never pass a pin in a launch argument or save device logs in the repository. End the test host, remove the temporary credential and identity, and remove any USB forwarding after the run.
+
+* On Android install the debug app and test APK. Place the temporary host pin in the app's private `cache/oyna-startup.key`. The test consumes the file before launching the viewer. Use `startupClickLink` to press the real Connect button in the link confirmation dialog using Compose. The test supplies the target directly to the dialog and requires a temporary pin. The trace starts in the button callback (`origin=link`). Omit the flag to start at activity creation. For an already paired host omit both pin and click flags.
+* On a physical iPhone use a debug build with `--diagnostics --host HOST --port PORT --codec h264 --width 1280 --height 720 --fps 30 --startup-trials 20`. For a pinned rig add `--startup-pin` and first copy the temporary pin into the app's `Documents/oyna-startup.key`. The app consumes the file, disconnects between trials and logs the Connect action through Metal presentation. Extract just the latest batch between the startup rig begin and end markers.
+* On the Mac use an active display with Metal. The XCTest opens a small panel, uses the native viewer with an isolated identity and prepares the Metal pipeline once. Set `OYNA_RIG_HOST` for a remote host. The default is loopback. The test skips unless explicitly enabled.
+
+```sh
+adb shell am instrument -w -e class oyna.abugeek.mobile.LiveStartupTest \
+  -e startupHost "$HOST" -e startupPort "$PORT" -e startupTrials 20 \
+  -e startupPin true -e startupClickLink true -e startupTcp true \
+  oyna.abugeek.android.test/androidx.test.runner.AndroidJUnitRunner
+
+OYNA_FILE_KEYSTORE=1 OYNA_LIVE_VIEWER=1 OYNA_RIG_KEY_FILE="$RIG_KEY_FILE" \
+  OYNA_RIG_PORT="$PORT" swift test --package-path macos-host --filter LiveStartupTests
+```
+
+The Swift Mac host emits `oyna_host_startup` for a live stream. Its local clock starts after authentication. The total ends at the successful HELLO acknowledgement and includes display lookup, encoder creation, capture setup and other preparation. The capture interval ends when the first fresh complete image or successful capture start permits the acknowledgement. Never subtract timestamps from different devices.
+
+### Live measurements on the development devices
+
+The view-only Swift Mac CLI host captured a real 1114 × 720 desktop at 30 fps and encoded H.264 with VideoToolbox. All runs used pinned TLS over TCP. The Android phone used USB reverse forwarding with Wi-Fi disabled. The iPhone used the LAN. Each cell below shows median / p95 in milliseconds for 20 successful openings out of 20 attempts. These are separate series on a shared development machine. System load varied and the results do not isolate a single change.
+
+| Viewer and timed interval | Before | After |
+| --- | ---: | ---: |
+| HONOR X8, activity creation to MediaCodec surface | 581 / 740 | 499 / 721 |
+| HONOR X8, Connect button to MediaCodec surface | — | 486 / 657 |
+| iPhone 15 Pro Max, Connect action to Metal | 510 / 663 | 360 / 460 |
+| Mac loopback, test viewer open to Metal | 462 / 637 | 347 / 507 |
+
+The phone comparisons include the host's earlier acknowledgement. Android also starts networking while the surface is being created. Its median setup interval fell from 160 to 48 ms. The two Mac series both used the updated host and compare the renderer resize change. The button and activity runs occurred at different times. Their difference cannot measure activity launch overhead.
+
+The iPhone after series ran with builds paused. A separate 20-run series during development measured 497 / 785 ms, including a worse p95 than baseline. A fresh host also timed out on its first iPhone attempt after about five seconds. That aborted batch has no successful sample. Keep cold starts separate. These runs predate the authorized display lookup warmup. Windows device trust was unavailable, so there is no Windows live result. None of these samples measures a paired device card click.
+
+### First connection after Mac host launch
+
+On a fresh host with display lookup warmed, the first iPhone connection took 2,680 ms. Host encoder creation accounted for 1,964 ms. The next four sessions needed 3–7 ms for encoder creation. The Swift host now opens and immediately invalidates a small hardware H.264 session once in the background on an authorized desktop. It never captures a picture during warmup. This shifts some CPU and hardware initialization to host launch. It does not keep an encoder reserved.
+
+| Fresh host process | Encoder creation during connection | iPhone Connect to Metal |
+| --- | ---: | ---: |
+| Warmup run 1 | 4.0 ms | 468 ms |
+| Warmup run 2 | 3.3 ms | 428 ms |
+| Warmup run 3 | 5.2 ms | 609 ms |
+
+The viewer started several seconds after each process launched. Opening immediately can still overlap the warmup. Three launches are too few for a cold-start percentile. The third process served a full batch of 20 successful connections including that first opening. Its median was 381 ms and p95 was 616 ms. The earlier timeout remains a separate failure.
+
 ### Local Mac rendering check
 
 This opt-in test opens a temporary 320 × 240 panel on an active Mac display. It passes exactly one recorded keyframe per trial through VideoToolbox and Metal. A fresh renderer uses a prepared pipeline and an attached layer. If the first drawable is skipped, the renderer can draw the same decoded surface up to three more times. No second access unit is supplied. The test requires a visible desktop and Metal.
