@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FirstFrameTraceTest {
+    @Test fun linkConfirmationIncludesLaunchWithoutCountingAsACard() {
+        val trace = FirstFrameTrace(0, 2_000_000, linkTapNs = 1_000_000)
+        trace.opening(3_000_000)
+        trace.negotiated(4_000_000)
+        trace.received(5_000_000)
+        trace.ready(6_000_000)
+        assertEquals("oyna_startup platform=android origin=link endpoint=surface " +
+            "open_us=2000 stream_us=3000 video_us=4000 decoded_us=5000 first_us=6000",
+            trace.presented(7_000_000, false))
+    }
+
     @Test fun includesActivityLaunchAndIgnoresStaleCallbacks() {
         val trace = FirstFrameTrace(1_000_000, 2_000_000)
         trace.opening(3_000_000)

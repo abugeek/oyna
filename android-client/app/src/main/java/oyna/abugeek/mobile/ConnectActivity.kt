@@ -408,10 +408,15 @@ class ConnectActivity : ComponentActivity() {
         // Scanning here is the person's yes. Any other app or web page can open
         // the same link, so from outside it asks before anything connects.
         if (scanned != null && ScannedHere.has(scanned)) return startActivity(launch)
+        confirmLink(host, launch, scanned)
+    }
+
+    internal fun confirmLink(host: String, launch: Intent, scanned: String?) {
         OynaDialog(this)
             .setTitle(getString(R.string.link_open_title, host))
             .setMessage(if (scanned != null) R.string.link_open_pair_body else R.string.link_open_body)
             .setPositiveButton(R.string.link_open_connect) { _, _ ->
+                launch.putExtra(FirstFrameTrace.EXTRA_LINK_TAP_NS, System.nanoTime())
                 scanned?.let(ScannedHere::mark)
                 startActivity(launch)
             }

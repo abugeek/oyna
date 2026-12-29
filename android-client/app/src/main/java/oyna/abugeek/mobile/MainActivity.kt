@@ -61,6 +61,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -197,11 +198,8 @@ class MainActivity : ComponentActivity() {
     private var incomingSavedRow = false
     private var incomingTitle = ""
 
-    @Volatile
-    private var surface: Surface? = null
-
-    @Volatile
-    private var surfaceReady = false
+    private val surface = MutableStateFlow<Surface?>(null)
+    private var resumedForVideo = false
 
     @Volatile
     private var streamWidth = 2560
@@ -247,6 +245,7 @@ class MainActivity : ComponentActivity() {
     private var sessionJob: Job? = null
     private var sessionStarted = false
     private lateinit var startup: FirstFrameTrace
+    internal val awaitingFirstPicture: Boolean get() = !::startup.isInitialized || startup.pending
     private var gamepadJob: Job? = null
     private var gamepadX = 0f
     private var gamepadY = 0f
@@ -339,7 +338,8 @@ class MainActivity : ComponentActivity() {
         val createdNs = System.nanoTime()
         super.onCreate(savedInstanceState)
         val tap = if (savedInstanceState == null) intent.getLongExtra(FirstFrameTrace.EXTRA_TAP_NS, 0) else 0L
-        startup = FirstFrameTrace(tap, createdNs)
+        val linkTap = if (savedInstanceState == null) intent.getLongExtra(FirstFrameTrace.EXTRA_LINK_TAP_NS, 0) else 0L
+        startup = FirstFrameTrace(tap, createdNs, linkTap)
         DeviceCore.attach(this)
         DeviceCore.skipUnlockForRig =
             (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
@@ -521,18 +521,16 @@ class MainActivity : ComponentActivity() {
         when (val view = surfaceView) {
             is TextureView -> view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-                    surface = Surface(texture)
-                    surfaceReady = true
+                    surface.value = Surface(texture)
                     startSession()
                 }
 
                 override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
 
                 override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
-                    surfaceReady = false
                     stopSession()
-                    surface?.release()
-                    surface = null
+                    surface.value?.release()
+                    surface.value = null
                     return true
                 }
 
@@ -545,18 +543,16 @@ class MainActivity : ComponentActivity() {
             }
             is SurfaceView -> view.holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {
-                    surface = holder.surface
-                    surfaceReady = true
+                    surface.value = holder.surface
                     startSession()
                 }
 
                 override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
 
                 override fun surfaceDestroyed(holder: SurfaceHolder) {
-                    surfaceReady = false
                     stopSession()
                     // The holder owns this Surface; do not release it.
-                    surface = null
+                    surface.value = null
                 }
             })
         }
@@ -985,8 +981,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startSession() {
-        val currentSurface = surface
-        if (!surfaceReady || currentSurface == null || sessionStarted) {
+        if (!resumedForVideo || sessionStarted) {
             return
         }
         sessionStarted = true
@@ -1145,6 +1140,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
             launch {
+                // The socket and the first layout run concurrently. StateFlow
+                // retains the negotiated size and the bounded channel holds
+                // the IDR. Only the decoder needs to wait for the surface.
+                val activeSurface = surface.filterNotNull().first()
                 stream.videoSize.filterNotNull().collect { size ->
                     lastVideoSize = size
                     stats.configure(size.transport, size.fps)
@@ -1169,7 +1168,6 @@ class MainActivity : ComponentActivity() {
                             size.transport,
                         )
                     }
-                    val activeSurface = surface
                     if (Build.VERSION.SDK_INT >= 35) {
                         // Android 15+ adaptive refresh rate: SurfaceView votes
                         // are honoured by ARR-aware devices. This is a no-op on
@@ -1178,7 +1176,7 @@ class MainActivity : ComponentActivity() {
                             surfaceView.requestedFrameRate = size.fps.toFloat()
                         }.onFailure { Log.w("Oyna", "requestedFrameRate failed", it) }
                     }
-                    if (activeSurface != null && surfaceView is SurfaceView) {
+                    if (surfaceView is SurfaceView) {
                         // In Desk mode lock SurfaceFlinger to the stream cadence
                         // so a 60/90 Hz panel avoids 3:2 judder. In low-latency /
                         // Game mode keep the panel's highest refresh rate so
@@ -1199,16 +1197,14 @@ class MainActivity : ComponentActivity() {
                             activeSurface.setFrameRate(targetHz, compat)
                         }.onFailure { Log.w("Oyna", "setFrameRate failed", it) }
                     }
-                    if (activeSurface != null) {
-                        videoDecoder.start(
-                            activeSurface,
-                            size.width,
-                            size.height,
-                            size.fps,
-                            size.codec,
-                            stream.framesChannel,
-                        )
-                    }
+                    videoDecoder.start(
+                        activeSurface,
+                        size.width,
+                        size.height,
+                        size.fps,
+                        size.codec,
+                        stream.framesChannel,
+                    )
                 }
             }
             launch {
@@ -1960,7 +1956,7 @@ class MainActivity : ComponentActivity() {
             runCatching { surfaceView.requestedFrameRate = cadence }
                 .onFailure { Log.w("Oyna", "requestedFrameRate failed", it) }
         }
-        val active = surface
+        val active = surface.value
         if (active != null && surfaceView is SurfaceView) {
             runCatching {
                 active.setFrameRate(
@@ -3480,12 +3476,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hideSystemBars()
-        if (surfaceReady) {
-            startSession()
-        }
+        resumedForVideo = true
+        startSession()
     }
 
     override fun onPause() {
+        resumedForVideo = false
         hideKeyboard()
         stopSession()
         super.onPause()
