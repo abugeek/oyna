@@ -3,6 +3,7 @@ import Foundation
 import Metal
 import OynaStreamCore
 import QuartzCore
+import os
 
 /// Decode and present, wired together.
 ///
@@ -14,11 +15,13 @@ public final class OynaRenderer {
     public let snapshot = PictureSnapshot()
     public let presenter: MetalPresenter
 
+    private var firstPictureRedraws = 0
     private var decoder: VideoDecoder?
     private var layer: CAMetalLayer?
     private var window = RenderWindow()
     private let lock = NSLock()
     private var state = RenderCounters()
+    private let displayMS = OSAllocatedUnfairLock(initialState: 0.0)
 
     /// A picture that couldn't be decoded. The ones after it build on it, so
     /// nothing more shows until the sender starts a new key picture.
@@ -50,7 +53,9 @@ public final class OynaRenderer {
     /// Presentation happens on arrival and the latest frame wins: there is no
     /// queue, so a frame that arrives while the previous one is still being
     /// composited replaces it rather than waiting.
-    public func push(_ unit: VideoAccessUnit) {
+    public func push(_ unit: VideoAccessUnit, startup: FirstFrameTrace? = nil,
+                     onFirstSkipped: (@Sendable () -> Void)? = nil,
+                     report: (@Sendable (String) -> Void)? = nil) {
         guard let decoder else { return }
         let start = DispatchTime.now().uptimeNanoseconds
         let picture: CVPixelBuffer
@@ -63,19 +68,15 @@ public final class OynaRenderer {
         }
         let decoded = DispatchTime.now().uptimeNanoseconds
 
+        startup?.mark(.decoded)
         var presented = decoded
         if let layer {
             // A turned phone changes shape mid-stream, and the pass fills the
             // whole drawable: one of the old shape would squash the picture.
             let size = CGSize(width: CVPixelBufferGetWidth(picture), height: CVPixelBufferGetHeight(picture))
             if layer.drawableSize != size { layer.drawableSize = size }
-            let submitted = presenter.present(
-                pixelBuffer: picture,
-                on: layer,
-                matrix: decoder.colourMatrix
-            ) { [weak self] displayed in
-                self?.noteDisplayed(displayed)
-            }
+            let submitted = draw(picture, on: layer, matrix: decoder.colourMatrix,
+                                 startup: startup, onFirstSkipped: onFirstSkipped, report: report)
             if submitted {
                 snapshot.update(picture)
                 presented = DispatchTime.now().uptimeNanoseconds
@@ -120,6 +121,7 @@ public final class OynaRenderer {
         lock.lock()
         defer { lock.unlock() }
         var snapshot = state
+        snapshot.displayMilliseconds = displayMS.withLock { $0 }
         snapshot.decodeP95Milliseconds = window.decodeP95
         snapshot.presentP95Milliseconds = window.presentP95
         return snapshot
@@ -143,11 +145,31 @@ public final class OynaRenderer {
         state.dropped += 1
     }
 
-    /// Called from the drawable's presented handler, on the compositor's thread.
-    private func noteDisplayed(_ displayed: CFTimeInterval) {
-        lock.lock()
-        defer { lock.unlock() }
-        state.displayMilliseconds = max(0, (displayed - CACurrentMediaTime()) * 1000)
+    /// A newly attached layer can discard the only frame of a still screen.
+    /// Retry at most three times, on the same queue as push. Never replay a
+    /// frame once a newer picture has been decoded.
+    public func redrawFirstPicture(_ startup: FirstFrameTrace,
+                                   onFirstSkipped: @escaping @Sendable () -> Void,
+                                   report: @escaping @Sendable (String) -> Void) {
+        guard startup.pending, firstPictureRedraws < 3, counters.frames == 1,
+              let picture = snapshot.current, let layer, let decoder else { return }
+        firstPictureRedraws += 1
+        _ = draw(picture, on: layer, matrix: decoder.colourMatrix, startup: startup,
+                 onFirstSkipped: firstPictureRedraws < 3 ? onFirstSkipped : nil, report: report)
+    }
+
+    private func draw(_ picture: CVPixelBuffer, on layer: CAMetalLayer, matrix: ColourMatrix,
+                      startup: FirstFrameTrace?, onFirstSkipped: (@Sendable () -> Void)?,
+                      report: (@Sendable (String) -> Void)?) -> Bool {
+        let submitted = CACurrentMediaTime()
+        return presenter.present(pixelBuffer: picture, on: layer, matrix: matrix) { [displayMS] displayed in
+            guard displayed > 0 else {
+                if startup?.pending == true { onFirstSkipped?() }
+                return
+            }
+            displayMS.withLock { $0 = max(0, (displayed - submitted) * 1000) }
+            if let line = startup?.finish(.metal, at: displayed) { report?(line) }
+        }
     }
 
     private func milliseconds(_ nanoseconds: UInt64) -> Double {

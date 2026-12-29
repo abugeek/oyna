@@ -1,4 +1,5 @@
 import OynaDrop
+import QuartzCore
 import OynaStreamCore
 import PhotosUI
 import SwiftUI
@@ -654,15 +655,16 @@ struct DevicesPage: View {
     }
 
     private func startOpening(_ card: DeviceCardModel) {
+        let tapped = CACurrentMediaTime()
         openingID = card.id
         switch card.kind {
         case .saved(let host, _):
             session.selectHost(host)
-            session.connect()
+            session.connect(tapped: tapped)
         case .trustedNearby(let host):
             session.selectDiscovered(host)
             session.profileName = host.displayName
-            session.connect()
+            session.connect(tapped: tapped)
         case .nearby(let host):
             session.selectDiscovered(host)
             session.pair()

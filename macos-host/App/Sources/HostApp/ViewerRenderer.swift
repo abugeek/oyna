@@ -38,6 +38,11 @@ final class ViewerRenderer: @unchecked Sendable {
     private var format: CMVideoFormatDescription?
     private var codec: OynaStreamCore.VideoCodec = .hevc
     private var fps = 60
+    private var startup: FirstFrameTrace?
+    func beginStartup(_ trace: FirstFrameTrace) {
+        queue.async { [weak self] in self?.startup = trace }
+    }
+
     private var frames: UInt64 = 0
     private var keyframes: UInt64 = 0
     private var lastLog = Date()
@@ -56,7 +61,7 @@ final class ViewerRenderer: @unchecked Sendable {
         // The drawable is the stream's own size; the layer scales it to fit, so
         // a 1440p stream on a 1080p window is not stretched.
         metalLayer.contentsGravity = .resizeAspect
-        metalLayer.isHidden = true
+        metalLayer.isHidden = false
         renderer = try? OynaRenderer()
         if let renderer {
             renderer.attach(to: metalLayer)
@@ -126,6 +131,7 @@ final class ViewerRenderer: @unchecked Sendable {
     func configure(codec: OynaStreamCore.VideoCodec, fps: Int, width: Int, height: Int) {
         queue.async { [weak self] in
             guard let self else { return }
+            self.startup?.mark(.stream)
             if self.codec != codec {
                 self.resetDecoder()
                 self.codec = codec
@@ -161,18 +167,26 @@ final class ViewerRenderer: @unchecked Sendable {
     func push(_ data: Data, ptsUs: UInt64, keyframe: Bool) {
         queue.async { [weak self] in
             guard let self else { return }
+            if let trace = self.startup {
+                if trace.pending { trace.mark(.video) } else { self.startup = nil }
+            }
             if self.codec == .av1 {
                 self.pushAv1(data, ptsUs: ptsUs, keyframe: keyframe)
                 return
             }
             guard let renderer = self.renderer else { return }
-            renderer.push(
-                VideoAccessUnit(
-                    ptsMicroseconds: ptsUs,
-                    isKeyframe: keyframe,
-                    data: data
-                )
-            )
+            let unit = VideoAccessUnit(ptsMicroseconds: ptsUs, isKeyframe: keyframe, data: data)
+            if let trace = self.startup {
+                if self.frames == 0 {
+                    renderer.push(unit, startup: trace, onFirstSkipped: { [weak self] in
+                        self?.retryFirstPicture()
+                    }, report: self.diagnose)
+                } else {
+                    renderer.push(unit, startup: trace, report: self.diagnose)
+                }
+            } else {
+                renderer.push(unit)
+            }
             self.frames += 1
             if keyframe { self.keyframes += 1 }
             if self.frames == 1 {
@@ -195,6 +209,15 @@ final class ViewerRenderer: @unchecked Sendable {
                 )
                 self.lastLog = now
             }
+        }
+    }
+
+    private func retryFirstPicture() {
+        queue.asyncAfter(deadline: .now() + .milliseconds(16)) { [weak self] in
+            guard let self, self.codec != .av1, let trace = self.startup else { return }
+            self.renderer?.redrawFirstPicture(trace, onFirstSkipped: { [weak self] in
+                self?.retryFirstPicture()
+            }, report: self.diagnose)
         }
     }
 
@@ -330,6 +353,8 @@ final class ViewerRenderer: @unchecked Sendable {
             noteFailure("decode produced no picture (\(output.status))")
             return
         }
+        let trace = startup
+        trace?.mark(.decoded)
         av1Snapshot.update(imageBuffer)
         var image: CGImage?
         let imageStatus = VTCreateCGImageFromCVPixelBuffer(
@@ -352,6 +377,7 @@ final class ViewerRenderer: @unchecked Sendable {
             // cover it.
             self.metalLayer.isHidden = true
             self.contentLayer.contents = image
+            if let line = trace?.finish(.layer, at: CACurrentMediaTime()) { self.diagnose(line) }
         }
         let now = Date()
         if now.timeIntervalSince(lastLog) >= 2 {

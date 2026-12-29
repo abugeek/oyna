@@ -23,13 +23,18 @@ public final class MetalPresenter {
     private let pipeline: MTLRenderPipelineState
     private var cache: CVMetalTextureCache?
 
-    public init(device: MTLDevice? = nil) throws {
-        guard let device = device ?? MTLCreateSystemDefaultDevice() else {
-            throw MetalPresenterError.noDevice
-        }
-        guard let queue = device.makeCommandQueue() else {
-            throw MetalPresenterError.noDevice
-        }
+    // Only immutable GPU state is shared. Queues and texture caches belong
+    // to a single viewer. A custom GPU always gets its own compatible pipeline.
+    private static let defaultPipeline: MTLRenderPipelineState? = {
+        guard let device = MTLCreateSystemDefaultDevice() else { return nil }
+        return try? buildPipeline(device)
+    }()
+
+    public static func prepareDefaultPipeline() {
+        _ = defaultPipeline
+    }
+
+    private static func buildPipeline(_ device: MTLDevice) throws -> MTLRenderPipelineState {
         let library: MTLLibrary
         do {
             library = try device.makeLibrary(source: YUVShaders.source, options: nil)
@@ -48,11 +53,25 @@ public final class MetalPresenter {
         descriptor.vertexFunction = vertex
         descriptor.fragmentFunction = fragment
         descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-        let state: MTLRenderPipelineState
         do {
-            state = try device.makeRenderPipelineState(descriptor: descriptor)
+            return try device.makeRenderPipelineState(descriptor: descriptor)
         } catch {
             throw MetalPresenterError.pipeline("\(error)")
+        }
+    }
+
+    public init(device: MTLDevice? = nil) throws {
+        guard let device = device ?? MTLCreateSystemDefaultDevice() else {
+            throw MetalPresenterError.noDevice
+        }
+        guard let queue = device.makeCommandQueue() else {
+            throw MetalPresenterError.noDevice
+        }
+        let state: MTLRenderPipelineState
+        if let cached = Self.defaultPipeline, cached.device === device {
+            state = cached
+        } else {
+            state = try Self.buildPipeline(device)
         }
 
         var created: CVMetalTextureCache?
@@ -111,19 +130,15 @@ public final class MetalPresenter {
         pixelBuffer: CVPixelBuffer,
         on layer: CAMetalLayer,
         matrix: ColourMatrix,
-        onPresented: ((CFTimeInterval) -> Void)? = nil
+        onPresented: (@Sendable (CFTimeInterval) -> Void)? = nil
     ) -> Bool {
         guard let drawable = layer.nextDrawable() else { return false }
-        #if os(macOS)
-        // `addPresentedHandler` is macOS-only on `CAMetalDrawable`. iOS gets its
-        // display timing from the display link instead (plan 08-M4).
+        #if !targetEnvironment(simulator)
         if let onPresented {
             drawable.addPresentedHandler { presented in
                 onPresented(presented.presentedTime)
             }
         }
-        #else
-        _ = onPresented
         #endif
         return render(
             pixelBuffer: pixelBuffer,

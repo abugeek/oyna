@@ -13,8 +13,10 @@ public final class PictureSnapshot: @unchecked Sendable {
         lock.withLock { latest = buffer }
     }
 
+    var current: CVPixelBuffer? { lock.withLock { latest } }
+
     public func image() -> CGImage? {
-        guard let buffer = lock.withLock({ latest }) else { return nil }
+        guard let buffer = current else { return nil }
         var image: CGImage?
         guard VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image) == noErr else { return nil }
         return image

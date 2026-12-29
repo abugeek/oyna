@@ -3,6 +3,7 @@ import Combine
 import OynaHostFfi
 import OynaHostKit
 import OynaStreamCore
+import OynaRender
 import SwiftUI
 
 /// One device on the Devices page: found nearby, remembered, or both.
@@ -411,6 +412,9 @@ final class ViewerModel: ObservableObject {
     private var lastProbe: ContinuousClock.Instant?
 
     func startWatching(showPreviews: Bool = false) {
+        if showPreviews && previewWatchers == 0 {
+            DispatchQueue.global(qos: .utility).async { MetalPresenter.prepareDefaultPipeline() }
+        }
         watchers += 1
         if showPreviews { previewWatchers += 1 }
         guard watchers == 1 else {
@@ -722,6 +726,7 @@ final class ViewerModel: ObservableObject {
 
     /// Click on a card: open a known device, or add a nearby one first.
     func activate(_ card: DeviceCard, sendingFiles: Bool = false) {
+        let tapped = CACurrentMediaTime()
         if card.isFilesOnly || (sendingFiles && card.phase != .open), let device = MacDrop.device(for: card) {
             MacDrop.pickPhoto(for: device)
             return
@@ -759,7 +764,7 @@ final class ViewerModel: ObservableObject {
                 )
                 return
             }
-            connect(card)
+            connect(card, tapped: tapped)
         } else {
             pair(card)
         }
@@ -901,7 +906,9 @@ final class ViewerModel: ObservableObject {
 
     /// `oneOff` asks for a single visit without pairing: the other person
     /// answers there, it starts view only, and nothing is saved.
-    func connect(_ card: DeviceCard, pinnedCode: String? = nil, oneOff: Bool = false) {
+    func connect(_ card: DeviceCard, pinnedCode: String? = nil, oneOff: Bool = false,
+                 tapped: CFTimeInterval? = nil) {
+        let startup = FirstFrameTrace(start: tapped ?? CACurrentMediaTime(), fromCard: tapped != nil)
         stopListening()
         // One person watches one screen. A second click brings the open
         // session forward rather than opening a second one.
@@ -933,12 +940,13 @@ final class ViewerModel: ObservableObject {
         if oneOff { controller.waitForVisit() }
         window = controller
         openCardID = id
-        controller.show()
+        controller.renderer.beginStartup(startup)
         let bridge = ViewerEventsBridge(renderer: controller.renderer, audio: controller.audio,
                                         model: self, window: controller)
         setPhase(.connecting, for: id)
         Task.detached { [weak self] in
             do {
+                startup.mark(.open)
                 let session: RemoteSession
                 do {
                     session = try RemoteSession.connect(config: config, events: bridge)
@@ -981,6 +989,8 @@ final class ViewerModel: ObservableObject {
                 }
             }
         }
+        // Window ordering and layout can overlap the network handshake.
+        controller.show()
     }
 
     /// Says what probably happened, from what the connection actually did. A
@@ -1161,8 +1171,10 @@ final class ViewerEventsBridge: ViewerEvents, @unchecked Sendable {
         }
     }
 
+    private let dumpEnabled = ProcessInfo.processInfo.environment["OYNA_VIEWER_DUMP"] != nil
+
     func onVideo(data: Data, ptsUs: UInt64, keyframe: Bool) {
-        if ProcessInfo.processInfo.environment["OYNA_VIEWER_DUMP"] != nil {
+        if dumpEnabled {
             dump(data)
         }
         renderer.push(data, ptsUs: ptsUs, keyframe: keyframe)

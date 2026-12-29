@@ -2,6 +2,7 @@ import Foundation
 import MediaPlayer
 import Observation
 import OynaStreamCore
+import OynaRender
 import OSLog
 import QuartzCore
 import SwiftUI
@@ -244,7 +245,8 @@ final class ClientSession {
         }
     }
 
-    func connect() {
+    func connect(tapped: CFTimeInterval? = nil) {
+        let startup = FirstFrameTrace(start: tapped ?? CACurrentMediaTime(), fromCard: tapped != nil)
         disconnect()
         audio.resetCounters()
         guard settings.isValid else { errorMessage = String(localized: "Enter a valid host, port, and stream size."); return }
@@ -302,7 +304,7 @@ final class ClientSession {
                                                   reconnecting: hasShownPicture,
                                                   oneOff: asksOnce)
                     self.engine = engine
-                    try await engine.run(callbacks: callbacks(engine: engine, generation: id, attempt: sessionAttempt))
+                    try await engine.run(callbacks: callbacks(engine: engine, generation: id, attempt: sessionAttempt), startup: startup)
                     throw ClientError.message(String(localized: "The stream ended."))
                 } catch let reconnect as ManualReconnect {
                     guard generation == id, !Task.isCancelled else { return }

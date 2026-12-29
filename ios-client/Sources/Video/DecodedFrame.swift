@@ -8,4 +8,5 @@ struct DecodedFrame: Sendable {
     /// The YUV→RGB matrix the stream declares, so the presenter's shader uses
     /// the right one (plan 09-M3).
     let matrix: ColourMatrix
+    let startup: FirstFrameTrace?
 }

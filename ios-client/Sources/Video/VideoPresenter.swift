@@ -47,7 +47,17 @@ final class VideoPresenter {
             let shown = shownPtsUs
             let snapshot = self.snapshot
             drawing = LatestFrameQueue { frame in
-                guard presenter.present(pixelBuffer: frame.image.buffer, on: layer, matrix: frame.matrix) else { return }
+                let handler: (@Sendable (CFTimeInterval) -> Void)? = frame.startup.map { trace in
+                    { @Sendable time in
+                        if let line = trace.finish(.metal, at: time) { DebugLog.write(line) }
+                    }
+                }
+                guard presenter.present(pixelBuffer: frame.image.buffer, on: layer, matrix: frame.matrix,
+                                        onPresented: handler) else { return }
+                #if targetEnvironment(simulator)
+                // The simulator SDK has no drawable presentation callback.
+                if let line = frame.startup?.finish(.simulator, at: CACurrentMediaTime()) { DebugLog.write(line) }
+                #endif
                 snapshot.update(frame.image.buffer)
                 let isFirst = shown.value.withLock { value in
                     defer { value = frame.ptsMicroseconds }

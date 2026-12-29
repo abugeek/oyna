@@ -1,5 +1,6 @@
 import Foundation
 import OynaStreamCore
+import OynaRender
 import OSLog
 import Synchronization
 
@@ -115,7 +116,11 @@ actor StreamEngine {
         }
     }
 
-    func run(callbacks: StreamCallbacks) async throws {
+    private var startup: FirstFrameTrace?
+
+    func run(callbacks: StreamCallbacks, startup: FirstFrameTrace? = nil) async throws {
+        self.startup = startup?.pending == true ? startup : nil
+        self.startup?.mark(.open)
         DebugLog.write("engine run start")
         do {
             try await transport.open(reconnecting: reconnecting)
@@ -293,6 +298,7 @@ actor StreamEngine {
                 )
                 uplinkResends.removeAll()
             }
+            startup?.mark(.stream)
             streamDescription = stream
             lastSentFPS = nil
             metrics.displayID = stream.displayID
@@ -310,12 +316,12 @@ actor StreamEngine {
             }
             lastVideo = ProcessInfo.processInfo.systemUptime
             lastDecoderReset = lastVideo
+            // The UDP receiver is ready. Put both controls in one TLS write
+            // before main-actor bookkeeping so the host can encode in parallel.
+            var controls: [OYN1Packet] = [.control(20)]
+            if shouldRequestKeyframe() { controls.append(.control(1)) }
+            try await transport.send(controls)
             await callbacks.onStream(stream)
-            try await transport.send([.control(20)])
-            // The host's first IDR can be sent before the UDP socket is ready.
-            // Ask for one after the ACK so a missed startup keyframe cannot
-            // leave the decoder waiting for the next GOP.
-            try await requestKeyframe()
         case 3:
             guard decoder != nil else { throw WireError.malformed("video before helloAck") }
             try await decode(VideoAccessUnit(payload: packet.payload, flags: packet.flags), callbacks: callbacks)
@@ -437,10 +443,14 @@ actor StreamEngine {
 
     private func decode(_ frame: VideoAccessUnit, callbacks: StreamCallbacks) async throws {
         guard let decoder else { return }
+        if let trace = startup {
+            if trace.pending { trace.mark(.video) } else { startup = nil }
+        }
         videoBytes += UInt64(frame.data.count)
         let start = ProcessInfo.processInfo.systemUptime
         do {
             guard let image = try decoder.decode(frame) else { return }
+            startup?.mark(.decoded)
             let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
             decodeTotal += elapsed
             decodeCount += 1
@@ -452,7 +462,7 @@ actor StreamEngine {
                 image: image,
                 ptsMicroseconds: frame.ptsMicroseconds,
                 count: metrics.frameCount,
-                matrix: decoder.colourMatrix
+                matrix: decoder.colourMatrix, startup: startup
             ))
             consecutiveErrors = 0
         } catch {
@@ -471,11 +481,15 @@ actor StreamEngine {
         }
     }
 
-    private func requestKeyframe() async throws {
+    private func shouldRequestKeyframe() -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastKeyframeRequest > 0.5 else { return }
+        guard now - lastKeyframeRequest > 0.5 else { return false }
         lastKeyframeRequest = now
-        try await transport.send([.control(1)])
+        return true
+    }
+
+    private func requestKeyframe() async throws {
+        if shouldRequestKeyframe() { try await transport.send([.control(1)]) }
     }
 
     private func percentile(_ samples: [Double], _ fraction: Double) -> Double {
