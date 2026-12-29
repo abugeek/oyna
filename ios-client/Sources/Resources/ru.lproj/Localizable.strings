@@ -589,3 +589,17 @@
 "sharebox.watch" = "Локальное наблюдение";
 "sharebox.folder" = "Поделиться содержимым папки…";
 "sharebox.folderHint" = "Только видимые файлы верхнего уровня. До 32 файлов.";
+"Nearby · Tap to add" = "Рядом · нажмите, чтобы добавить";
+"Pointer controls" = "Управление указателем";
+"How touch works" = "Управление касаниями";
+"Tap to click, drag to move with the left button held, and hold then release to right-click. Slide two fingers to scroll. Pinch to zoom. Tap with three fingers to show the controls." = "Нажмите для щелчка, проведите для перемещения с зажатой левой кнопкой, удерживайте и отпустите для правого щелчка. Прокручивайте двумя пальцами. Масштабируйте щипком. Коснитесь тремя пальцами, чтобы показать управление.";
+"Controllers" = "Контроллеры";
+"The gamepad appears over the picture when no controller is connected. Mouse look turns the right half into a pointer, for games that aim with the mouse. Larger controls draws every control half again as big without moving it." = "Геймпад появляется поверх изображения, когда контроллер не подключён. «Обзор мышью» превращает правую половину в указатель для игр с прицеливанием мышью. «Крупные элементы» увеличивают каждый элемент в полтора раза, не сдвигая его.";
+"Hide controls" = "Скрыть управление";
+"End" = "Завершить";
+"Quality" = "Качество";
+"Choose Desk, Game or Auto" = "Выберите «Рабочий стол», «Игра» или «Авто»";
+"Backspace" = "Забой";
+"Enter" = "Ввод";
+"Resume video" = "Возобновить видео";
+"Pause video" = "Приостановить видео";

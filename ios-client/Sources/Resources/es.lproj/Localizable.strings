@@ -587,3 +587,17 @@
 "sharebox.watch" = "Supervisión local";
 "sharebox.folder" = "Compartir contenido de una carpeta…";
 "sharebox.folderHint" = "Solo archivos visibles del primer nivel. Hasta 32 archivos.";
+"Nearby · Tap to add" = "Cerca · Toca para añadir";
+"Pointer controls" = "Controles del puntero";
+"How touch works" = "Cómo funciona el tacto";
+"Tap to click, drag to move with the left button held, and hold then release to right-click. Slide two fingers to scroll. Pinch to zoom. Tap with three fingers to show the controls." = "Toca para hacer clic, arrastra para mover con el botón izquierdo pulsado y mantén y suelta para clic derecho. Desliza dos dedos para desplazarte. Pellizca para ampliar. Toca con tres dedos para mostrar los controles.";
+"Controllers" = "Mandos";
+"The gamepad appears over the picture when no controller is connected. Mouse look turns the right half into a pointer, for games that aim with the mouse. Larger controls draws every control half again as big without moving it." = "El mando aparece sobre la imagen cuando no hay ninguno conectado. Vista con ratón convierte la mitad derecha en un puntero, para juegos que apuntan con el ratón. Controles más grandes dibuja cada control un 50 % mayor sin moverlo.";
+"Hide controls" = "Ocultar controles";
+"End" = "Finalizar";
+"Quality" = "Calidad";
+"Choose Desk, Game or Auto" = "Elige Escritorio, Juego o Auto";
+"Backspace" = "Retroceso";
+"Enter" = "Intro";
+"Resume video" = "Reanudar vídeo";
+"Pause video" = "Pausar vídeo";

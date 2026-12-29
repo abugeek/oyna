@@ -589,3 +589,17 @@
 "sharebox.watch" = "Mahalliy kuzatuv";
 "sharebox.folder" = "Jild tarkibini ulashish…";
 "sharebox.folderHint" = "Faqat yuqori darajadagi koʻrinadigan fayllar. 32 tagacha.";
+"Nearby · Tap to add" = "Yaqinda · qo‘shish uchun bosing";
+"Pointer controls" = "Ko‘rsatkich boshqaruvi";
+"How touch works" = "Sensor bilan boshqarish";
+"Tap to click, drag to move with the left button held, and hold then release to right-click. Slide two fingers to scroll. Pinch to zoom. Tap with three fingers to show the controls." = "Bosish uchun teging, chap tugma bosilgan holda surish uchun torting, o‘ng tugma uchun ushlab turib qo‘yib yuboring. Aylantirish uchun ikki barmoqni suring. Masshtab uchun barmoqlarni yaqinlashtiring yoki uzoqlashtiring. Boshqaruvni ko‘rsatish uchun uch barmoq bilan teging.";
+"Controllers" = "Kontrollerlar";
+"The gamepad appears over the picture when no controller is connected. Mouse look turns the right half into a pointer, for games that aim with the mouse. Larger controls draws every control half again as big without moving it." = "Kontroller ulanmaganida geympad tasvir ustida paydo bo‘ladi. Sichqoncha bilan qarash sichqoncha bilan nishonga olinadigan o‘yinlar uchun o‘ng yarmini ko‘rsatkichga aylantiradi. Kattaroq tugmalar har bir tugmani joyidan siljitmay bir yarim baravar katta chizadi.";
+"Hide controls" = "Boshqaruvni yashirish";
+"End" = "Tugatish";
+"Quality" = "Sifat";
+"Choose Desk, Game or Auto" = "Ish stoli, O‘yin yoki Avtoni tanlang";
+"Backspace" = "O‘chirish";
+"Enter" = "Enter";
+"Resume video" = "Videoni davom ettirish";
+"Pause video" = "Videoni to‘xtatib turish";

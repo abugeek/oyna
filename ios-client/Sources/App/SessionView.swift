@@ -452,7 +452,7 @@ struct SessionView: View {
         let opening = !revealed && !session.isConnecting
         return VStack(alignment: .leading, spacing: 1) {
             Text(session.deviceName).font(.subheadline.weight(.semibold))
-                .lineLimit(1).truncationMode(.middle)
+                .lineLimit(2).minimumScaleFactor(0.85).truncationMode(.middle)
             HStack(spacing: 5) {
                 Circle().fill(opening ? .orange : session.qualityColor).frame(width: 7, height: 7)
                 Text(opening ? "Connecting…" : session.qualityWord)
