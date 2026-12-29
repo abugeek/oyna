@@ -25,8 +25,7 @@ what to attack, how to build it and what we already know.
 3. **New OYN2/OYN1 packet types.** Cursor shape and update
    (`crates/protocol/src/input_udp.rs`), motion hints
    (`crates/oyna-transport/src/motion.rs`), audio datagrams
-   (`crates/oyna-transport/src/audio.rs`), input batches, tiles
-   (`fuzz/fuzz_targets/tile_codec_decode.rs`), capabilities JSON
+   (`crates/oyna-transport/src/audio.rs`), input batches, capabilities JSON
    (`HostFeatures` in `crates/viewer`).
 4. **File transfer.** `crates/protocol/src/files/*`, `crates/host-macos/src/files.rs`
    (quarantine, `O_NOFOLLOW`, never-overwrite link), the viewer sender, and the
