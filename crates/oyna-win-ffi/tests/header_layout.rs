@@ -32,7 +32,7 @@ use oyna_win_ffi::{
 
 #[test]
 fn the_abi_version_is_the_one_in_the_header() {
-    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 24);
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 25);
     assert_eq!(
         oyna_win_ffi::oyna_win_ffi_abi_version(),
         OYNA_WIN_FFI_ABI_VERSION

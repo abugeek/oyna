@@ -206,7 +206,8 @@ pub use thumbnail::{OYNA_THUMBNAIL_MAX_SIDE, nv12_to_bgra, oyna_thumbnail_fetch}
 /// devices, decoded with Windows' H.264 decoder).
 /// Version 24 combines Drop, device actions, picture readback, clipboard pictures,
 /// live marks and audio-only sessions.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 24;
+/// Version 25 queues hover pre-connect without blocking the caller.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 25;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;

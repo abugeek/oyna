@@ -384,7 +384,7 @@ async fn a_rejected_codec_falls_back_to_h264() {
 async fn preconnect_disabled_on_battery_power() {
     let host = support::start_host(support::HostOptions::default()).await;
     let request = ConnectRequest::new("127.0.0.1", host.port);
-    let runtime = ViewerRuntime::new();
+    let runtime = ViewerRuntime::new().with_isolated_preconnect_pool();
 
     // When running on battery power, pre-connect must decline speculation to save battery
     let _guard = oyna_viewer::set_test_battery_override(true);
@@ -407,7 +407,7 @@ async fn preconnect_warms_encoder_and_activates_on_connect() {
     request.height = 360;
     request.fps = 30;
 
-    let runtime = ViewerRuntime::new();
+    let runtime = ViewerRuntime::new().with_isolated_preconnect_pool();
 
     // 1. Speculative hover: starts pre-connect on mains power
     let preconnected = runtime
@@ -440,7 +440,7 @@ async fn preconnect_cancels_cleanly_on_demand() {
     let _guard = oyna_viewer::set_test_battery_override(false);
     let host = support::start_host(support::HostOptions::default()).await;
     let request = ConnectRequest::new("127.0.0.1", host.port);
-    let runtime = ViewerRuntime::new();
+    let runtime = ViewerRuntime::new().with_isolated_preconnect_pool();
 
     let preconnected = runtime
         .pre_connect(&request)
@@ -451,6 +451,46 @@ async fn preconnect_cancels_cleanly_on_demand() {
     // Cancel pre-connection (e.g. mouse left device card)
     runtime.cancel_pre_connect();
 
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn preconnect_can_be_cancelled_before_poll_and_during_handshake() {
+    let _guard = oyna_viewer::set_test_battery_override(false);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ConnectRequest::new("127.0.0.1", listener.local_addr().unwrap().port());
+    let viewer = ViewerRuntime::new().with_isolated_preconnect_pool();
+    let pending = viewer.pre_connect(&request);
+    viewer.cancel_pre_connect();
+    assert!(!pending.await.unwrap());
+
+    let task = tokio::spawn(viewer.pre_connect(&request));
+    let (_socket, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    viewer.cancel_pre_connect();
+    let warmed = tokio::time::timeout(Duration::from_secs(1), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(!warmed);
+}
+
+#[tokio::test]
+async fn preconnect_cannot_bypass_a_change_to_device_auth() {
+    let _guard = oyna_viewer::set_test_battery_override(false);
+    let host = support::start_host(support::HostOptions::default()).await;
+    let viewer = ViewerRuntime::new().with_isolated_preconnect_pool();
+    let mut request = ConnectRequest::new("127.0.0.1", host.port);
+    assert!(viewer.pre_connect(&request).await.unwrap());
+    request.auth = oyna_viewer::Auth::Device;
+    let sink = Arc::new(support::RecordingSink::default());
+    assert!(matches!(
+        viewer.connect(&request, sink).await,
+        Err(oyna_viewer::ViewerError::NoIdentity { .. })
+    ));
     host.stop().await;
 }
 

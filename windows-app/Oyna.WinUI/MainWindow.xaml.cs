@@ -402,8 +402,6 @@ public sealed partial class MainWindow : Window
         return _host != IntPtr.Zero && Native.oyna_host_is_paused(_host, out var p) == 0 && p != 0;
     }
 
-    private DispatcherTimer? _preconnectCancelTimer;
-
     private void HostRow_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
         if (sender is SelectorItem row)
@@ -482,58 +480,37 @@ public sealed partial class MainWindow : Window
         visual.StartAnimation("Scale", spring);
     }
 
+    private (byte Codec, byte Mask) SelectedCodec() => CodecBox.SelectedIndex switch
+    {
+        1 => (Native.CodecH264, (byte)0),
+        2 => (Native.CodecHevc, (byte)0),
+        3 => (Native.CodecAv1, (byte)0),
+        _ => ((byte)0, Native.CodecMaskAll),
+    };
+
     private void TryPreconnect(DeviceCard host)
     {
-        if (!host.IsKnown || host.NeedsUpdate || string.IsNullOrWhiteSpace(host.Host))
+        if (!host.IsKnown || !host.IsNearby || host.Kind != Native.DeviceKindPersonal ||
+            host.NeedsUpdate || host.IsFilesOnly || host.IsLoginScreen ||
+            string.IsNullOrWhiteSpace(host.Host) || _openSessions.ContainsKey($"{host.Host}:{host.Port}"))
         {
             return;
         }
-        _preconnectCancelTimer?.Stop();
-        // Phase 2 D8: Pre-connect speculative session on hover / focus for paired devices
-        var h = host.Host;
-        var port = host.Port;
-        var hostPtr = NativeStrings.Utf8(h);
-        var req = new ConnectRequest
-        {
-            Host = hostPtr,
-            PairingCode = IntPtr.Zero,
-            Port = port,
-            Width = 2560,
-            Height = 1440,
-            Fps = 60,
-            BitrateKbps = 20_000,
-            Auth = Native.AuthDevice,
-            Quality = 0,
-            Transport = Native.TransportUdp,
-            Codec = 0,
-            CodecMask = Native.CodecMaskAll,
-        };
+        var (codec, mask) = SelectedCodec();
+        var options = new SessionOptions { Host = host.Host, Port = host.Port, Codec = codec, CodecMask = mask };
+        var address = NativeStrings.Utf8(options.Host);
         try
         {
-            var res = Native.oyna_session_pre_connect(in req, App.Identity);
-            if (res == 1)
-            {
-                Log.Write("preconnect", $"pre-connecting to {host.Name} ({h}:{port})");
-                // Pre-connect session auto-drops after 3 s if user doesn't click
-                if (_preconnectCancelTimer is null)
-                {
-                    _preconnectCancelTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-                    _preconnectCancelTimer.Tick += (_, _) => CancelPreconnect();
-                }
-                _preconnectCancelTimer.Start();
-            }
+            var request = options.ToRequest(address, IntPtr.Zero);
+            Native.oyna_session_pre_connect(in request, App.Identity);
         }
         finally
         {
-            Marshal.FreeHGlobal(req.Host);
+            Marshal.FreeHGlobal(address);
         }
     }
 
-    private void CancelPreconnect()
-    {
-        _preconnectCancelTimer?.Stop();
-        Native.oyna_session_cancel_pre_connect();
-    }
+    private static void CancelPreconnect() => Native.oyna_session_cancel_pre_connect();
 
     internal void ShowFromTray()
     {
@@ -1490,13 +1467,7 @@ public sealed partial class MainWindow : Window
         string code,
         IReadOnlyList<string>? initialFiles = null, byte[]? listenKey = null)
     {
-        var (codec, codecMask) = CodecBox.SelectedIndex switch
-        {
-            1 => (Native.CodecH264, (byte)0),
-            2 => (Native.CodecHevc, (byte)0),
-            3 => (Native.CodecAv1, (byte)0),
-            _ => ((byte)0, Native.CodecMaskAll),
-        };
+        var (codec, codecMask) = SelectedCodec();
         var options = new SessionOptions
         {
             Host = host,
@@ -1504,10 +1475,6 @@ public sealed partial class MainWindow : Window
             DisplayName = name,
             Auth = auth,
             PairingCode = auth == Native.AuthPinned ? code : string.Empty,
-            Width = 2560,
-            Height = 1440,
-            Fps = 60,
-            BitrateKbps = 20_000,
             Codec = codec,
             CodecMask = codecMask,
             InitialFilesToSend = initialFiles,
@@ -3137,6 +3104,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         args.Cancel = true;
+        CancelPreconnect();
         AppWindow.Hide();
         StopWatching();
     }
@@ -3149,6 +3117,7 @@ public sealed partial class MainWindow : Window
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        CancelPreconnect();
         _marks.Close();
         StopDrop();
         _watchingBanner?.CloseBanner();

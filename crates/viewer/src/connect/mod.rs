@@ -255,15 +255,14 @@ impl ViewerRuntime {
         request: &ConnectRequest,
         sink: Arc<dyn SessionSink>,
     ) -> Result<SessionHandle, ViewerError> {
-        let key = (request.host.clone(), request.port);
-        let mut pre_opened = None;
-        if let Ok(mut guard) = self.preconnect_pool.entry.lock()
-            && let Some(entry) = guard.as_ref()
-            && entry.key == key
-            && entry.created_at.elapsed() < Duration::from_secs(3)
-        {
-            pre_opened = guard.take().map(|e| e.session);
+        // The foreground request wins over any outstanding speculative handshake.
+        let pre_opened = {
+            let mut pool = self.preconnect_pool.lock();
+            pool.cancelled.send_replace(());
+            pool.ready.take()
         }
+        .filter(|entry| entry.matches(request, self.device.as_ref()))
+        .map(|entry| entry.session);
 
         let (opened, from_preconnect) = match pre_opened {
             Some(session) => {
@@ -301,53 +300,75 @@ impl ViewerRuntime {
     /// # Errors
     ///
     /// Any [`ViewerError`] encountered during handshake.
-    pub async fn pre_connect(&self, request: &ConnectRequest) -> Result<bool, ViewerError> {
-        if crate::power::is_on_battery() {
-            tracing::debug!("skipping pre-connect: device is running on battery");
-            return Ok(false);
-        }
-
-        let key = (request.host.clone(), request.port);
-        if let Ok(guard) = self.preconnect_pool.entry.lock()
-            && let Some(entry) = guard.as_ref()
-            && entry.key == key
-            && entry.created_at.elapsed() < Duration::from_secs(3)
-        {
-            return Ok(true);
-        }
-
-        self.cancel_pre_connect();
-
-        let mut pre_req = request.clone();
-        pre_req.preconnect = true;
-        let opened = self.open_session(&pre_req).await?;
-
-        let pool_clone = Arc::clone(&self.preconnect_pool);
-        let key_clone = key.clone();
-        if let Ok(mut guard) = self.preconnect_pool.entry.lock() {
-            *guard = Some(PreconnectedEntry {
-                key,
-                session: opened,
-                created_at: std::time::Instant::now(),
-            });
-        }
-
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(3)).await;
-            if let Ok(mut guard) = pool_clone.entry.lock()
-                && let Some(entry) = guard.as_ref()
-                && entry.key == key_clone
-                && entry.created_at.elapsed() >= Duration::from_secs(3)
-            {
-                tracing::debug!("preconnect session expired after 3.0 s; dropping");
-                let _ = guard.take();
+    pub fn pre_connect(
+        &self,
+        request: &ConnectRequest,
+    ) -> impl std::future::Future<Output = Result<bool, ViewerError>> + Send + 'static + use<> {
+        // Register before spawning. A pointer exit can arrive before the executor
+        // first polls the future, including during the shell's hover delay.
+        let mut cancelled = {
+            let state = self.preconnect_pool.lock();
+            state.cancelled.send_replace(());
+            state.cancelled.subscribe()
+        };
+        let viewer = self.clone();
+        let request = request.clone();
+        async move {
+            if crate::power::is_on_battery() {
+                return Ok(false);
             }
-        });
-
-        Ok(true)
+            let pool = &viewer.preconnect_pool;
+            {
+                let mut state = pool.lock();
+                if cancelled.has_changed().unwrap_or(true) {
+                    return Ok(false);
+                }
+                if state
+                    .ready
+                    .as_ref()
+                    .is_some_and(|entry| entry.matches(&request, viewer.device.as_ref()))
+                {
+                    return Ok(true);
+                }
+                state.ready = None;
+            }
+            let mut pre_req = request.clone();
+            pre_req.preconnect = true;
+            let opened = tokio::select! {
+                biased;
+                _ = cancelled.changed() => return Ok(false),
+                result = viewer.open_session(&pre_req) => result?,
+            };
+            {
+                let mut state = pool.lock();
+                // Cancellation may have raced the final poll of open_session.
+                if cancelled.has_changed().unwrap_or(true) {
+                    return Ok(false);
+                }
+                state.ready = Some(PreconnectedEntry {
+                    request,
+                    device: viewer.device,
+                    session: opened,
+                    created_at: std::time::Instant::now(),
+                });
+            }
+            let pool = Arc::clone(pool);
+            tokio::spawn(async move {
+                tokio::time::sleep(transport::STANDBY_TTL).await;
+                let mut state = pool.lock();
+                if state
+                    .ready
+                    .as_ref()
+                    .is_some_and(|entry| entry.created_at.elapsed() >= transport::STANDBY_TTL)
+                {
+                    state.ready = None;
+                }
+            });
+            Ok(true)
+        }
     }
 
-    /// Cancels any active pre-connected standby session.
+    /// Cancels a pending handshake or drops a ready standby session.
     pub fn cancel_pre_connect(&self) {
         self.preconnect_pool.cancel();
     }

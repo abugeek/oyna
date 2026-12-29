@@ -255,21 +255,7 @@ public sealed partial class SessionWindow : Window
         var code = NativeStrings.Utf8(_options.PairingCode);
         try
         {
-            var request = new ConnectRequest
-            {
-                Host = host,
-                PairingCode = code,
-                Port = _options.Port,
-                Width = _options.Width,
-                Height = _options.Height,
-                Fps = _options.Fps,
-                BitrateKbps = _options.BitrateKbps,
-                Auth = _options.Auth,
-                Quality = 0,
-                Transport = Native.TransportUdp,
-                Codec = _options.Codec,
-                CodecMask = _options.CodecMask,
-            };
+            var request = _options.ToRequest(host, code);
             var callbacks = new SessionCallbacks
             {
                 OnState = (delegate* unmanaged[Cdecl]<void*, int, byte*, void>)&OnState,

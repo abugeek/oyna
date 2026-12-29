@@ -14,7 +14,7 @@ This section records the current code. The proposal below describes further work
 
 ### Before release
 
-1. Build and test Windows on x64, including the native presenter and ABI 24 library. Exercise both presentation modes with and without Tesseract.
+1. Build and test Windows on x64, including the native presenter and ABI 25 library. Exercise both presentation modes with and without Tesseract.
 2. Play speech on a Mac and listen from each client. Lock each phone, interrupt playback with a call, change headphones, then stop from system controls. Check that capture ends and no video session opens. Repeat with Windows and an actively sharing Android source.
 3. Try a view-only peer, a one-off peer and an older host. Confirm refusal. Revoke trust during playback and verify teardown on both ends.
 4. Show a known error code on a remote screen. Copy just the digits, confirm the remote clipboard is unchanged with sync enabled, and repeat after rotation or resize. Check blank frames and cancel during recognition. Measure first use separately from repeat runs.
@@ -27,7 +27,7 @@ This section records the current code. The proposal below describes further work
 - The source samples once a minute. Visible clients refresh on a one- to two-minute interval. The first discharge crossing to 20% or less warns the user. After a warning, reaching 25% arms it again. There are no background notifications.
 - Check low power, charging, full and a desktop without a battery. Close a phone and check the clock badge, reopen it, then remove the pairing and verify the reading disappears. Where possible change the wall clock during the test. Elapsed time uses a monotonic clock.
 
-**Windows Drop.** Install the WinUI build and its matching ABI 24 DLL. One Drop listener handles files, screen requests and device actions. The Receiving row controls who can send files. Settings lets the user choose a folder when Drop is idle. The default is Downloads/Oyna.
+**Windows Drop.** Install the WinUI build and its matching ABI 25 DLL. One Drop listener handles files, screen requests and device actions. The Receiving row controls who can send files. Settings lets the user choose a folder when Drop is idle. The default is Downloads/Oyna.
 
 1. With screen sharing off, send a photo from a paired phone. Personal devices can deliver automatically under the existing access rules. For a Saved peer, test decline and accept when prompted. Check the file bytes and the download zone marker on Windows.
 2. On Windows, choose **Send Files** on a device that is ready for Drop, or drag files onto its card. Confirm that the desktop stays closed. Repeat with an older nearby host that has no Drop support and check the session transfer path.

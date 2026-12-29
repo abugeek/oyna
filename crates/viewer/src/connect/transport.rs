@@ -23,14 +23,40 @@ const PINNED_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// A pre-connected standby session awaiting activation.
 pub(crate) struct PreconnectedEntry {
-    pub(crate) key: (String, u16),
+    pub(super) request: super::ConnectRequest,
+    pub(super) device: Option<Arc<DeviceRuntime>>,
     pub(crate) session: OpenedSession,
     pub(crate) created_at: std::time::Instant,
 }
 
 #[derive(Default)]
 pub(crate) struct PreconnectPool {
-    pub(super) entry: std::sync::Mutex<Option<PreconnectedEntry>>,
+    pub(super) state: std::sync::Mutex<Standby>,
+}
+
+#[derive(Default)]
+pub(super) struct Standby {
+    pub(super) ready: Option<PreconnectedEntry>,
+    // Every superseding request advances the version, even with no listeners.
+    pub(super) cancelled: tokio::sync::watch::Sender<()>,
+}
+
+pub(super) const STANDBY_TTL: Duration = Duration::from_secs(3);
+
+impl PreconnectedEntry {
+    pub(super) fn matches(
+        &self,
+        request: &super::ConnectRequest,
+        device: Option<&Arc<DeviceRuntime>>,
+    ) -> bool {
+        self.created_at.elapsed() < STANDBY_TTL
+            && self.request == *request
+            && match (&self.device, device) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
+    }
 }
 
 pub(super) static SHARED_PRECONNECT_POOL: std::sync::LazyLock<Arc<PreconnectPool>> =
@@ -43,12 +69,16 @@ impl std::fmt::Debug for PreconnectPool {
 }
 
 impl PreconnectPool {
+    pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, Standby> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub(crate) fn cancel(&self) {
-        if let Ok(mut guard) = self.entry.lock()
-            && let Some(_entry) = guard.take()
-        {
-            tracing::debug!("cancelled pre-connected session");
-        }
+        let mut state = self.lock();
+        state.cancelled.send_replace(());
+        state.ready = None;
     }
 }
 

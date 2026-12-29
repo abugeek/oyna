@@ -2689,8 +2689,8 @@ pub unsafe extern "C" fn oyna_session_trigger_tcp_fallback(session: *mut OynaSes
 
 /// Speculatively pre-connects to a host on hover while on mains power (Phase 2 D8).
 ///
-/// Returns 1 if pre-connected, 0 if skipped (e.g. running on battery),
-/// or an error code on invalid parameters or network failure.
+/// Returns 1 when queued or an error code for invalid parameters or runtime
+/// setup failure. Power checks and the handshake run on the worker.
 ///
 /// # Safety
 ///
@@ -2721,10 +2721,16 @@ pub unsafe extern "C" fn oyna_session_pre_connect(
         Some(device) => ViewerRuntime::with_device(device),
         None => ViewerRuntime::new(),
     };
-    match runtime.block_on(viewer.pre_connect(&parsed.request)) {
-        Ok(preconnected) => i32::from(preconnected),
-        Err(e) => fail_message(OYNA_ERROR_INTERNAL, &format!("pre-connect failed: {e}")),
-    }
+    // Register before returning so even a quick pointer exit cancels the work.
+    // The future owns the request and identity. No borrowed C pointers escape.
+    let warmup = viewer.pre_connect(&parsed.request);
+    runtime.spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if let Err(error) = warmup.await {
+            tracing::debug!(%error, "standby connection unavailable");
+        }
+    });
+    1
 }
 
 /// Cancels any active pre-connected standby session (Phase 2 D8).
@@ -2960,6 +2966,48 @@ pub(crate) unsafe fn parse_request(
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicI32;
+
+    #[test]
+    fn hover_returns_before_the_host_answers_and_owns_its_address()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let _power = oyna_viewer::set_test_battery_override(false);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let (sent, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let host = c"127.0.0.1".to_owned();
+            let request = OynaConnectRequest {
+                host: host.as_ptr(),
+                pairing_code: ptr::null(),
+                port,
+                width: 640,
+                height: 360,
+                fps: 30,
+                bitrate_kbps: 4000,
+                auth: OYNA_AUTH_PLAIN,
+                quality: 0,
+                transport: OYNA_TRANSPORT_UDP,
+                codec: 0,
+                codec_mask: OYNA_CODEC_MASK_ALL,
+            };
+            // SAFETY: the address lives through the call and plain auth needs no identity.
+            let result = unsafe { oyna_session_pre_connect(&raw const request, ptr::null()) };
+            drop(host);
+            let _ = sent.send(result);
+        });
+        // The listener deliberately never responds to the hello.
+        assert_eq!(received.recv_timeout(Duration::from_secs(2))?, 1);
+        let runtime = runtime()?;
+        runtime.block_on(async {
+            let server = tokio::net::TcpListener::from_std(listener)?;
+            let (_socket, _) =
+                tokio::time::timeout(Duration::from_secs(2), server.accept()).await??;
+            // SAFETY: cancellation accepts no arguments and can run on any thread.
+            assert_eq!(unsafe { oyna_session_cancel_pre_connect() }, OYNA_OK);
+            Ok(())
+        })
+    }
 
     /// What the test callback saw. Only the one test below uses it, so the
     /// tests running in parallel cannot race on it.

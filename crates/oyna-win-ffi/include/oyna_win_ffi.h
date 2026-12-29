@@ -32,7 +32,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 24u
+#define OYNA_WIN_FFI_ABI_VERSION 25u
 
 /* Controller driver state (ABI 10, OynaHostStatus.controller_driver). */
 #define OYNA_DRIVER_MISSING 0 /* not installed: offer the installer */
@@ -462,6 +462,8 @@ int32_t oyna_session_is_paused(const void *session, int32_t *out_paused);
 int32_t oyna_session_is_preconnected(const void *session, int32_t *out_preconnected);
 int32_t oyna_session_activate(void *session);
 int32_t oyna_session_trigger_tcp_fallback(void *session);
+/* ABI 25 returns 1 when queued. The caller can release its strings immediately.
+ * Cancel stops pending handshakes and discards ready standby sessions. */
 int32_t oyna_session_pre_connect(const OynaConnectRequest *request, const void *identity);
 int32_t oyna_session_cancel_pre_connect(void);
 

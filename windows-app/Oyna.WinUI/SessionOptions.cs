@@ -46,4 +46,20 @@ internal sealed class SessionOptions
     /// so Ctrl+C and Ctrl+V copy and paste there.
     /// </summary>
     public bool HostIsMac { get; init; }
+
+    internal ConnectRequest ToRequest(IntPtr host, IntPtr code) => new()
+    {
+        Host = host,
+        PairingCode = code,
+        Port = Port,
+        Width = Width,
+        Height = Height,
+        Fps = Fps,
+        BitrateKbps = BitrateKbps,
+        Auth = Auth,
+        Quality = 0,
+        Transport = Native.TransportUdp,
+        Codec = Codec,
+        CodecMask = CodecMask,
+    };
 }
