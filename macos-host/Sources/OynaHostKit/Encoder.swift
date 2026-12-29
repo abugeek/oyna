@@ -161,11 +161,8 @@ public final class VideoEncoder {
             return (status, out)
         }
 
-        // Ask for the hardware encoder and VideoToolbox's low-latency rate
-        // control. At high frame rates that combination can select the
-        // software HEVC encoder, which rejects constant quality. The named
-        // hardware encoder is the fallback: it supports CQ at 120 fps, but not
-        // low-latency rate control, so it is a deliberate trade.
+        // The named hardware encoder accepts constant quality. Try it first
+        // in quality mode so startup only allocates one encoder session.
         let lowLatencySpec: [String: Any] = [
             kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: true,
             kVTVideoEncoderSpecification_EnableLowLatencyRateControl as String: true,
@@ -175,52 +172,36 @@ public final class VideoEncoder {
             kVTVideoEncoderSpecification_EncoderID as String: hardwareEncoderID,
         ]
 
-        var usedLowLatency = true
-        var (status, sessionOut) = makeSession(lowLatencySpec as CFDictionary)
-        if status != noErr {
-            log("low-latency encoder spec unavailable (\(status)); requesting the hardware encoder")
-            usedLowLatency = false
-            (status, sessionOut) = makeSession(hardwareSpec as CFDictionary)
-        }
-        if status != noErr {
-            log("hardware encoder spec unavailable (\(status)); using the default encoder")
-            usedLowLatency = false
-            (status, sessionOut) = makeSession(nil)
-        }
-        guard status == noErr, let session = sessionOut else {
-            throw HostError.encoder("VTCompressionSessionCreate(\(codec.label)) failed (\(status))")
-        }
-        self.session = session
-
-        var qualityApplied = configureSession(bitrateKbps: bitrateKbps, lowLatency: usedLowLatency)
-        if rateControl == .quality, !qualityApplied, usedLowLatency {
-            // Low-latency rate control won video encoder selection but lost
-            // ConstantQualityFactor. Try the explicit AVE encoder ID without
-            // the low-latency spec. This is the important path for 1440p120:
-            // the software fallback otherwise spends the whole budget with
-            // average-bitrate control and cannot keep up.
-            log("low-latency encoder rejected constant quality; retrying with the hardware encoder")
-            let (fallbackStatus, fallbackOut) = makeSession(hardwareSpec as CFDictionary)
-            if fallbackStatus == noErr, let fallback = fallbackOut {
-                VTCompressionSessionInvalidate(session)
-                self.session = fallback
-                usedLowLatency = false
-                qualityApplied = configureSession(bitrateKbps: bitrateKbps, lowLatency: false)
-            } else {
-                log("hardware encoder fallback failed (\(fallbackStatus)); keeping the low-latency encoder")
-                self.session = session
+        let quality = (hardwareSpec as CFDictionary, false)
+        let realtime = (lowLatencySpec as CFDictionary, true)
+        let preferences: [(CFDictionary?, Bool)] = rateControl == .quality
+            ? [quality, realtime, (nil, false)]
+            : [realtime, quality, (nil, false)]
+        var lastError: OSStatus = noErr
+        var usedLowLatency = false
+        for (spec, lowLatency) in preferences {
+            let (status, candidate) = makeSession(spec)
+            guard status == noErr, let candidate else {
+                lastError = status
+                continue
             }
+            self.session = candidate
+            usedLowLatency = lowLatency
+            let configured = configureSession(bitrateKbps: bitrateKbps, lowLatency: usedLowLatency)
+            let prepare = VTCompressionSessionPrepareToEncodeFrames(candidate)
+            guard prepare == noErr else {
+                lastError = prepare
+                VTCompressionSessionInvalidate(candidate)
+                self.session = nil
+                continue
+            }
+            if rateControl == .quality, !configured {
+                log("encoder does not support constant quality; using its fallback rate control")
+            }
+            break
         }
-        if rateControl == .quality, !qualityApplied {
-            log("encoder does not support constant quality; using its fallback rate control")
-        }
-
-        guard let finalSession = self.session else {
-            throw HostError.encoder("encoder session disappeared during setup")
-        }
-        let prepare = VTCompressionSessionPrepareToEncodeFrames(finalSession)
-        if prepare != noErr {
-            throw HostError.encoder("PrepareToEncodeFrames failed (\(prepare))")
+        guard session != nil else {
+            throw HostError.encoder("VideoToolbox setup failed (\(lastError))")
         }
         let qualityDetail = rateControl == .quality ? String(format: " %.2f", qualityFactor) : ""
         log("encoder ready: \(width)x\(height) \(codec.label) @ \(bitrateKbps) kbps, \(fps) fps, \(rateControl.rawValue)\(qualityDetail), \(usedLowLatency ? "low-latency" : "hardware")")

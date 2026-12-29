@@ -9,8 +9,8 @@
 //! The behaviour is a port of the Swift host's `ScreenCapturer`, `VideoEncoder`,
 //! `DisplayMode` and the `--encodetest`/`--selftest` commands, not a redesign:
 //!
-//! - encoder: hardware encoder + low-latency rate control first, the named AVE
-//!   hardware encoder second, the default encoder last; constant quality 0.72
+//! - encoder: prefer named AVE hardware for constant quality and low-latency
+//!   hardware for VBR. Try the platform default last. Constant quality 0.72
 //!   with `DataRateLimits`, then native VBR, then average bitrate;
 //! - capture: NV12 video range, `scalesToFit`, queue depth 3, `1/fps` (90% of
 //!   it above 30 fps) frame intervals, only `SCFrameStatus.complete` frames

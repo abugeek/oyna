@@ -412,3 +412,58 @@ struct Stats {
 fn even(value: u32) -> u32 {
     value.max(2) & !1
 }
+
+/// Exercise actual encoder startup without reading a display. Allocate and
+/// paint the synthetic source before timing each fresh session.
+#[cfg(test)]
+#[test]
+#[ignore = "requires VideoToolbox on a Mac"]
+fn measure_encoder_startup() {
+    use std::time::Instant;
+    struct FirstFrame(std::sync::mpsc::Sender<Instant>);
+    impl FrameSink for FirstFrame {
+        fn on_encoded(&self, frame: EncodedFrame<'_>) {
+            if frame.keyframe && !frame.data.is_empty() {
+                let _ = self.0.send(Instant::now());
+            }
+        }
+    }
+
+    let buffer = sys::create_pixel_buffer(1280, 720).expect("allocate NV12");
+    sys::fill_test_pattern(&buffer, 0).expect("synthetic picture");
+    for codec in [WireCodec::H264, WireCodec::Hevc] {
+        for quality in [false, true] {
+            let mut ready = Vec::new();
+            let mut first = Vec::new();
+            for _ in 0..21 {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let start = Instant::now();
+                let encoder = Encoder::start(
+                    codec,
+                    1280,
+                    720,
+                    60,
+                    8_000_000,
+                    quality,
+                    DEFAULT_QUALITY_FACTOR,
+                    Arc::new(FirstFrame(tx)),
+                    MediaTimeline::new(),
+                )
+                .expect("encoder");
+                ready.push(start.elapsed().as_micros());
+                encoder.encode(&buffer, 0, sys::monotonic_now_us(), true);
+                let frame = rx
+                    .recv_timeout(Duration::from_secs(2))
+                    .expect("first keyframe");
+                first.push(frame.duration_since(start).as_micros());
+                encoder.finish();
+            }
+            ready.sort_unstable();
+            first.sort_unstable();
+            eprintln!(
+                "vt codec={codec:?} quality={quality} n=21 ready_p50_us={} first_p50_us={} first_p95_us={}",
+                ready[10], first[10], first[19]
+            );
+        }
+    }
+}

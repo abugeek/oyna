@@ -721,7 +721,13 @@ fn start_session(
     timeline: &Arc<MediaTimeline>,
     sink: Arc<dyn FrameSink>,
 ) -> Result<Running, String> {
+    let content = sys::request_content();
+    let started = std::time::Instant::now();
     let encoder = Arc::new(start_encoder(&session, Arc::clone(&sink), timeline)?);
+    tracing::debug!(
+        encoder_us = started.elapsed().as_micros() as u64,
+        "VideoToolbox prepared"
+    );
     if let Ok(mut slot) = shared.encoder.lock() {
         *slot = Some(Arc::clone(&encoder));
     }
@@ -729,6 +735,7 @@ fn start_session(
         shared: Arc::clone(shared),
     });
     match sys::CaptureStream::start(
+        content,
         session.display_id,
         session.width,
         session.height,
@@ -790,6 +797,7 @@ fn reconfigure(
         shared: Arc::clone(shared),
     });
     match sys::CaptureStream::start(
+        sys::request_content(),
         next.display_id,
         next.width,
         next.height,

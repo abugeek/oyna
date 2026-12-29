@@ -224,6 +224,11 @@ pub(crate) fn display_info(index: usize) -> Result<DisplayInfo, String> {
 ///
 /// A message naming the missing display.
 pub(crate) fn display_id(index: usize) -> Result<u32, String> {
+    if index == 0
+        && let Some(id) = sys::main_display_id()
+    {
+        return Ok(id);
+    }
     let displays = sys::shareable_displays()?;
     Ok(resolve(&displays, index)?.id)
 }

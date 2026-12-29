@@ -40,7 +40,7 @@ use objc2_core_graphics::{
     CGBeginDisplayConfiguration, CGCompleteDisplayConfiguration, CGConfigureDisplayWithDisplayMode,
     CGConfigureOption, CGDirectDisplayID, CGDisplayBounds, CGDisplayCopyAllDisplayModes,
     CGDisplayCopyDisplayMode, CGDisplayIsMain, CGDisplayMode, CGDisplayPixelsHigh,
-    CGDisplayPixelsWide, CGError, CGPreflightScreenCaptureAccess,
+    CGDisplayPixelsWide, CGError, CGMainDisplayID, CGPreflightScreenCaptureAccess,
 };
 use objc2_core_media::{
     CMBlockBuffer, CMFormatDescription, CMTime, kCMSampleAttachmentKey_NotSync, kCMTimeInvalid,
@@ -175,6 +175,13 @@ pub(crate) struct ShareableDisplay {
     pub main: bool,
 }
 
+/// Main-display routing needs only the current Core Graphics ID. Capture
+/// still checks that the ID is present in fresh ScreenCaptureKit content.
+pub(crate) fn main_display_id() -> Option<CGDirectDisplayID> {
+    let id = CGMainDisplayID();
+    (id != 0 && CGDisplayIsMain(id)).then_some(id)
+}
+
 /// Displays ScreenCaptureKit reports, in its own enumeration order.
 ///
 /// # Errors
@@ -233,19 +240,35 @@ fn own_application(content: &SCShareableContent) -> Option<Retained<SCRunningApp
 
 /// Blocks until ScreenCaptureKit returns the shareable content.
 fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
+    request_content().wait()
+}
+
+/// A single ScreenCaptureKit query. The capture thread can configure
+/// VideoToolbox while the framework resolves the current display list.
+pub(crate) struct ContentRequest(
+    std::sync::mpsc::Receiver<Result<Retained<SCShareableContent>, String>>,
+);
+
+impl ContentRequest {
+    fn wait(self) -> Result<Retained<SCShareableContent>, String> {
+        self.0
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|error| format!("shareable content lookup: {error}"))?
+    }
+}
+
+pub(crate) fn request_content() -> ContentRequest {
     let (sender, receiver) = std::sync::mpsc::channel();
     let handler = block2::RcBlock::new(
         move |content: *mut SCShareableContent, error: *mut NSError| {
-            let message = nserror_message(error);
-            // SAFETY: ScreenCaptureKit hands the callback a live object for the
-            // duration of the call; retaining it here keeps it alive after the
-            // callback returns.
             // SAFETY: ScreenCaptureKit hands the callback a live object for the
             // duration of the call; retaining it here keeps it alive after the
             // callback returns.
             let content = NonNull::new(content)
                 .and_then(|content| unsafe { Retained::retain(content.as_ptr()) });
-            let _ = sender.send((content, message));
+            let _ = sender.send(content.ok_or_else(|| {
+                nserror_message(error).unwrap_or_else(|| "shareable content unavailable".to_owned())
+            }));
         },
     );
     // SAFETY: The class method retains the completion handler until it fires,
@@ -257,12 +280,7 @@ fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
             &handler,
         );
     }
-    match receiver.recv_timeout(Duration::from_secs(10)) {
-        Ok((Some(content), _)) => Ok(content),
-        Ok((None, Some(message))) => Err(message),
-        Ok((None, None)) => Err("shareable content unavailable".to_owned()),
-        Err(error) => Err(format!("shareable content lookup: {error}")),
-    }
+    ContentRequest(receiver)
 }
 
 /// The refresh rate a display scans out at, or `0` when it does not report one.
@@ -430,6 +448,7 @@ impl CaptureStream {
     /// A message naming the failing step; a missing Screen Recording grant
     /// fails in `startCapture` with ScreenCaptureKit's own error.
     pub(crate) fn start(
+        request: ContentRequest,
         display_id: CGDirectDisplayID,
         width: u32,
         height: u32,
@@ -437,7 +456,7 @@ impl CaptureStream {
         show_cursor: bool,
         delegate: &Arc<dyn CaptureDelegate>,
     ) -> Result<Self, String> {
-        let content = shareable_content()?;
+        let content = request.wait()?;
         // SAFETY: The content object is alive for this function and the array
         // it returns is retained for as long as `displays`.
         let displays = unsafe { content.displays() };
@@ -468,8 +487,8 @@ impl CaptureStream {
             configuration.setColorMatrix(kCVImageBufferYCbCrMatrix_ITU_R_709_2);
             configuration.setQueueDepth(3);
             configuration.setShowsCursor(show_cursor);
-            // Audio has its own stream (the engine starts it before capture and
-            // keeps it across capture restarts). Asking this stream for audio
+            // Audio has its own stream across capture restarts.
+            // Asking this stream for audio
             // too made the audio-only stream stop after ~1 s on macOS 27
             // (2026-11-03): the display's audio tap went to the video stream,
             // whose delegate discards it.
@@ -546,24 +565,6 @@ impl CaptureStream {
                     Some(&queue),
                 )
                 .map_err(|error| format!("add screen output: {}", nserror_text(&error)))?;
-            stream
-                .addStreamOutput_type_sampleHandlerQueue_error(
-                    ProtocolObject::from_ref(&*output),
-                    SCStreamOutputType::Audio,
-                    Some(&queue),
-                )
-                .map_err(|error| format!("add audio output: {}", nserror_text(&error)))?;
-            // A screen output keeps the stream alive; the delegate ignores its
-            // samples (it filters on the output type).
-            stream
-                .addStreamOutput_type_sampleHandlerQueue_error(
-                    ProtocolObject::from_ref(&*output),
-                    SCStreamOutputType::Screen,
-                    Some(&queue),
-                )
-                .map_err(|error| {
-                    format!("add audio stream screen output: {}", nserror_text(&error))
-                })?;
         }
 
         // A cold ScreenCaptureKit stream can take seconds to deliver its first
@@ -1525,107 +1526,59 @@ impl VtEncoder {
         let output = Arc::new(VtOutputHolder(output));
         let refcon = Arc::as_ptr(&output).cast_mut().cast::<c_void>();
 
-        let low_latency_spec = encoder_specification(codec, EncoderSpec::LowLatency);
-        let hardware_spec = encoder_specification(codec, EncoderSpec::Hardware);
-
-        let mut low_latency = true;
-        let mut session = create_session(codec, width, height, Some(&low_latency_spec), refcon);
-        if session.is_none() {
-            tracing::info!("low-latency encoder spec unavailable; requesting the hardware encoder");
-            low_latency = false;
-            session = create_session(codec, width, height, Some(&hardware_spec), refcon);
-        }
-        if session.is_none() {
-            tracing::info!("hardware encoder spec unavailable; using the default encoder");
-            session = create_session(codec, width, height, None, refcon);
-        }
-        let Some(session) = session else {
-            return Err(format!(
-                "VTCompressionSessionCreate({}) failed",
-                codec.label()
-            ));
-        };
-        let session = VtSession(session);
-
-        let mut quality_applied = configure_session(
-            session.session(),
-            codec,
-            fps,
-            bitrate_kbps,
-            rate_control,
-            quality_factor,
-            low_latency,
-        );
-        if rate_control == RateControl::Quality && !quality_applied && low_latency {
-            // Low-latency rate control won encoder selection but rejected
-            // ConstantQualityFactor. At 1440p120 that leaves average-bitrate
-            // control on the software fallback, so retry the named hardware
-            // encoder without the low-latency spec.
-            tracing::info!(
-                "low-latency encoder rejected constant quality; retrying with the hardware encoder"
+        // Low-latency rate control rejects ConstantQualityFactor. Opening it
+        // just to throw it away briefly occupies two hardware sessions.
+        let mut failure = None;
+        for spec in encoder_order(rate_control) {
+            let settings = spec.map(|kind| encoder_specification(codec, kind));
+            let Some(session) = create_session(codec, width, height, settings.as_deref(), refcon)
+            else {
+                continue;
+            };
+            let session = VtSession(session);
+            let low_latency = matches!(spec, Some(EncoderSpec::LowLatency));
+            let configured = configure_session(
+                session.session(),
+                codec,
+                fps,
+                bitrate_kbps,
+                rate_control,
+                quality_factor,
+                low_latency,
             );
-            if let Some(fallback) =
-                create_session(codec, width, height, Some(&hardware_spec), refcon)
-            {
-                // SAFETY: We created `session` and it has not encoded a frame.
+            if let Err(error) = prepare(session.session()) {
+                // SAFETY: This session is ours and has not encoded any frames.
                 unsafe { session.session().invalidate() };
-                low_latency = false;
-                let fallback = VtSession(fallback);
-                quality_applied = configure_session(
-                    fallback.session(),
-                    codec,
-                    fps,
-                    bitrate_kbps,
-                    rate_control,
-                    quality_factor,
-                    false,
-                );
-                prepare(fallback.session())?;
-                tracing::info!(
-                    width,
-                    height,
-                    codec = codec.label(),
-                    bitrate_kbps,
-                    fps,
-                    rate_control = ?rate_control,
-                    quality = quality_applied,
-                    low_latency,
-                    "encoder ready (hardware fallback)"
-                );
-                return Ok(Self {
-                    session: Some(fallback),
-                    _output: output,
-                    codec,
-                    rate_control,
-                    quality_factor,
-                });
+                tracing::debug!(?spec, %error, "encoder preparation failed");
+                failure = Some(error);
+                continue;
             }
-            tracing::warn!("hardware encoder fallback failed; keeping the low-latency encoder");
-        }
-        if rate_control == RateControl::Quality && !quality_applied {
-            tracing::warn!(
-                "encoder does not support constant quality; using its fallback rate control"
+            if rate_control == RateControl::Quality && !configured {
+                tracing::warn!(
+                    "encoder does not support constant quality; using its fallback rate control"
+                );
+            }
+            tracing::info!(
+                width,
+                height,
+                codec = codec.label(),
+                bitrate_kbps,
+                fps,
+                ?rate_control,
+                configured,
+                ?spec,
+                "encoder ready"
             );
+            return Ok(Self {
+                session: Some(session),
+                _output: output,
+                codec,
+                rate_control,
+                quality_factor,
+            });
         }
-        prepare(session.session())?;
-        tracing::info!(
-            width,
-            height,
-            codec = codec.label(),
-            bitrate_kbps,
-            fps,
-            rate_control = ?rate_control,
-            quality = quality_applied,
-            low_latency,
-            "encoder ready"
-        );
-        Ok(Self {
-            session: Some(session),
-            _output: output,
-            codec,
-            rate_control,
-            quality_factor,
-        })
+        Err(failure
+            .unwrap_or_else(|| format!("VTCompressionSessionCreate({}) failed", codec.label())))
     }
 
     /// Latches a new bitrate, exactly like `setBitrate` in the Swift encoder.
@@ -1716,13 +1669,35 @@ impl Drop for VtEncoder {
     }
 }
 
-/// The two encoder specifications the Swift host tries, in order.
-#[derive(Debug, Clone, Copy)]
+/// Explicit hardware preferences before the platform default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EncoderSpec {
     /// Hardware encoder plus VideoToolbox's low-latency rate control.
     LowLatency,
     /// The named AVE hardware encoder.
     Hardware,
+}
+
+fn encoder_order(rate: RateControl) -> [Option<EncoderSpec>; 3] {
+    let quality = Some(EncoderSpec::Hardware);
+    let realtime = Some(EncoderSpec::LowLatency);
+    match rate {
+        RateControl::Quality => [quality, realtime, None],
+        RateControl::Vbr => [realtime, quality, None],
+    }
+}
+
+#[test]
+fn encoder_selection_preserves_both_fallbacks() {
+    use EncoderSpec::{Hardware, LowLatency};
+    assert_eq!(
+        encoder_order(RateControl::Quality),
+        [Some(Hardware), Some(LowLatency), None]
+    );
+    assert_eq!(
+        encoder_order(RateControl::Vbr),
+        [Some(LowLatency), Some(Hardware), None]
+    );
 }
 
 fn encoder_specification(
