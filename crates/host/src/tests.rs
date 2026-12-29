@@ -93,6 +93,7 @@ impl std::fmt::Debug for SinkSlot {
 #[derive(Debug, Default)]
 struct FakeState {
     immediate_frame: Option<tokio::sync::Notify>,
+    finish_open: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
     codec_probes: AtomicUsize,
     opened: AtomicUsize,
     keyframes: AtomicUsize,
@@ -151,6 +152,13 @@ impl DisplaySource for FakeDisplay {
                 send_host_us: 20,
             });
             encoded.notify_one();
+            if let Some(finish) = &self.0.finish_open {
+                finish
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("viewer received first video before capture returned");
+            }
         }
         *self.0.sink.0.lock().expect("sink") = Some(sink);
         Ok(Box::new(FakeCapture(Arc::clone(&self.0))))
@@ -1289,7 +1297,9 @@ async fn capture_overlaps_audio_but_tcp_video_follows_capabilities() {
             Err("no audio".into())
         }
     }
+    let (finish_open, wait_for_video) = std::sync::mpsc::channel();
     let state = Arc::new(FakeState {
+        finish_open: Some(Mutex::new(wait_for_video)),
         immediate_frame: Some(tokio::sync::Notify::new()),
         ..FakeState::default()
     });
@@ -1325,6 +1335,7 @@ async fn capture_overlaps_audio_but_tcp_video_follows_capabilities() {
         serde_json::from_slice::<serde_json::Value>(&caps).unwrap()["audio"],
         false
     );
+    finish_open.send(()).expect("capture still opening");
     drop(client);
     let _ = server.await.expect("session exited on client EOF");
 }

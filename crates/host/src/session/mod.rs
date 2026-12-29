@@ -562,7 +562,7 @@ where
         force_keyframe: Arc::clone(&force_keyframe),
         motion_frames: Arc::clone(&motion_frames),
     };
-    let video_start = tokio::task::spawn_blocking(move || {
+    let mut video_start = tokio::task::spawn_blocking(move || {
         match display_source.open(video_config, video_sink) {
             Ok(mut handle) => {
                 // Wake a still display as soon as it opens.
@@ -599,31 +599,6 @@ where
             };
             tokio::task::spawn_blocking(move || audio.start(settings))
         });
-    let mut capture: Option<Box<dyn CaptureHandle>> = video_start
-        .await
-        .map_err(|error| format!("capture worker: {error}"))?;
-    let audio_result = match audio_started {
-        Some(task) => Some(
-            task.await
-                .unwrap_or_else(|error| Err(format!("audio worker: {error}"))),
-        ),
-        None => None,
-    };
-    let audio_capture = match audio_result {
-        Some(Ok(capture)) => Some(capture),
-        Some(Err(error)) => {
-            tracing::warn!(%error, "system audio capture unavailable");
-            None
-        }
-        None => None,
-    };
-    let audio_available = audio_capture.is_some();
-    let opus_offered = audio_available
-        && config.opus
-        && backends
-            .audio
-            .as_ref()
-            .is_some_and(|audio| audio.opus_available());
     // Plan 18 SC4 / Phase 2 D5: host laptop speaker mute guard while casting/streaming audio.
     let mut speaker_mute_guard: Option<Box<dyn MuteGuard>> = None;
     let mut speaker_mute_enabled = true;
@@ -662,6 +637,31 @@ where
     // Desk/Game switch and never sends `SET_MODE`.
     let game_offered = gamepad_offered.map(|_| oyna_protocol::GameCapability::current());
     let mut extras = extras::SessionExtras::new(access, trust.is_some());
+    // Resolve optional capabilities while the native workers are opening.
+    // Only the audio flags depend on the result of an open.
+    let wake = wake_interfaces(trust.is_some(), backends.wake.as_deref());
+    let audio_result = match audio_started {
+        Some(task) => Some(
+            task.await
+                .unwrap_or_else(|error| Err(format!("audio worker: {error}"))),
+        ),
+        None => None,
+    };
+    let audio_capture = match audio_result {
+        Some(Ok(capture)) => Some(capture),
+        Some(Err(error)) => {
+            tracing::warn!(%error, "system audio capture unavailable");
+            None
+        }
+        None => None,
+    };
+    let audio_available = audio_capture.is_some();
+    let opus_offered = audio_available
+        && config.opus
+        && backends
+            .audio
+            .as_ref()
+            .is_some_and(|audio| audio.opus_available());
     let capabilities = Capabilities::new(
         u16::try_from(width).unwrap_or(0),
         u16::try_from(height).unwrap_or(0),
@@ -678,7 +678,7 @@ where
     )
     .with_send_files(extras.send_files_offered())
     .with_multi_display(multi_offered)
-    .with_wake(wake_interfaces(trust.is_some(), backends.wake.as_deref()))
+    .with_wake(wake)
     .with_udp_input(udp_offered)
     .with_gamepad(gamepad_offered)
     .with_game(game_offered)
@@ -695,11 +695,27 @@ where
             .is_some()
             .then(oyna_protocol::CursorCapability::current),
     );
+    // Capabilities are a readiness boundary for viewers. Keep that boundary
+    // unless the backend has already queued a usable first picture. A paused
+    // standby, empty frame or failed enqueue cannot release it early.
+    let opened = tokio::select! {
+        biased;
+        result = &mut video_start => Some(result),
+        () = sink.tcp_picture_ready.notified() => None,
+    };
     if let Err(error) = opening_tx.send(capabilities.packet()).await {
         tracing::debug!(?error, "opening_tx.send failed");
     }
 
+    // A display can publish its first IDR inside open(), well before its
+    // handle is ready. Release the writer immediately after capabilities.
+    // It still drains the entire opening queue before any TCP media.
     drop(opening_tx);
+    let mut capture: Option<Box<dyn CaptureHandle>> = match opened {
+        Some(result) => result,
+        None => video_start.await,
+    }
+    .map_err(|error| format!("capture worker: {error}"))?;
     tracing::info!(
         source_width = width,
         source_height = height,

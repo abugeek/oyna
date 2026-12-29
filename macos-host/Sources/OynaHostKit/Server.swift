@@ -499,12 +499,11 @@ public final class StreamServer {
         log("waiting for a client...")
 
         // Warm the media frameworks only on an authorized desktop.
-        // Never block the listener or viewer on warmup. Don't cache window or
-        // display objects, start a capture, or prompt for access here.
+        // Never block the listener on warmup, capture pixels or prompt here.
         if options.mockStream == nil, !options.loginWindow, CGPreflightScreenCaptureAccess() {
             VideoEncoder.warmUpHardware()
             Task.detached(priority: .utility) {
-                _ = try? await ScreenCapturer.availableDisplays()
+                _ = try? await ScreenCapturer.mainDisplay()
             }
         }
 

@@ -209,6 +209,15 @@ pub fn list() -> Result<Vec<DisplayRow>, String> {
 ///
 /// A message naming the missing display.
 pub(crate) fn display_info(index: usize) -> Result<DisplayInfo, String> {
+    if index == 0
+        && let Some((width, height)) = sys::main_display_pixels()
+    {
+        return Ok(DisplayInfo {
+            index,
+            width,
+            height,
+        });
+    }
     let displays = sys::shareable_displays()?;
     let display = resolve(&displays, index)?;
     Ok(DisplayInfo {

@@ -5,6 +5,42 @@ import CoreMedia
 import CoreVideo
 import CoreGraphics
 
+/// Keep only the main display descriptor. ScreenCaptureKit still checks
+/// permission on every capture. Never keep windows, filters or pixels here.
+private final class MainDisplayLookup: @unchecked Sendable {
+    static let shared = MainDisplayLookup()
+    private let lock = NSLock()
+    private var generation: UInt64 = 0
+    private var cached: SCDisplay?
+    private let observesChanges: Bool
+
+    private init() {
+        observesChanges = CGDisplayRegisterReconfigurationCallback({ _, _, _ in
+            MainDisplayLookup.shared.invalidate()
+        }, nil) == .success
+    }
+
+    private func invalidate() {
+        lock.withLock {
+            generation &+= 1
+            cached = nil
+        }
+    }
+
+    func resolve() async throws -> SCDisplay? {
+        let (epoch, display) = lock.withLock { (generation, cached) }
+        if let display, display.displayID == CGMainDisplayID() { return display }
+        let displays = try await ScreenCapturer.availableDisplays()
+        guard let main = displays.first(where: { CGDisplayIsMain($0.displayID) != 0 }) else {
+            return displays.first
+        }
+        lock.withLock {
+            if observesChanges && generation == epoch { cached = main }
+        }
+        return main
+    }
+}
+
 public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
     private var configuration: SCStreamConfiguration?
@@ -50,8 +86,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     public static func mainDisplay() async throws -> SCDisplay? {
-        let displays = try await availableDisplays()
-        return displays.first(where: { CGDisplayIsMain($0.displayID) != 0 }) ?? displays.first
+        try await MainDisplayLookup.shared.resolve()
     }
 
     public func start(width: Int, height: Int, fps: Int, showCursor: Bool) async throws {

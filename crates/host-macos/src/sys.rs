@@ -182,6 +182,18 @@ pub(crate) fn main_display_id() -> Option<CGDirectDisplayID> {
     (id != 0 && CGDisplayIsMain(id)).then_some(id)
 }
 
+/// The same pixel geometry used by shareable_displays, without waiting for
+/// a full ScreenCaptureKit window listing before the main-display ACK.
+pub(crate) fn main_display_pixels() -> Option<(u32, u32)> {
+    if !preflight_screen_recording() {
+        return None;
+    }
+    let id = main_display_id()?;
+    let width = u32::try_from(CGDisplayPixelsWide(id)).ok()?;
+    let height = u32::try_from(CGDisplayPixelsHigh(id)).ok()?;
+    (width > 0 && height > 0 && main_display_id() == Some(id)).then_some((width, height))
+}
+
 /// Displays ScreenCaptureKit reports, in its own enumeration order.
 ///
 /// # Errors

@@ -75,6 +75,8 @@ pub(crate) struct MediaSink {
     /// Set once the ACK has been queued, before native capture starts.
     armed_at: std::sync::OnceLock<Instant>,
     first_keyframe: std::sync::Once,
+    /// Retains a permit if the IDR arrives before capability discovery ends.
+    pub(super) tcp_picture_ready: tokio::sync::Notify,
     codec: u8,
     /// Shared with the capture backend through
     /// [`CaptureConfig::force_keyframe`]. A sender-side frame drop leaves a
@@ -133,6 +135,7 @@ impl MediaSink {
             last_timing_us: AtomicU64::new(0),
             armed_at: std::sync::OnceLock::new(),
             first_keyframe: std::sync::Once::new(),
+            tcp_picture_ready: tokio::sync::Notify::new(),
             codec,
             force_keyframe,
             last_dropped_frames: AtomicU64::new(0),
@@ -311,6 +314,8 @@ impl FrameSink for MediaSink {
             // queue. Repair any missing references with a fresh keyframe.
             self.force_keyframe.store(true, Ordering::Relaxed);
             tracing::debug!(?error, "TCP video queue rejected a frame");
+        } else if frame.keyframe && !data.is_empty() {
+            self.tcp_picture_ready.notify_one();
         }
 
         if self.armed_at.get().is_none() {
