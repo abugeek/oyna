@@ -157,7 +157,7 @@ public sealed partial class MainWindow
         _drops.ScreenOpened += (host, port, name) =>
             OpenDevice(name, host, port, Native.AuthDevice, string.Empty);
         _drops.SavedUnseen += () =>
-            ShowDevicesInfo(Strings.Format("drop.saved", _memory.DropFolder), InfoBarSeverity.Success);
+            ShowDevicesInfo(DropCenter.SavedMessage, InfoBarSeverity.Success);
     }
 
     private void StopDrop()

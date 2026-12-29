@@ -34,10 +34,13 @@ internal sealed class DeviceMemory
         set { _stored.MarksEnabled = value; Save(); }
     }
 
+    internal static string DefaultDropFolder => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Oyna");
+
     internal string DropFolder
     {
         get => string.IsNullOrWhiteSpace(_stored.DropFolder)
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Oyna")
+            ? DefaultDropFolder
             : _stored.DropFolder;
         set { _stored.DropFolder = value; Save(); }
     }

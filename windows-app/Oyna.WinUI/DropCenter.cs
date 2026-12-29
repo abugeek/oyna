@@ -57,11 +57,14 @@ internal sealed class DropCenter : IDisposable
         _receives = receives;
     }
 
-    /// <summary>Where received files go, with Drop or in a session.</summary>
     internal bool Busy => _window is not null || _showing.Count > 0 || _incoming.HasValue || _outgoing is not null;
 
-    internal static string Folder { get; private set; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Oyna");
+    /// <summary>Where received files go, with Drop or in a session.</summary>
+    internal static string Folder { get; private set; } = DeviceMemory.DefaultDropFolder;
+
+    internal static string SavedMessage => string.Equals(Folder, DeviceMemory.DefaultDropFolder, StringComparison.OrdinalIgnoreCase)
+        ? Strings.Get("drop.saved_downloads")
+        : Strings.Format("drop.saved", Folder);
 
     /// <summary>My Devices and Saved that can be reached now, by name.</summary>
     internal IReadOnlyList<DropDevice> Ready { get; private set; } = [];
@@ -750,7 +753,7 @@ internal sealed class DropCenter : IDisposable
         {
             if (cues.HasFlag(DropCues.Saved))
             {
-                window.Tell(Strings.Format("drop.saved", Folder), Strings.Format("drop.from", window.Peer));
+                window.Tell(SavedMessage, Strings.Format("drop.from", window.Peer));
                 Finish(3);
             }
         };
