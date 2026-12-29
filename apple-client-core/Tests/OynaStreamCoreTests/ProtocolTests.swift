@@ -184,3 +184,13 @@ import Testing
     _ = keyboard.event(identity: "a", keysym: 97, down: true, modifiers: [KeySym.command])
     #expect(keyboard.releaseAll() == [.key(down: false, keysym: 97), .key(down: false, keysym: KeySym.command)])
 }
+
+@Test func parameterSetsIgnoreSlicesPaddingAndRepeatedHeaders() {
+    let h264 = Data([0,0,1,0x68,8,0,0,0,1,0x68,9,0,0,1,0x67,7,0,0,0,0,1,0x65,1])
+    #expect(AnnexB.parameterSets(in: h264, codec: .h264) == [Data([0x67,7]), Data([0x68,8])])
+    let hevc = Data([0,0,1,64,1,0,0,1,38,2,0,0,1,68,3,0,0,1,66,4])
+    #expect(AnnexB.parameterSets(in: hevc, codec: .hevc) == [Data([64,1]), Data([66,4]), Data([68,3])])
+    #expect(AnnexB.parameterSets(in: hevc.dropFirst(5), codec: .hevc).count == 2)
+    #expect(AnnexB.parameterSets(in: Data([0,0,1]), codec: .h264).isEmpty)
+    #expect(AnnexB.parameterSets(in: hevc, codec: .av1).isEmpty)
+}

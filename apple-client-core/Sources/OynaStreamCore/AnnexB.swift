@@ -11,26 +11,26 @@ public enum AnnexB {
     /// Accept both 3- and 4-byte delimiters. End a NAL at the next delimiter's
     /// beginning, not its payload start (the original spike included that delimiter).
     public static func split(_ data: Data) -> [Data] {
-        let bytes = [UInt8](data)
         var units: [Data] = []
-        var start: Int?
-        var index = 0
-        while index + 3 <= bytes.count {
-            let length: Int
-            if index + 4 <= bytes.count, bytes[index...index + 3].elementsEqual([0, 0, 0, 1]) {
-                length = 4
-            } else if bytes[index...index + 2].elementsEqual([0, 0, 1]) {
-                length = 3
-            } else {
-                index += 1
-                continue
-            }
-            if let start { append(bytes, start: start, end: index, to: &units) }
-            start = index + length
-            index += length
+        forEachNAL(data) { pointer, length, _ in
+            units.append(Data(bytes: pointer, count: length))
+            return true
         }
-        if let start { append(bytes, start: start, end: bytes.count, to: &units) }
         return units
+    }
+
+    /// Copy only the first set of each required type, in VideoToolbox order.
+    /// Most IDRs carry every set before the first slice. Stop at its delimiter.
+    public static func parameterSets(in data: Data, codec: VideoCodec) -> [Data] {
+        let types = codec.parameterSetTypes
+        guard !types.isEmpty else { return [] }
+        var sets = [Data?](repeating: nil, count: types.count)
+        forEachNAL(data) { pointer, length, byte in
+            guard let i = types.firstIndex(of: codec.nalType(byte)), sets[i] == nil else { return true }
+            sets[i] = Data(bytes: pointer, count: length)
+            return sets.contains(nil)
+        }
+        return sets.compactMap { $0 }
     }
 
     public static func lengthPrefixed(_ units: [Data], codec: VideoCodec) -> Data {
@@ -55,6 +55,7 @@ public enum AnnexB {
             if !codec.parameterSetTypes.contains(codec.nalType(byte)) {
                 total += 4 + length
             }
+            return true
         }
         guard total > 0 else { throw AnnexBError.emptyAccessUnit }
 
@@ -92,31 +93,33 @@ public enum AnnexB {
         let destination = UnsafeMutableRawPointer(rawPointer)
         var offset = 0
         forEachNAL(data) { pointer, length, byte in
-            if codec.parameterSetTypes.contains(codec.nalType(byte)) { return }
+            if codec.parameterSetTypes.contains(codec.nalType(byte)) { return true }
             var bigEndianLength = UInt32(length).bigEndian
             withUnsafeBytes(of: &bigEndianLength) { bytes in
                 destination.advanced(by: offset).copyMemory(from: bytes.baseAddress!, byteCount: 4)
             }
             destination.advanced(by: offset + 4).copyMemory(from: pointer, byteCount: length)
             offset += 4 + length
+            return true
         }
         return (block, total)
     }
 
     /// Calls `body` with each non-empty NAL payload and its first byte. Start
     /// codes are consumed; trailing zero padding is trimmed, matching `split`.
+    /// Return false from the body to end the scan early.
     private static func forEachNAL(
         _ data: Data,
-        _ body: (UnsafeRawPointer, Int, UInt8) -> Void
+        _ body: (UnsafeRawPointer, Int, UInt8) -> Bool
     ) {
         data.withUnsafeBytes { raw in
             let bytes = raw.bindMemory(to: UInt8.self)
             guard let base = bytes.baseAddress else { return }
-            func emit(start: Int, end: Int) {
+            func emit(start: Int, end: Int) -> Bool {
                 var end = end
                 while end > start, bytes[end - 1] == 0 { end -= 1 }
-                guard end > start else { return }
-                body(UnsafeRawPointer(base.advanced(by: start)), end - start, bytes[start])
+                guard end > start else { return true }
+                return body(UnsafeRawPointer(base.advanced(by: start)), end - start, bytes[start])
             }
 
             var start: Int?
@@ -132,17 +135,11 @@ public enum AnnexB {
                     index += 1
                     continue
                 }
-                if let start { emit(start: start, end: index) }
+                if let start, !emit(start: start, end: index) { return }
                 start = index + length
                 index += length
             }
-            if let start { emit(start: start, end: bytes.count) }
+            if let start { _ = emit(start: start, end: bytes.count) }
         }
-    }
-
-    private static func append(_ bytes: [UInt8], start: Int, end: Int, to units: inout [Data]) {
-        var end = end
-        while end > start, bytes[end - 1] == 0 { end -= 1 }
-        if end > start { units.append(Data(bytes[start..<end])) }
     }
 }

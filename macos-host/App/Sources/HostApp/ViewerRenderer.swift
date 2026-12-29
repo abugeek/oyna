@@ -348,7 +348,6 @@ final class ViewerRenderer: @unchecked Sendable {
             noteFailure("VTDecompressionSessionDecodeFrame failed: \(decodeStatus)")
             return
         }
-        VTDecompressionSessionWaitForAsynchronousFrames(session)
         guard output.status == noErr, let imageBuffer = output.image else {
             noteFailure("decode produced no picture (\(output.status))")
             return
@@ -395,7 +394,9 @@ final class ViewerRenderer: @unchecked Sendable {
         let status = VTDecompressionSessionCreate(
             allocator: kCFAllocatorDefault,
             formatDescription: format,
-            decoderSpecification: nil,
+            decoderSpecification: [
+                kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true
+            ] as CFDictionary,
             imageBufferAttributes: nil,
             outputCallback: nil,
             decompressionSessionOut: &created
@@ -403,6 +404,9 @@ final class ViewerRenderer: @unchecked Sendable {
         if status != noErr {
             noteFailure("VTDecompressionSessionCreate failed: \(status)")
             return
+        }
+        if let created {
+            VTSessionSetProperty(created, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         }
         session = created
     }

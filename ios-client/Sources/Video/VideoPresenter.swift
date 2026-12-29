@@ -46,14 +46,18 @@ final class VideoPresenter {
             nonisolated(unsafe) let layer = layer
             let shown = shownPtsUs
             let snapshot = self.snapshot
-            drawing = LatestFrameQueue { frame in
+            drawing = LatestFrameQueue { frame, retry in
                 let handler: (@Sendable (CFTimeInterval) -> Void)? = frame.startup.map { trace in
                     { @Sendable time in
+                        if time <= 0, trace.pending { retry?() }
                         if let line = trace.finish(.metal, at: time) { DebugLog.write(line) }
                     }
                 }
                 guard presenter.present(pixelBuffer: frame.image.buffer, on: layer, matrix: frame.matrix,
-                                        onPresented: handler) else { return }
+                                        onPresented: handler) else {
+                    retry?()
+                    return
+                }
                 #if targetEnvironment(simulator)
                 // The simulator SDK has no drawable presentation callback.
                 if let line = frame.startup?.finish(.simulator, at: CACurrentMediaTime()) { DebugLog.write(line) }
@@ -100,7 +104,7 @@ final class VideoPresenter {
             videoSize = frameSize
             onVideoSizeChanged?(frameSize)
         }
-        drawing.submit(frame)
+        drawing.submit(frame, retries: frame.startup?.pending == true ? 3 : 0)
     }
 
     /// Host PTS of the frame on screen.

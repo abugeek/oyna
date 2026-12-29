@@ -51,8 +51,8 @@ public final class VideoDecoder {
 
     /// Decodes one access unit and returns the picture.
     ///
-    /// Synchronous: it waits for VideoToolbox's asynchronous frame so the caller
-    /// gets the picture that belongs to this access unit. The session is created
+    /// With both decode flags clear the callback completes before decode returns.
+    /// There are no asynchronous frames to drain. The session is created
     /// with `RealTime` set, so the decoder is still free to drop internally when
     /// it falls behind — it just does so before returning rather than later.
     public func decode(_ unit: VideoAccessUnit) throws -> CVPixelBuffer {
@@ -106,7 +106,6 @@ public final class VideoDecoder {
         guard decodeStatus == noErr else {
             throw VideoDecoderError.decode(decodeStatus)
         }
-        VTDecompressionSessionWaitForAsynchronousFrames(session)
         guard output.status == noErr, let image = output.image else {
             throw VideoDecoderError.noPicture(output.status)
         }
@@ -116,10 +115,7 @@ public final class VideoDecoder {
     /// Rebuilds the format and session when a keyframe's parameter sets differ
     /// from the ones in use. A keyframe that repeats the same sets is free.
     private func refreshFormat(from data: Data) throws {
-        let nals = AnnexB.split(data)
-        let sets = codec.parameterSetTypes.compactMap { type in
-            nals.first { $0.first.map(codec.nalType) == type }
-        }
+        let sets = AnnexB.parameterSets(in: data, codec: codec)
         guard sets.count == codec.parameterSetTypes.count else {
             throw VideoDecoderError.noParameterSets
         }
@@ -212,7 +208,9 @@ public final class VideoDecoder {
         let status = VTDecompressionSessionCreate(
             allocator: kCFAllocatorDefault,
             formatDescription: format,
-            decoderSpecification: nil,
+            decoderSpecification: [
+                kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true
+            ] as CFDictionary,
             imageBufferAttributes: attributes as CFDictionary,
             outputCallback: nil,
             decompressionSessionOut: &created

@@ -82,6 +82,10 @@ public final class OynaRenderer {
                 presented = DispatchTime.now().uptimeNanoseconds
             } else {
                 noteDropped()
+                if startup?.pending == true, let onFirstSkipped {
+                    snapshot.update(picture)
+                    onFirstSkipped()
+                }
             }
         }
         record(unit, decode: milliseconds(decoded - start), present: milliseconds(presented - decoded))
@@ -154,8 +158,11 @@ public final class OynaRenderer {
         guard startup.pending, firstPictureRedraws < 3, counters.frames == 1,
               let picture = snapshot.current, let layer, let decoder else { return }
         firstPictureRedraws += 1
-        _ = draw(picture, on: layer, matrix: decoder.colourMatrix, startup: startup,
-                 onFirstSkipped: firstPictureRedraws < 3 ? onFirstSkipped : nil, report: report)
+        let retry = firstPictureRedraws < 3 ? onFirstSkipped : nil
+        if !draw(picture, on: layer, matrix: decoder.colourMatrix, startup: startup,
+                 onFirstSkipped: retry, report: report) {
+            retry?()
+        }
     }
 
     private func draw(_ picture: CVPixelBuffer, on layer: CAMetalLayer, matrix: ColourMatrix,

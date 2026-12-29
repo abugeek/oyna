@@ -54,12 +54,8 @@ final class VideoDecoder {
         if stream.codec == .av1 {
             return try decodeAv1(frame)
         }
-        let nals = AnnexB.split(frame.data)
-        guard !nals.isEmpty else { throw WireError.malformed("empty Annex-B access unit") }
         if frame.isKeyframe {
-            let sets = stream.codec.parameterSetTypes.compactMap { type in
-                nals.first { $0.first.map(stream.codec.nalType) == type }
-            }
+            let sets = AnnexB.parameterSets(in: frame.data, codec: stream.codec)
             if sets.count == stream.codec.parameterSetTypes.count, sets != parameterSets {
                 try configure(parameterSets: sets)
             }
