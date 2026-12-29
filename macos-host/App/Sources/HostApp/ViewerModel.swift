@@ -454,6 +454,7 @@ final class ViewerModel: ObservableObject {
         }
         watchers -= 1
         guard watchers == 0 else { return }
+        endHover()
         maintenance?.invalidate()
         maintenance = nil
         bonjour.stop()
@@ -904,6 +905,50 @@ final class ViewerModel: ObservableObject {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
+    private var hoverCardID: String?
+    private var hoverDelay: Task<Void, Never>?
+
+    // Only warm an already authenticated, preview-capable My Device.
+    // The viewer runtime checks power, bounds the standby lifetime and
+    // verifies the full request and identity again when connecting.
+    func hover(_ card: DeviceCard, inside: Bool) {
+        guard inside else {
+            if hoverCardID == card.id { endHover() }
+            return
+        }
+        endHover()
+        guard CardPreviews.isEligible(card), !card.isLoginWindow, !card.opensThisMacOnly,
+              previewImages[card.id] != nil, window == nil, listeningName == nil else { return }
+        hoverCardID = card.id
+        hoverDelay = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            guard let self, self.hoverCardID == card.id, self.window == nil, self.listeningName == nil,
+                  self.cards.contains(card), self.previewImages[card.id] != nil else { return }
+            let config = self.viewerConfig(card, auth: .device)
+            self.hoverDelay = Task.detached(priority: .userInitiated) {
+                guard !Task.isCancelled else { return }
+                _ = try? preConnectHost(config: config)
+            }
+        }
+    }
+
+    private func endHover(keepReady: Bool = false) {
+        guard hoverCardID != nil else { return }
+        hoverCardID = nil
+        hoverDelay?.cancel()
+        hoverDelay = nil
+        if !keepReady { cancelPreConnect() }
+    }
+
+    private func viewerConfig(_ card: DeviceCard, auth: ViewerAuth) -> ViewerConfig {
+        let localName = TrustedDeviceStore.deviceName(at: deviceDirectoryURL)
+        // Quality and codec are our job (§2): the host picks the final values.
+        return ViewerConfig(
+            host: card.host, port: card.port, deviceDir: deviceDirectory, instanceName: localName,
+            auth: auth, width: 2560, height: 1440, fps: 60, bitrateKbps: 20_000, codec: 2, udp: true
+        )
+    }
+
     /// `oneOff` asks for a single visit without pairing: the other person
     /// answers there, it starts view only, and nothing is saved.
     func connect(_ card: DeviceCard, pinnedCode: String? = nil, oneOff: Bool = false,
@@ -918,12 +963,8 @@ final class ViewerModel: ObservableObject {
         }
         let code = pinnedCode?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let auth: ViewerAuth = oneOff ? .oneOff : (code.isEmpty ? .device : .pinned(code: code))
-        let localName = TrustedDeviceStore.deviceName(at: deviceDirectoryURL)
-        // Quality and codec are our job (§2): the host picks the final values.
-        let config = ViewerConfig(
-            host: card.host, port: card.port, deviceDir: deviceDirectory, instanceName: localName,
-            auth: auth, width: 2560, height: 1440, fps: 60, bitrateKbps: 20_000, codec: 2, udp: true
-        )
+        endHover(keepReady: !oneOff && code.isEmpty && hoverCardID == card.id)
+        let config = viewerConfig(card, auth: auth)
         let id = card.id
         let controller = ViewerWindowController(deviceName: card.displayName) { [weak self] closing in
             guard self?.window === closing else { return }

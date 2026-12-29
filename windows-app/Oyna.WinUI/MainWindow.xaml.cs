@@ -421,7 +421,7 @@ public sealed partial class MainWindow : Window
         {
             AnimateCardScale(row, 1.0f);
         }
-        CancelPreconnect();
+        if (sender is SelectorItem { Content: DeviceCard card }) CancelPreconnect(card);
     }
 
     private void HostRow_PointerPressed(object sender, PointerRoutedEventArgs e)
@@ -453,7 +453,7 @@ public sealed partial class MainWindow : Window
 
     private void HostRow_LostFocus(object sender, RoutedEventArgs e)
     {
-        CancelPreconnect();
+        if (sender is SelectorItem { Content: DeviceCard card }) CancelPreconnect(card);
     }
 
     /// <summary>
@@ -488,6 +488,10 @@ public sealed partial class MainWindow : Window
         _ => ((byte)0, Native.CodecMaskAll),
     };
 
+    // Pointer exit and keyboard focus loss can arrive after the click
+    // activates its session window. Only the owning card can cancel.
+    private (string Host, ushort Port)? _hoverTarget;
+
     private void TryPreconnect(DeviceCard host)
     {
         if (!host.IsKnown || !host.IsNearby || host.Kind != Native.DeviceKindPersonal ||
@@ -502,7 +506,8 @@ public sealed partial class MainWindow : Window
         try
         {
             var request = options.ToRequest(address, IntPtr.Zero);
-            Native.oyna_session_pre_connect(in request, App.Identity);
+            if (Native.oyna_session_pre_connect(in request, App.Identity) == 1)
+                _hoverTarget = (host.Host, host.Port);
         }
         finally
         {
@@ -510,7 +515,13 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static void CancelPreconnect() => Native.oyna_session_cancel_pre_connect();
+    private void CancelPreconnect(DeviceCard? card = null)
+    {
+        if (_hoverTarget is not { } target) return;
+        if (card != null && target != (card.Host, card.Port)) return;
+        _hoverTarget = null;
+        Native.oyna_session_cancel_pre_connect();
+    }
 
     internal void ShowFromTray()
     {
@@ -1497,6 +1508,12 @@ public sealed partial class MainWindow : Window
         else
         {
             var window = new SessionWindow(options);
+            // Hand ownership to the native connect worker before Activate
+            // moves focus. It validates identity, options and expiry itself.
+            if (auth == Native.AuthDevice && listenKey == null && _hoverTarget == (host, port))
+                _hoverTarget = null;
+            else
+                CancelPreconnect();
             _openSessions[sessionKey] = window;
             window.Closed += (_, _) => _openSessions.Remove(sessionKey);
             window.Activate();

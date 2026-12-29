@@ -372,6 +372,8 @@ struct DevicesGrid: View {
                                        connectedNow: isConnectedNow(card)) {
                             model.activate(card)
                         }
+                        .onHover { model.hover(card, inside: $0) }
+                        .onDisappear { model.hover(card, inside: false) }
                         .onDrop(of: MacDrop.dragged, isTargeted: aim(at: card)) { MacDrop.take($0, for: card) }
                         .overlay(alignment: .bottomTrailing) {
                             if card.isKnown { options(for: card) }
