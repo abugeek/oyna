@@ -17,7 +17,7 @@ These figures exclude the GPU surface readback, native buffers, UI updates and e
 
 ## Windows device cards
 
-Use the matching ABI 25 DLL. A return value of 1 from `oyna_session_pre_connect` means the worker has accepted the request. The worker waits 100 ms before attempting the handshake. A new hover, leaving the card, hiding the window or opening a session invalidates pending work. Only an exact match on the request and device runtime can reuse a ready connection. A ready connection expires after three seconds.
+Use the matching ABI 26 DLL. A return value of 1 from `oyna_session_pre_connect` means the worker has accepted the request. The worker waits 100 ms before attempting the handshake. A new hover, leaving the card, hiding the window or opening a session invalidates pending work. Only an exact match on the request and device runtime can reuse a ready connection. A ready connection expires after three seconds.
 
 ## Repeatable checks
 
@@ -30,3 +30,59 @@ dotnet test windows-app/Oyna.WinUI.Tests/Oyna.WinUI.Tests.csproj --filter Shared
 ```
 
 For a hardware comparison, use the same host, network, codec and display settings for each run. Record click to first presented frame with a cold click and after a 500 ms hover. Report median and p95 separately. Verify that crossing cards quickly, keyboard focus loss and battery power leave no standby session. Check a still window, movement, hiding and reopening it, and revoking view access during transfer. Record application CPU, managed allocations and network bytes separately.
+
+## Click to first frame
+
+Open a nearby paired device from its card. The viewer emits one `oyna_startup` line when the first picture reaches the endpoint below. All times are cumulative microseconds from a single local monotonic clock. The host clock and media presentation timestamps never enter the calculation.
+
+| Platform | Log source | Endpoint |
+| --- | --- | --- |
+| macOS | App standard output | `metal` uses the drawable's presentation time. The AV1 fallback uses `layer` when it sets layer contents. |
+| iOS | Launch with `--diagnostics` and collect Documents/oyna-debug.log | `metal` on hardware. The simulator SDK exposes only submission, recorded as `simulator`. |
+| Android | Logcat lines containing `oyna_startup` | `surface` uses MediaCodec's render timestamp. `texture` uses the texture update callback. |
+| Windows | `%LOCALAPPDATA%\Oyna\logs\winui.log` | `dxgi` records the first successful Present return using QueryPerformanceCounter. Occlusion and queue skips do not count. |
+
+Use matching ABI 26 Windows binaries. The presenter records timestamps directly, so a delay in the statistics timer does not inflate the result. DXGI submission, layer updates and texture callbacks can precede physical scanout. Keep the endpoints separate.
+
+Run the analyzer on one condition at a time. Save cold clicks and deliberate hovers in separate log files. For each condition, count all attempts independently and compare the sample count with that total. A failed or cancelled connection never emits a successful sample. Use at least 20 successful openings per condition and check tail latency as well as the median.
+
+```sh
+python3 scripts/measure-startup.py --selftest
+python3 scripts/measure-startup.py cold.log
+python3 scripts/measure-startup.py hover.log
+```
+
+The analyzer separates platform, origin and endpoint. `card` starts at opening a device, before session UI setup. A pairing or wake flow can start a separate open later. `connect` and `activity` mark launches without the original tap. A retry before the first picture keeps the original start time.
+
+| Output | Interval |
+| --- | --- |
+| setup | Open action to starting the connection |
+| negotiate | Connection start to accepted stream settings |
+| video | Accepted settings to first encoded picture delivered to the viewer |
+| decode | First encoded picture to first decoded output |
+| present | Decoded output to the recorded endpoint |
+| total | Original open action to the endpoint |
+
+The earliest milestone in each stage wins. If the first drawable is skipped, the present interval includes the wait for a later successful display. Percentiles are computed per interval. Adding the per-stage percentiles will generally give a different number from the total percentile.
+
+### Local Mac rendering check
+
+This opt-in test opens a temporary 320 × 240 panel on an active Mac display. It passes exactly one recorded keyframe per trial through VideoToolbox and Metal. A fresh renderer uses a prepared pipeline and an attached layer. If the first drawable is skipped, the renderer can draw the same decoded surface up to three more times. No second access unit is supplied. The test requires a visible desktop and Metal.
+
+```sh
+OYNA_METAL_STARTUP=1 swift test --package-path apple-client-core --filter FirstPresentationTests > /tmp/oyna-metal.log
+python3 scripts/measure-startup.py /tmp/oyna-metal.log
+```
+
+The `fixture_h264` and `fixture_hevc` rows isolate renderer creation through presentation. Their setup and negotiation columns cover local setup only. They exclude the actual device click, authentication, host capture and network delivery.
+
+### Local baseline
+
+Two runs on the development Mac produced 80 valid presentation timestamps from 80 single-frame trials. One run overlapped builds and the repeat followed them. Each trial used one hardware decode. Results include the first trial of each run. They describe this Mac and fixture, not an end-to-end connection target.
+
+| Input | Samples | Median | p95 |
+| --- | ---: | ---: | ---: |
+| H.264 | 40 | 23.90 ms | 66.60 ms |
+| HEVC | 40 | 32.84 ms | 78.56 ms |
+
+A separate optimized Swift comparison alternated construction of the previous Metal presenter and the presenter with a prepared default pipeline, discarding one warmup per implementation. With the builds idle, 400 samples each gave median construction times of 0.651 ms and 0.315 ms respectively. This measures only the cost of constructing the presenter after pipeline preparation. It excludes the one-time shader preparation cost.
