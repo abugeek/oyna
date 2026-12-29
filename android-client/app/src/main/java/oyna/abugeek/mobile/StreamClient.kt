@@ -94,6 +94,7 @@ class StreamClient(
     private val visitorName: String? = null,
     /** Initial audio output routing (client, host, or both). */
     initialAudioRoute: AudioOutputRoute = AudioOutputRoute.THIS_DEVICE,
+    private val startup: FirstFrameTrace? = null,
 ) {
     data class Frame(
         val data: ByteArray,
@@ -564,6 +565,7 @@ class StreamClient(
         if (job?.isActive == true) {
             return
         }
+        startup?.opening(System.nanoTime())
         _failure.value = null
         job = scope.launch {
             val writer = launch { writerLoop() }
@@ -1599,6 +1601,7 @@ class StreamClient(
             pairing != null -> "TLS/TCP media"
             else -> "TCP media"
         }
+        startup?.negotiated(System.nanoTime())
         _videoSize.value = VideoSize(
             width,
             height,
@@ -2052,6 +2055,7 @@ class StreamClient(
      * keyframe is skipped, and a keyframe is requested.
      */
     private fun deliverFrame(frame: Frame) {
+        if (startup?.pending == true) startup.received(frame.arrivedNs)
         telemetry?.onFrameArrived(frame.ptsUs, frame.length, frame.keyframe)
         if (waitingForKeyframe) {
             if (!frame.keyframe) {

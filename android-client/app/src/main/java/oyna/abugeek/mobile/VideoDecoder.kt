@@ -35,6 +35,7 @@ import uniffi.oyna_viewer_ffi.decodeWarmUpFps
  */
 class VideoDecoder(
     private val clock: PlaybackClock,
+    private val startup: FirstFrameTrace? = null,
     private val telemetry: StreamTelemetry? = null,
     private val onKeyframeNeeded: () -> Unit = {},
     /** Called once when this device cannot instantiate the negotiated decoder. */
@@ -308,7 +309,14 @@ class VideoDecoder(
                 ).also { it.start() }
                 renderThread = thread
                 decoder.setOnFrameRenderedListener(
-                    { _, ptsUs, nanoTime -> telemetry?.onPresented(nanoTime, ptsUs) },
+                    { source, ptsUs, nanoTime ->
+                        if (codec === source) {
+                            telemetry?.onPresented(nanoTime, ptsUs)
+                            if (startup?.pending == true) {
+                                startup.presented(nanoTime, texture = false)?.let { Log.i(TAG, it) }
+                            }
+                        }
+                    },
                     Handler(thread.looper),
                 )
             }
@@ -405,6 +413,7 @@ class VideoDecoder(
 
     private fun drainLoop(decoder: MediaCodec) {
         val info = MediaCodec.BufferInfo()
+        var awaitingPicture = true
         try {
             while (codec === decoder) {
                 when (val index = decoder.dequeueOutputBuffer(info, OUTPUT_TIMEOUT_US)) {
@@ -414,7 +423,8 @@ class VideoDecoder(
                         val targetNs = clock.videoTargetNanos(info.presentationTimeUs, readyNs, arrivedNs)
                         val pending = inFlight.updateAndGet { if (it > 0) it - 1 else 0 }
                         val lateNs = readyNs - targetNs
-                        if (pending >= CATCH_UP_DROP_QUEUE && lateNs > CATCH_UP_DROP_LATE_NS) {
+                        val stale = pending >= CATCH_UP_DROP_QUEUE && lateNs > CATCH_UP_DROP_LATE_NS
+                        if (stale) {
                             // A standing backlog (e.g. startup configure burst or Wi-Fi hiccup)
                             // must drain at full hardware speed instead of staying trapped
                             // behind VsyncAligner's 1-frame-per-vsync throttle. Skip presenting
@@ -423,7 +433,10 @@ class VideoDecoder(
                             decoder.releaseOutputBuffer(index, false)
                             vsync?.reset()
                             telemetry?.onDrop(StreamTelemetry.Drop.STALE)
-                        } else if (immediateRelease || clock.mode == SessionModeFfi.GAME) {
+                        } else if (awaitingPicture || immediateRelease || clock.mode == SessionModeFfi.GAME) {
+                            // Seed the normal clock above, but never make a blank
+                            // surface wait out the initial jitter-buffer target.
+                            if (awaitingPicture) startup?.ready(readyNs)
                             // Low-latency / Game mode minimizes glass-to-glass latency: hand
                             // each decoded frame to SurfaceFlinger immediately with zero
                             // artificial jitter-buffer hold.
@@ -446,10 +459,10 @@ class VideoDecoder(
                             telemetry?.onReleased(info.presentationTimeUs, targetNs, readyNs)
                         }
                         decoded++
-                        if (decoded == 1L) {
+                        if (awaitingPicture && !stale) {
+                            awaitingPicture = false
                             onFirstFrame()
-                            // Rig instrumentation: marks the first presented frame so
-                            // first-frame latency can be measured from logcat alone.
+                            // Legacy rig marker for release. oyna_startup measures display.
                             Log.i(TAG, "firstFrame pts=${info.presentationTimeUs}")
                         }
                         if (decoded % 600L == 0L) {

@@ -1,0 +1,33 @@
+package oyna.abugeek.mobile
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class FirstFrameTraceTest {
+    @Test fun includesActivityLaunchAndIgnoresStaleCallbacks() {
+        val trace = FirstFrameTrace(1_000_000, 2_000_000)
+        trace.opening(3_000_000)
+        trace.negotiated(8_000_000)
+        trace.negotiated(9_000_000)
+        trace.received(10_000_000)
+        assertNull(trace.presented(10_000_001, true))
+        trace.ready(11_000_000)
+        assertNull(trace.presented(10_999_999, false))
+        assertEquals("oyna_startup platform=android origin=card endpoint=surface " +
+            "open_us=2000 stream_us=7000 video_us=9000 decoded_us=10000 first_us=15000",
+            trace.presented(16_000_000, false))
+        assertFalse(trace.pending)
+        assertNull(trace.presented(20_000_000, false))
+    }
+
+    @Test fun externalLaunchDoesNotReportATap() {
+        val trace = FirstFrameTrace(Long.MAX_VALUE, 1_000_000)
+        trace.opening(1_100_000)
+        trace.negotiated(1_200_000)
+        trace.received(1_300_000)
+        trace.ready(1_400_000)
+        val line = trace.presented(1_500_000, true)!!
+        assertTrue(line.contains("origin=activity endpoint=texture"))
+        assertTrue(line.endsWith("first_us=500"))
+    }
+}

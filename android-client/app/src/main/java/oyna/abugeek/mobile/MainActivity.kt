@@ -246,6 +246,7 @@ class MainActivity : ComponentActivity() {
     private var decoder: VideoDecoder? = null
     private var sessionJob: Job? = null
     private var sessionStarted = false
+    private lateinit var startup: FirstFrameTrace
     private var gamepadJob: Job? = null
     private var gamepadX = 0f
     private var gamepadY = 0f
@@ -335,7 +336,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val createdNs = System.nanoTime()
         super.onCreate(savedInstanceState)
+        val tap = if (savedInstanceState == null) intent.getLongExtra(FirstFrameTrace.EXTRA_TAP_NS, 0) else 0L
+        startup = FirstFrameTrace(tap, createdNs)
         DeviceCore.attach(this)
         DeviceCore.skipUnlockForRig =
             (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
@@ -534,6 +538,9 @@ class MainActivity : ComponentActivity() {
 
                 override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
                     telemetry?.onPresented()
+                    if (startup.pending && sessionStarted) {
+                        startup.presented(System.nanoTime(), texture = true)?.let { Log.i("Oyna", it) }
+                    }
                 }
             }
             is SurfaceView -> view.holder.addCallback(object : SurfaceHolder.Callback {
@@ -1010,6 +1017,7 @@ class MainActivity : ComponentActivity() {
             oneOff = intent.getBooleanExtra("oneOff", false),
             visitorName = DeviceCore.deviceName(this),
             initialAudioRoute = audioRoute,
+            startup = startup,
         )
         val initialJitterMs = when {
             quality.maxJitterMs <= 80 -> 20L
@@ -1037,6 +1045,7 @@ class MainActivity : ComponentActivity() {
         currentHostFps = quality.fps
         decodeBudget = DecodeBudgetStore.load(this)
         val videoDecoder = VideoDecoder(
+            startup = startup,
             clock = clock,
             telemetry = stats,
             onKeyframeNeeded = { stream.requestKeyframe() },
@@ -1091,6 +1100,20 @@ class MainActivity : ComponentActivity() {
         stream.onPadAssign = { pad, slot, reason ->
             padLayer.applyAssign(pad, slot, reason)
         }
+        // Always connect first. The host answers `PairingRequiredException` when
+        // this phone is not one of its own devices, and `showPhase` starts the
+        // comparison then. Pairing up front broke every link to a host this
+        // phone already trusts: the host refuses a second pairing, and the
+        // viewer waits out its read timeout instead of streaming.
+        stream.fileReceiver = runCatching {
+            PhoneFileReceiver(IncomingFiles.folder(this).apply { mkdirs() }.path)
+        }.onFailure { Log.w("Oyna", "folder for received files unavailable", it) }.getOrNull()
+        syncStartPending = true
+        stream.setClipboardSync(ClipboardSyncSetting.isOn(this))
+        getSystemService(ClipboardManager::class.java)?.addPrimaryClipChangedListener(clipboardListener)
+        stream.start()
+        // Socket setup now overlaps controller enumeration and layout.
+        // The video channel and state flows retain data until collectors start.
         padLayer.start(this)
         pads = padLayer
         startModeClock()
@@ -1307,18 +1330,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        // Always connect first. The host answers `PairingRequiredException` when
-        // this phone is not one of its own devices, and `showPhase` starts the
-        // comparison then. Pairing up front broke every link to a host this
-        // phone already trusts: the host refuses a second pairing, and the
-        // viewer waits out its read timeout instead of streaming.
-        stream.fileReceiver = runCatching {
-            PhoneFileReceiver(IncomingFiles.folder(this).apply { mkdirs() }.path)
-        }.onFailure { Log.w("Oyna", "folder for received files unavailable", it) }.getOrNull()
-        syncStartPending = true
-        stream.setClipboardSync(ClipboardSyncSetting.isOn(this))
-        getSystemService(ClipboardManager::class.java)?.addPrimaryClipChangedListener(clipboardListener)
-        stream.start()
         gamepadJob = lifecycleScope.launch {
             while (isActive) {
                 delay(16)

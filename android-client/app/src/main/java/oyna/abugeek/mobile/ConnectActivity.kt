@@ -808,6 +808,7 @@ class ConnectActivity : ComponentActivity() {
 
     /** [purpose] is a yes/no extra of [MainActivity]: "oneOff" to help someone once, "sendFiles" to pick files first. */
     private fun launchSession(card: Card, purpose: String? = null) {
+        val tapNs = System.nanoTime()
         if (ListenService.source.value != null) stopService(Intent(this, ListenService::class.java))
         val host = card.host ?: return
         val serviceName = card.nearby?.serviceName ?: card.remembered?.serviceName
@@ -819,6 +820,7 @@ class ConnectActivity : ComponentActivity() {
         }
         startActivity(
             Intent(this, MainActivity::class.java)
+                .putExtra(FirstFrameTrace.EXTRA_TAP_NS, tapNs)
                 .putExtra("host", host)
                 .putExtra("port", card.port)
                 .putExtra("name", card.name)

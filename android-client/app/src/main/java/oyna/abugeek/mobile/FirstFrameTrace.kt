@@ -1,0 +1,33 @@
+package oyna.abugeek.mobile
+
+/** All times are local System.nanoTime values, including MediaCodec render times. */
+class FirstFrameTrace(tapNs: Long, createdNs: Long) {
+    private val fromCard = tapNs > 0 && tapNs <= createdNs && createdNs - tapNs <= 30_000_000_000L
+    private val start = if (fromCard) tapNs else createdNs
+    private var open = 0L
+    private var stream = 0L
+    private var video = 0L
+    private var decoded = 0L
+    @Volatile var pending = true
+        private set
+
+    @Synchronized fun opening(now: Long) { if (open == 0L) open = now }
+    @Synchronized fun negotiated(now: Long) { if (stream == 0L) stream = now }
+    @Synchronized fun received(now: Long) { if (video == 0L) video = now }
+    @Synchronized fun ready(now: Long) { if (decoded == 0L) decoded = now }
+
+    @Synchronized fun presented(now: Long, texture: Boolean): String? {
+        if (!pending || decoded == 0L || now < decoded) return null
+        pending = false
+        val origin = if (fromCard) "card" else "activity"
+        val endpoint = if (texture) "texture" else "surface"
+        fun us(at: Long) = (at - start) / 1000L
+        return "oyna_startup platform=android origin=$origin endpoint=$endpoint " +
+            "open_us=${us(open)} stream_us=${us(stream)} video_us=${us(video)} " +
+            "decoded_us=${us(decoded)} first_us=${us(now)}"
+    }
+
+    companion object {
+        const val EXTRA_TAP_NS = "oyna.cardTapNs"
+    }
+}
