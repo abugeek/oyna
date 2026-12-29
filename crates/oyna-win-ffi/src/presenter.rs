@@ -37,6 +37,10 @@ pub struct OynaPresenterStats {
     pub needs_keyframe: u8,
     /// Padding; always zero.
     pub reserved: [u8; 3],
+    /// First decoded frame on the viewer's performance counter clock.
+    pub first_decoded_qpc: i64,
+    /// First successful swap chain submission on the same clock.
+    pub first_present_qpc: i64,
 }
 
 #[cfg(windows)]
@@ -578,6 +582,8 @@ pub unsafe extern "C" fn oyna_presenter_stats(
             status: sample.status,
             needs_keyframe: u8::from(sample.needs_keyframe),
             reserved: [0; 3],
+            first_decoded_qpc: sample.first_decoded_qpc,
+            first_present_qpc: sample.first_present_qpc,
         }
     };
     #[cfg(not(windows))]

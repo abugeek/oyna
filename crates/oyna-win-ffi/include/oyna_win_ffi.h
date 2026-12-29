@@ -32,7 +32,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 25u
+#define OYNA_WIN_FFI_ABI_VERSION 26u
 
 /* Controller driver state (ABI 10, OynaHostStatus.controller_driver). */
 #define OYNA_DRIVER_MISSING 0 /* not installed: offer the installer */
@@ -544,6 +544,9 @@ typedef struct OynaPresenterStats {
     int32_t status;
     uint8_t needs_keyframe;
     uint8_t reserved[3];
+    /* ABI 26. Local QueryPerformanceCounter ticks, zero until each event. */
+    int64_t first_decoded_qpc;
+    int64_t first_present_qpc;
 } OynaPresenterStats;
 
 int32_t oyna_presenter_stats(const void *presenter, OynaPresenterStats *out_stats);

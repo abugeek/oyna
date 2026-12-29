@@ -21,6 +21,7 @@
     <Compile Include="..\Oyna.WinUI\Input\MacKeyMapping.cs" Link="MacKeyMapping.cs" />
     <Compile Include="..\Oyna.WinUI\QrCodeRenderer.cs" Link="QrCodeRenderer.cs" />
     <Compile Include="..\Oyna.WinUI\SharedPixels.cs" Link="SharedPixels.cs" />
+    <Compile Include="..\Oyna.WinUI\StartupFrames.cs" Link="StartupFrames.cs" />
     <Compile Include="..\Oyna.WinUI\Strings.cs" Link="Strings.cs" />
     <Compile Include="..\Oyna.WinUI\DevicePresence.cs" Link="DevicePresence.cs" />
     <Compile Include="..\Oyna.WinUI\CardPreviewPolicy.cs" Link="CardPreviewPolicy.cs" />

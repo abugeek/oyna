@@ -1365,6 +1365,7 @@ public sealed partial class MainWindow : Window
     /// One primary action per card: open a paired device or add one nearby.
     private void OpenOrAdd(DeviceCard card)
     {
+        var clicked = Stopwatch.GetTimestamp();
         if (card.NeedsUpdate)
         {
             ShowDevicesInfo(
@@ -1391,7 +1392,7 @@ public sealed partial class MainWindow : Window
             {
                 AnimateCardScale(container, 1.0f);
             }
-            OpenDevice(card.Name, card.Host, card.Port, Native.AuthDevice, string.Empty);
+            OpenDevice(card.Name, card.Host, card.Port, Native.AuthDevice, string.Empty, clicked: clicked);
             return;
         }
         var name = card.Name;
@@ -1465,11 +1466,14 @@ public sealed partial class MainWindow : Window
         ushort port,
         int auth,
         string code,
-        IReadOnlyList<string>? initialFiles = null, byte[]? listenKey = null)
+        IReadOnlyList<string>? initialFiles = null, byte[]? listenKey = null, long? clicked = null)
     {
+        var start = clicked ?? Stopwatch.GetTimestamp();
         var (codec, codecMask) = SelectedCodec();
         var options = new SessionOptions
         {
+            StartedAt = start,
+            FromCard = clicked.HasValue,
             Host = host,
             Port = port,
             DisplayName = name,

@@ -13,7 +13,7 @@ internal static unsafe partial class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 25;
+    internal const uint AbiVersionExpected = 26;
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte oyna_output_preset(byte code);
@@ -744,6 +744,8 @@ internal unsafe struct PresenterStats
     public int Status;
     public byte NeedsKeyframe;
     public fixed byte Reserved[3];
+    public long FirstDecodedQpc;
+    public long FirstPresentQpc;
 }
 
 internal static class NativeStrings

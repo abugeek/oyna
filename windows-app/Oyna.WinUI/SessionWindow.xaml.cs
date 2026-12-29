@@ -44,6 +44,9 @@ public sealed partial class SessionWindow : Window
     private readonly DispatcherTimer _modeChipTimer;
     private bool _modeUpdating;
     private IntPtr _presenter;
+    private StartupFrames? _startupFrames = new();
+    private long _openedAt, _streamAt, _videoAt;
+    private bool _reportedStartup;
     private StreamInfo _info;
     private bool _hasInfo;
     private bool _started;
@@ -280,6 +283,7 @@ public sealed partial class SessionWindow : Window
             }
             else
             {
+                _openedAt = Stopwatch.GetTimestamp();
                 _session = Native.oyna_session_connect(&request, App.Identity, &callbacks, out error);
             }
             if (_session == IntPtr.Zero)
@@ -839,6 +843,20 @@ public sealed partial class SessionWindow : Window
         ApplyAutoRelative();
     }
 
+    // QPC and Stopwatch share a clock. Timer cadence affects when this line
+    // is written but never enters any of the recorded durations.
+    private void ReportStartup(PresenterStats stats)
+    {
+        if (_reportedStartup || stats.FirstPresentQpc == 0 || stats.FirstDecodedQpc == 0) return;
+        _reportedStartup = true;
+        long Us(long ticks) => Stopwatch.GetElapsedTime(_options.StartedAt, ticks).Ticks / 10;
+        var origin = _options.FromCard ? "card" : "connect";
+        Log.Write("session", $"oyna_startup platform=windows origin={origin} endpoint=dxgi " +
+            $"open_us={Us(_openedAt)} stream_us={Us(Interlocked.Read(ref _streamAt))} " +
+            $"video_us={Us(Interlocked.Read(ref _videoAt))} decoded_us={Us(stats.FirstDecodedQpc)} " +
+            $"first_us={Us(stats.FirstPresentQpc)}");
+    }
+
     private void UpdateMetrics()
     {
         if (_session == IntPtr.Zero)
@@ -859,6 +877,7 @@ public sealed partial class SessionWindow : Window
             }
         }
 
+        ReportStartup(stats);
         var codec = _info.Codec switch
         {
             Native.CodecH264 => "H.264",
@@ -968,6 +987,7 @@ public sealed partial class SessionWindow : Window
                 return;
             }
         }
+        ReportStartup(stats);
         if (stats.NeedsKeyframe == 0)
         {
             return;
@@ -1155,12 +1175,9 @@ public sealed partial class SessionWindow : Window
             // can never be scanned out directly and tearing does nothing there.
             // Full screen therefore uses the popup overlay, which is the only
             // surface that can tear (Phase 3 plan 08 M3).
-            if (!_fullscreen && TryCreateCompositionPresenter())
-            {
-                HideVeil();
-                return;
-            }
-            EnsurePopupPresenter();
+            if (!_fullscreen && TryCreateCompositionPresenter()) HideVeil();
+            else EnsurePopupPresenter();
+            FlushStartupFrames();
         }
     }
 
@@ -1836,6 +1853,7 @@ public sealed partial class SessionWindow : Window
         }
         lock (_presenterGate)
         {
+            _startupFrames = null;
             if (_presenter != IntPtr.Zero)
             {
                 if (_composition && _panelNative is not null)
@@ -1937,14 +1955,41 @@ public sealed partial class SessionWindow : Window
             packet.Encoding);
     }
 
+    // Called with _presenterGate held so a new frame cannot overtake the keyframe.
+    private unsafe void FlushStartupFrames()
+    {
+        if (_presenter == IntPtr.Zero || _startupFrames is not { } startup) return;
+        _startupFrames = null;
+        foreach (var frame in startup.Frames)
+        {
+            fixed (byte* bytes = frame.Data)
+            {
+                _ = Native.oyna_presenter_push(_presenter, bytes, (nuint)frame.Data.Length,
+                    frame.Pts, frame.Keyframe ? 1 : 0);
+            }
+        }
+        if (startup.NeedsKeyframe && _session != IntPtr.Zero)
+            _ = Native.oyna_session_request_keyframe(_session);
+    }
+
     private unsafe void Push(AccessUnit unit)
     {
         if (Volatile.Read(ref _stopped) != 0)
         {
             return;
         }
+        if (Interlocked.Read(ref _videoAt) == 0)
+            Interlocked.CompareExchange(ref _videoAt, Stopwatch.GetTimestamp(), 0);
         lock (_presenterGate)
         {
+            if (_presenter == IntPtr.Zero && _startupFrames is { } startup)
+            {
+                // Validate the native length before constructing a span or copying.
+                ReadOnlySpan<byte> data = unit.Len <= StartupFrames.ByteLimit
+                    ? new ReadOnlySpan<byte>(unit.Data, (int)unit.Len) : default;
+                startup.Add(data, unit.PtsUs, unit.Keyframe != 0);
+                return;
+            }
             if (_presenter != IntPtr.Zero)
             {
                 _ = Native.oyna_presenter_push(
@@ -2570,6 +2615,10 @@ public sealed partial class SessionWindow : Window
         if (window is null)
         {
             return;
+        }
+        if (Interlocked.CompareExchange(ref window._streamAt, Stopwatch.GetTimestamp(), 0) != 0)
+        {
+            lock (window._presenterGate) window._startupFrames?.Reset();
         }
         var copy = *info;
         window.Post(() => window.HandleInfo(copy));

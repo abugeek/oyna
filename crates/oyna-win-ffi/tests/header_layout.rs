@@ -32,7 +32,7 @@ use oyna_win_ffi::{
 
 #[test]
 fn the_abi_version_is_the_one_in_the_header() {
-    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 25);
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 26);
     assert_eq!(
         oyna_win_ffi::oyna_win_ffi_abi_version(),
         OYNA_WIN_FFI_ABI_VERSION
@@ -325,7 +325,7 @@ fn session_callbacks_match_the_header() {
 
 #[test]
 fn presenter_stats_match_the_header() {
-    assert_eq!(size_of::<OynaPresenterStats>(), 40);
+    assert_eq!(size_of::<OynaPresenterStats>(), 56);
     assert_eq!(align_of::<OynaPresenterStats>(), 8);
     assert_eq!(offset_of!(OynaPresenterStats, frames), 0);
     assert_eq!(offset_of!(OynaPresenterStats, decoded), 8);
@@ -334,6 +334,8 @@ fn presenter_stats_match_the_header() {
     assert_eq!(offset_of!(OynaPresenterStats, status), 32);
     assert_eq!(offset_of!(OynaPresenterStats, needs_keyframe), 36);
     assert_eq!(offset_of!(OynaPresenterStats, reserved), 37);
+    assert_eq!(offset_of!(OynaPresenterStats, first_decoded_qpc), 40);
+    assert_eq!(offset_of!(OynaPresenterStats, first_present_qpc), 48);
 }
 
 #[test]

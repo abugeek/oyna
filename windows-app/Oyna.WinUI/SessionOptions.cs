@@ -3,6 +3,8 @@ namespace Oyna.WinUI;
 /// <summary>What the device list hands to a new session window.</summary>
 internal sealed class SessionOptions
 {
+    public long StartedAt { get; init; }
+    public bool FromCard { get; init; }
     public byte[]? ListenKey { get; init; }
 
     public required string Host { get; init; }

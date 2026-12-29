@@ -75,6 +75,8 @@ unsafe extern "C" {
         failures: *mut u64,
         status: *mut i32,
         needs_keyframe: *mut i32,
+        first_decoded_qpc: *mut i64,
+        first_present_qpc: *mut i64,
     );
 }
 
@@ -297,6 +299,8 @@ impl Presenter {
         let mut failures = 0;
         let mut status = 0;
         let mut needs_keyframe = 0;
+        let mut first_decoded_qpc = 0;
+        let mut first_present_qpc = 0;
         // SAFETY: every out pointer is a live local, `self.handle` is live.
         unsafe {
             oyna_native_video_win_stats(
@@ -307,6 +311,8 @@ impl Presenter {
                 &raw mut failures,
                 &raw mut status,
                 &raw mut needs_keyframe,
+                &raw mut first_decoded_qpc,
+                &raw mut first_present_qpc,
             );
         }
         PresenterStats {
@@ -316,6 +322,8 @@ impl Presenter {
             failures,
             status,
             needs_keyframe: needs_keyframe != 0,
+            first_decoded_qpc,
+            first_present_qpc,
         }
     }
 

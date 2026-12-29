@@ -152,6 +152,9 @@ struct Handle {
     std::atomic<uint64_t> frames{0};
     std::atomic<uint64_t> decoded{0};
     std::atomic<uint64_t> presented{0};
+    // Same clock as Stopwatch.GetTimestamp in the WinUI process.
+    std::atomic<int64_t> first_decoded_qpc{0};
+    std::atomic<int64_t> first_present_qpc{0};
     std::atomic<uint64_t> skipped{0};
     std::atomic<uint64_t> failures{0};
     std::atomic<int> status{0};
@@ -1381,7 +1384,11 @@ bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource,
         Log("Present failed: 0x%08lx", static_cast<unsigned long>(hr));
         return false;
     }
-    handle->presented.fetch_add(1);
+    if (handle->presented.fetch_add(1) == 0) {
+        LARGE_INTEGER now{};
+        QueryPerformanceCounter(&now);
+        handle->first_present_qpc.store(now.QuadPart);
+    }
     handle->last_present_tick.store(GetTickCount64());
     return true;
 }
@@ -1426,7 +1433,11 @@ void DrainOutputs(Handle *handle) {
                     SUCCEEDED(dxgi_buffer->GetResource(IID_PPV_ARGS(&texture))) &&
                     SUCCEEDED(dxgi_buffer->GetSubresourceIndex(&subresource)) &&
                     texture) {
-                    handle->decoded.fetch_add(1);
+                    if (handle->decoded.fetch_add(1) == 0) {
+                        LARGE_INTEGER now{};
+                        QueryPerformanceCounter(&now);
+                        handle->first_decoded_qpc.store(now.QuadPart);
+                    }
                     LONGLONG sample_time = 0;
                     uint64_t pts_us = 0;
                     if (SUCCEEDED(output.pSample->GetSampleTime(&sample_time)) &&
@@ -2010,8 +2021,16 @@ void oyna_native_video_win_stats(void *pointer,
                                     uint64_t *presented,
                                     uint64_t *failures,
                                     int *status,
-                                    int *needs_keyframe) {
+                                    int *needs_keyframe,
+                                    int64_t *first_decoded_qpc,
+                                    int64_t *first_present_qpc) {
     auto *handle = static_cast<Handle *>(pointer);
+    if (first_present_qpc) {
+        *first_present_qpc = handle ? handle->first_present_qpc.load() : 0;
+    }
+    if (first_decoded_qpc) {
+        *first_decoded_qpc = handle ? handle->first_decoded_qpc.load() : 0;
+    }
     if (handle == nullptr) {
         if (frames) {
             *frames = 0;

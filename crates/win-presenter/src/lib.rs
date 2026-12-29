@@ -42,6 +42,12 @@ pub struct PresenterStats {
     pub status: i32,
     /// Non-zero when the decoder wants a fresh keyframe.
     pub needs_keyframe: bool,
+    /// First hardware output in local performance counter ticks, zero until decoded.
+    #[serde(default)]
+    pub first_decoded_qpc: i64,
+    /// First successful DXGI Present return, excluding occlusion and queue skips.
+    #[serde(default)]
+    pub first_present_qpc: i64,
 }
 
 /// Media path efficiency counters and pipeline latencies (04-M7 / D11).
