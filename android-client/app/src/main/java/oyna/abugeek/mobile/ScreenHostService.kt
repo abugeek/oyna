@@ -109,12 +109,7 @@ class ScreenHostService : Service() {
     private val encoderLock = Any()
     private var client: ClientSession? = null
 
-    /**
-     * The newest keyframe and every frame after it. An idle screen produces no
-     * new frames, so a viewer that attaches later would otherwise wait for a
-     * keyframe that never comes. Guarded by [clientLock].
-     */
-    private val gop = ArrayList<Frame>()
+    private val startupFrame = StartupFrame<Frame>()
 
     /** Answers already given, by key or by address, so a reconnect is not asked again. */
     private val approvals = GuestAnswers(VISIT_GRACE_MS) { SystemClock.elapsedRealtime() }
@@ -219,12 +214,17 @@ class ScreenHostService : Service() {
      */
     private fun setPaused(paused: Boolean) {
         if (!running.get() || isPaused == paused) return
-        isPaused = paused
-        Log.i(TAG, if (paused) "sharing paused" else "sharing resumed")
-        if (!paused) {
-            synchronized(clientLock) { gop.clear() }
+        if (paused) {
+            // A slow TCP write must not delay the pause flag on the UI thread.
+            isPaused = true
+        } else {
+            synchronized(clientLock) {
+                startupFrame.clear()
+                isPaused = false
+            }
             requestKeyframe()
         }
+        Log.i(TAG, if (paused) "sharing paused" else "sharing resumed")
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, sharingNotification())
     }
 
@@ -415,7 +415,7 @@ class ScreenHostService : Service() {
         synchronized(clientLock) {
             encoder = null
             codecConfig = null
-            gop.clear()
+            startupFrame.clear()
             if (closeViewer) {
                 client?.let { runCatching { it.socket.close() } }
             }
@@ -604,13 +604,15 @@ class ScreenHostService : Service() {
         var historyId: ULong? = null
         val core = deviceCore
         if (core != null) {
+            val startedNs = SystemClock.elapsedRealtimeNanos()
             val secure = try {
                 CoreTls.accept(core, socket)
             } catch (error: Exception) {
                 Log.w(TAG, "TLS handshake from $peer failed: ${error.message}")
                 return
             }
-            Log.i(TAG, "TLS handshake done for $peer (pairing=${secure.isPairing()} once=${secure.isOnce()})")
+            val tlsUs = (SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000
+            Log.i(TAG, "oyna_host_tls tls_us=$tlsUs pairing=${secure.isPairing()} once=${secure.isOnce()}")
             if (secure.isPairing()) {
                 Log.i(TAG, "pairing comparison from $peer")
                 val outcome: PairOutcome = try {
@@ -853,6 +855,7 @@ class ScreenHostService : Service() {
             } else {
                 Log.i(TAG, "trusted device $trustedName at $peer connected")
             }
+            session.videoStartNs = SystemClock.elapsedRealtimeNanos()
             val wantsHevc = hevcSupported && (request.codecMask and MASK_HEVC) != 0
             val desiredMime = if (wantsHevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
             synchronized(encoderLock) {
@@ -873,20 +876,30 @@ class ScreenHostService : Service() {
                     if (session.preconnectPaused) {
                         runCatching { socket.soTimeout = 3_500 }
                     }
-                    needReconfigure = desiredMime != activeCodecMime || width != baseWidth || height != baseHeight
+                    needReconfigure = encoder == null || desiredMime != activeCodecMime || width != baseWidth || height != baseHeight
                     if (!needReconfigure) {
-                        encoder?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, session.currentBitrate) })
+                        encoder?.setParameters(Bundle().apply {
+                            putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, session.currentBitrate)
+                        })
                     }
                 }
                 // Reconfigure outside `clientLock` so the outgoing drain thread can exit cleanly.
-                if (needReconfigure) {
-                    reconfigureEncoder(baseWidth, baseHeight, desiredMime, session.currentBitrate, closeViewer = false)
+                if (needReconfigure &&
+                    !reconfigureEncoder(baseWidth, baseHeight, desiredMime, session.currentBitrate, closeViewer = false)
+                ) {
+                    socket.close()
+                    return
                 }
             }
             synchronized(clientLock) {
                 if (client !== session) {
                     socket.close()
                     return
+                }
+                // Request the IDR while setting up transport. Holding clientLock
+                // through the ACK keeps the drain thread from consuming it early.
+                if (!session.preconnectPaused && !isPaused && startupFrame.current == null) {
+                    requestKeyframe()
                 }
                 // OYN2 UDP when the viewer asks for it; TCP video otherwise or on any failure.
                 if (request.udpPort != null && request.udpSession != null) {
@@ -931,13 +944,13 @@ class ScreenHostService : Service() {
                         (if (session.delayGradient) ", delay-gradient" else "") +
                         if (session.preconnectPaused) ", preconnect" else "",
                 )
-                if (!session.preconnectPaused && gop.size == 1 && gop[0].keyframe) {
-                    sendVideo(session, gop[0])
+                if (!session.preconnectPaused && !isPaused) {
+                    startupFrame.current?.let {
+                        sendVideo(session, it)
+                        session.waitingForKeyframe = false
+                    }
                 }
                 session.ready = true
-            }
-            if (!session.preconnectPaused) {
-                requestKeyframe()
             }
             val shownName = historyName ?: getString(R.string.host_history_guest)
             historyId = runCatching {
@@ -1202,7 +1215,7 @@ class ScreenHostService : Service() {
                 }
                 session.lastThumbnailAtMs = now
                 val sent = synchronized(clientLock) {
-                    gop.firstOrNull()?.takeIf { it.keyframe }?.let { sendVideo(session, it); true } ?: false
+                    startupFrame.preview?.let { sendVideo(session, it); true } ?: false
                 }
                 if (!sent) session.thumbnailPending = true
                 requestKeyframe()
@@ -1210,12 +1223,18 @@ class ScreenHostService : Service() {
             }
             CONTROL_ACTIVATE -> {
                 if (session.preconnectPaused) {
-                    session.preconnectPaused = false
                     runCatching { session.socket.soTimeout = 0 }
                     synchronized(clientLock) {
-                        gop.firstOrNull()?.takeIf { it.keyframe }?.let { sendVideo(session, it) }
+                        if (client !== session) return
+                        session.videoStartNs = SystemClock.elapsedRealtimeNanos()
+                        session.preconnectPaused = false
+                        session.thumbnailPending = false
+                        if (!isPaused) {
+                            startupFrame.preview?.let { sendVideo(session, it) }
+                            session.waitingForKeyframe = startupFrame.current == null
+                            if (session.waitingForKeyframe) requestKeyframe()
+                        }
                     }
-                    requestKeyframe()
                     Log.i(TAG, "activated preconnected session")
                 }
             }
@@ -1471,7 +1490,7 @@ class ScreenHostService : Service() {
                         val bytes = ByteArray(info.size)
                         buffer.get(bytes)
                         if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
-                            codecConfig = bytes
+                            synchronized(clientLock) { if (codec === encoder) codecConfig = bytes }
                         } else {
                             val keyframe = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
                             outputs++
@@ -1489,7 +1508,7 @@ class ScreenHostService : Service() {
                                 else -> 0L
                             }
                             val ptsUs = (sendHostUs - streamStartUs).coerceAtLeast(0)
-                            deliver(bytes, keyframe, ptsUs, sendHostUs, encodeUs)
+                            deliver(codec, bytes, keyframe, ptsUs, sendHostUs, encodeUs)
                         }
                     }
                     codec.releaseOutputBuffer(index, false)
@@ -1508,6 +1527,7 @@ class ScreenHostService : Service() {
     }
 
     private fun deliver(
+        codec: MediaCodec,
         frame: ByteArray,
         keyframe: Boolean,
         ptsUs: Long,
@@ -1518,12 +1538,14 @@ class ScreenHostService : Service() {
         if (isPaused) return
         var timingSession: ClientSession? = null
         synchronized(clientLock) {
+            if (isPaused || codec !== encoder) return
+            if (!keyframe) {
+                startupFrame.delta()
+                if (startupFrame.preview == null) return
+            }
             val withConfig = if (keyframe && !startsWithParameterSets(frame)) (codecConfig ?: ByteArray(0)) + frame else frame
-            if (keyframe) gop.clear()
-            // A frame that arrives before any keyframe cannot start a decoder.
-            if (gop.isEmpty() && !keyframe) return
             val entry = Frame(withConfig, ptsUs, keyframe)
-            if (gop.size < MAX_GOP_FRAMES) gop.add(entry)
+            if (keyframe) startupFrame.keyframe(entry)
             val session = client ?: return
             if (session.ready && session.preconnectPaused && keyframe && session.thumbnailPending) {
                 session.thumbnailPending = false
@@ -1531,6 +1553,8 @@ class ScreenHostService : Service() {
                 return
             }
             if (!session.ready || session.preconnectPaused) return
+            if (session.waitingForKeyframe && !keyframe) return
+            session.waitingForKeyframe = false
             sendVideo(session, entry)
             if (session.sender != null &&
                 (session.lastTimingUs == 0L || sendHostUs - session.lastTimingUs >= 500_000L)
@@ -1551,6 +1575,11 @@ class ScreenHostService : Service() {
     }
 
     private fun sendVideo(session: ClientSession, frame: Frame) {
+        if (frame.keyframe && !session.preconnectPaused && session.videoStartNs != 0L) {
+            val elapsedUs = (SystemClock.elapsedRealtimeNanos() - session.videoStartNs) / 1_000
+            session.videoStartNs = 0L
+            Log.i(TAG, "oyna_host_startup video_to_keyframe_us=$elapsedUs codec=$activeCodecWire")
+        }
         val sender = session.sender
         if (sender != null) {
             // The network is behind, and nothing can be decoded before a new
@@ -1656,6 +1685,8 @@ class ScreenHostService : Service() {
         var resolutionPercent = 100
         var delayGradient = false
         @Volatile var preconnectPaused = false
+        var waitingForKeyframe = true
+        var videoStartNs = 0L
         /** One of the person's own devices: may ask for a device-card picture. */
         @Volatile var mayFetchThumbnail = false
         @Volatile var mayMark = false
@@ -1815,7 +1846,6 @@ class ScreenHostService : Service() {
         private const val BITRATE = 12_000_000
         private const val MAX_LONG_SIDE = 1920
         private const val MAX_PAYLOAD = 1 shl 20
-        private const val MAX_GOP_FRAMES = 150
         private val MAGIC = byteArrayOf('O'.code.toByte(), 'Y'.code.toByte(), 'N'.code.toByte(), '1'.code.toByte())
         private const val TYPE_HELLO = 1
         private const val TYPE_ACK = 2
