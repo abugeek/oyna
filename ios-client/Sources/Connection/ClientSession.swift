@@ -437,8 +437,8 @@ final class ClientSession {
     private func callbacks(engine: StreamEngine, generation id: UUID, attempt: UUID) -> StreamCallbacks {
         StreamCallbacks(onStream: { [weak self] stream in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
+            let firstStream = self.stream == nil
             self.stream = stream
-            self.library.markUsed(self.settings.id)
             self.isConnected = true
             self.isConnecting = false
             self.hasShownPicture = true
@@ -446,6 +446,7 @@ final class ClientSession {
             self.notice = ""
             self.refreshDecodeCeiling()
             self.presenter.reset()
+            self.presenter.prepareSize(CGSize(width: Int(stream.width), height: Int(stream.height)))
             // Plan 08-M4: ask the panel for the stream's rate. A ProMotion
             // display sits at 60 Hz until something asks.
             self.presenter.setFrameRate(Int(stream.fps))
@@ -455,18 +456,24 @@ final class ClientSession {
             UIApplication.shared.isIdleTimerDisabled = true
             self.startInput(transport: engine.transport, engine: engine, attempt: attempt)
             self.updateConstraints()
-            do { try self.saveCurrentHost() }
-            catch { self.notice = error.localizedDescription }
-            Task { @MainActor [weak self] in
-                if let key = await engine.transport.peerKey() {
-                    try? self?.saveCurrentHost(publicKey: key)
+            // One write per connection. Avoid encoding the host library and
+            // refreshing shortcuts three times on the first decode path.
+            if firstStream, self.settings.id != self.oneTimeVisitID {
+                let hostID = self.settings.id
+                let opened = Date()
+                Task { @MainActor [weak self] in
+                    let key = await engine.transport.peerKey()
+                    guard let self, self.generation == id, self.attemptID == attempt,
+                          self.settings.id == hostID else { return }
+                    do { try self.saveCurrentHost(publicKey: key, usedAt: opened) }
+                    catch { self.notice = error.localizedDescription }
                 }
             }
             // The code has done its job: the host and this device now hold each
             // other's identities, so later sessions use device TLS.
             if !self.pairingCode.isEmpty {
                 self.pairingCode = ""
-                try? PairingStore.delete(id: self.settings.id)
+                if self.settings.id != self.oneTimeVisitID { try? PairingStore.delete(id: self.settings.id) }
             }
         }, onFrame: { [weak self] frame in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
@@ -1298,14 +1305,15 @@ final class ClientSession {
     }
 
     /// Keeps the current host in the list, unless this is a one-time visit.
-    func saveCurrentHost(publicKey: Data? = nil) throws {
+    func saveCurrentHost(publicKey: Data? = nil, usedAt: Date? = nil) throws {
         guard settings.id != oneTimeVisitID else { return }
         let existingKey = library.hosts.first(where: { $0.id == settings.id })?.publicKey
         try library.save(SavedHost(
             id: settings.id,
             name: profileName.isEmpty ? settings.host : profileName,
             settings: settings,
-            publicKey: publicKey ?? existingKey
+            publicKey: publicKey ?? existingKey,
+            lastUsed: usedAt
         ))
     }
 

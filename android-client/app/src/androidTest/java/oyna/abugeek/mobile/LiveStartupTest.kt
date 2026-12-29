@@ -2,6 +2,8 @@ package oyna.abugeek.mobile
 
 import android.content.Intent
 import android.util.Log
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -16,6 +18,33 @@ import org.junit.Test
 /** Opt-in on physical hardware. The host must be paired or use a temporary rig pin. */
 class LiveStartupTest {
     @get:Rule val ui = createEmptyComposeRule()
+
+    /** Select a real, unambiguous trusted card. Never accept a pairing dialog. */
+    @Test
+    fun pairedCardToFirstPresentation() {
+        val args = InstrumentationRegistry.getArguments()
+        val name = args.getString("startupCard")
+        assumeNotNull(name)
+        require(!name.isNullOrBlank() && !args.containsKey("startupHost") && !args.containsKey("startupPin"))
+        val trials = args.getString("startupTrials")?.toInt() ?: 1
+        require(trials in 1..50)
+        repeat(trials) { index ->
+            launchFromHome { home ->
+                ui.waitUntil(timeoutMillis = 12_000) {
+                    var ready = false
+                    home.onActivity { activity ->
+                        val card = activity.devices.cards.singleOrNull { it.name == name }
+                        ready = card != null && card.paired && card.online && !card.busy &&
+                            !card.filesOnly && !card.loginWindow
+                    }
+                    ready
+                }
+                Log.i("OynaTest", "startup rig: attempt=${index + 1}")
+                ui.onNode(hasTestTag("connectButton") and hasText(name)).performClick()
+            }
+            Thread.sleep(600)
+        }
+    }
 
     @Test
     fun openToFirstPresentation() {
@@ -61,19 +90,23 @@ class LiveStartupTest {
         assertFalse("No first presentation", viewer.awaitingFirstPicture)
     }
 
-    private fun clickConnect(host: String, intent: Intent) {
+    private fun clickConnect(host: String, intent: Intent) = launchFromHome { home ->
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        home.onActivity { it.confirmLink(host, intent, null) }
+        val title = context.getString(R.string.link_open_title, host)
+        val connect = context.getString(R.string.link_open_connect)
+        ui.onNodeWithText(title).assertExists()
+        ui.onNodeWithText(connect).performClick()
+    }
+
+    private fun launchFromHome(click: (ActivityScenario<ConnectActivity>) -> Unit) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val context = instrumentation.targetContext
         ActivityScenario.launch(ConnectActivity::class.java).use { home ->
             val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
             try {
-                home.onActivity { it.confirmLink(host, intent, null) }
-                val title = context.getString(R.string.link_open_title, host)
-                val connect = context.getString(R.string.link_open_connect)
-                ui.onNodeWithText(title).assertExists()
-                ui.onNodeWithText(connect).performClick()
+                click(home)
                 val viewer = requireNotNull(instrumentation.waitForMonitorWithTimeout(monitor, 5000) as? MainActivity) {
-                    "The rig Connect button did not launch a session"
+                    "The selected action did not launch a session"
                 }
                 try { awaitPicture(viewer) } finally { instrumentation.runOnMainSync { viewer.finish() } }
             } finally {

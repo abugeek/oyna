@@ -98,7 +98,9 @@ class ConnectActivity : ComponentActivity() {
     private var pendingOpen: String? = null
     private var pendingOpenDeadline = 0L
     private var wakeDeadline = 0L
-    private var devices by mutableStateOf(DevicesUi())
+    internal var devices by mutableStateOf(DevicesUi())
+        private set
+    private val shortcutUpdates = Dispatchers.IO.limitedParallelism(1)
     private var cardsById = emptyMap<String, Card>()
     private var whatsNewChecked = false
 
@@ -343,6 +345,12 @@ class ConnectActivity : ComponentActivity() {
 
     /** The launcher's long-press menu lists the devices opened last. */
     private fun publishShortcuts() {
+        // Launcher IPC can stall the activity handoff. Serialize updates so
+        // an older recent list cannot overwrite a newer one.
+        lifecycleScope.launch(shortcutUpdates) { updateShortcuts() }
+    }
+
+    private fun updateShortcuts() {
         val manager = getSystemService(android.content.pm.ShortcutManager::class.java) ?: return
         val recent = remembered.all().filter { it.lastUsed > 0 }.sortedByDescending { it.lastUsed }
             .take(minOf(MAX_SHORTCUTS, manager.maxShortcutCountPerActivity))
@@ -818,11 +826,11 @@ class ConnectActivity : ComponentActivity() {
         val host = card.host ?: return
         val serviceName = card.nearby?.serviceName ?: card.remembered?.serviceName
         openingId = card.id
-        renderDevices()
-        if (card.known) {
-            remembered.remember(RememberedDevices.Entry(card.name, host, card.port, serviceName))
-            publishShortcuts()
-        }
+        // Discovery already resolved the endpoint. Avoid another trust
+        // lookup, preview refresh and full card sort on the tap path.
+        devices = devices.copy(cards = devices.cards.map {
+            if (it.id == card.id) it.copy(busy = true, status = getString(R.string.card_opening)) else it
+        })
         startActivity(
             Intent(this, MainActivity::class.java)
                 .putExtra(FirstFrameTrace.EXTRA_TAP_NS, tapNs)
@@ -833,6 +841,10 @@ class ConnectActivity : ComponentActivity() {
                 .putExtra("add", !card.known)
                 .apply { if (purpose != null) putExtra(purpose, true) },
         )
+        if (card.known) {
+            remembered.remember(RememberedDevices.Entry(card.name, host, card.port, serviceName))
+            publishShortcuts()
+        }
     }
 
     /** Loads My Devices, Saved, stale review list and chosen name off the main thread. */

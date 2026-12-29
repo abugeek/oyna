@@ -23,7 +23,10 @@ struct ClientRootView: View {
                     .transition(.opacity)
             }
         }
-        .animation(OynaMotion.pick(OynaMotion.glide, reduceMotion: reduceMotion), value: session.hasShownPicture)
+        // The first presented drawable must be fully visible. Keep the
+        // transition back to the library when the session closes.
+        .animation(session.hasShownPicture ? nil : OynaMotion.pick(OynaMotion.glide, reduceMotion: reduceMotion),
+                   value: session.hasShownPicture)
         .sheet(isPresented: $onboarding.isPresentingOnboarding) {
             OnboardingView(session: session, store: onboarding,
                            onOpenByAddress: { showsAddressFromOnboarding = true },

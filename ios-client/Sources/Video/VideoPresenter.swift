@@ -100,11 +100,16 @@ final class VideoPresenter {
             width: CVPixelBufferGetWidth(frame.image.buffer),
             height: CVPixelBufferGetHeight(frame.image.buffer)
         )
-        if frameSize.width > 0, frameSize.height > 0, frameSize != videoSize {
-            videoSize = frameSize
-            onVideoSizeChanged?(frameSize)
-        }
+        prepareSize(frameSize)
         drawing.submit(frame, retries: frame.startup?.pending == true ? 3 : 0)
+    }
+
+    /// Layout can proceed as soon as the host acknowledges the stream.
+    /// The decoded size still wins if the codec reports a crop or rotation.
+    func prepareSize(_ size: CGSize) {
+        guard size.width > 0, size.height > 0, size != videoSize else { return }
+        videoSize = size
+        onVideoSizeChanged?(size)
     }
 
     /// Host PTS of the frame on screen.

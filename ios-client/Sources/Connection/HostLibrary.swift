@@ -33,13 +33,6 @@ final class HostLibrary {
         SessionActivityController.publish(updated)
     }
 
-    /// Stamps a saved host as just used, so it sorts first and says "today".
-    func markUsed(_ id: UUID, at date: Date = .now) {
-        guard var host = hosts.first(where: { $0.id == id }) else { return }
-        host.lastUsed = date
-        try? save(host)
-    }
-
     func remove(_ id: UUID) throws {
         try PairingStore.delete(id: id)
         let updated = hosts.filter { $0.id != id }
