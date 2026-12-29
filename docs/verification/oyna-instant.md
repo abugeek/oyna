@@ -87,6 +87,48 @@ Two runs on the development Mac produced 80 valid presentation timestamps from 8
 
 A separate optimized Swift comparison alternated construction of the previous Metal presenter and the presenter with a prepared default pipeline, discarding one warmup per implementation. With the builds idle, 400 samples each gave median construction times of 0.651 ms and 0.315 ms respectively. This measures only the cost of constructing the presenter after pipeline preparation. It excludes the one-time shader preparation cost.
 
+### Decoder startup and first picture
+
+The following local checks start at different points. Compare like endpoints on the same device. None of these rows includes a real click, authentication, capture, encoding or network delivery.
+
+| Viewer and input | Trials | Median | Endpoint |
+| --- | ---: | ---: | --- |
+| Honor X8, H.264 before | 5 | 117.02 ms | Keyframe arrival to SurfaceTexture callback |
+| Honor X8, H.264 after | 5 | 62.49 ms | Keyframe arrival to SurfaceTexture callback |
+| Honor X8, HEVC after | 5 | 65.03 ms | Keyframe arrival to SurfaceTexture callback |
+| iPhone 15 Pro Max, H.264 | 10 | 25.58 ms | Local decoder setup to Metal presentation |
+| iPhone 15 Pro Max, HEVC | 10 | 29.38 ms | Local decoder setup to Metal presentation |
+| Mac, H.264 | 20 | 18.79 ms | Local renderer setup to Metal presentation |
+| Mac, HEVC | 20 | 28.89 ms | Local renderer setup to Metal presentation |
+
+The physical Android test sends a single black 1280 × 720 keyframe after a simulated 50 ms delivery interval. The decoder can open during this interval. The median from decoder start, including the interval, changed from 169.40 ms to 114.05 ms for H.264. All five starts count, including the coldest. The SurfaceTexture callback measures buffer availability, which precedes panel scanout. Network conditions and the real interval between negotiation and video will affect the gain.
+
+Run on a selected Android device with a compatible debug build. The HEVC check skips devices without a suitable hardware decoder.
+
+```sh
+cd android-client
+./gradlew assembleDebug assembleDebugAndroidTest
+adb -s "$ANDROID_SERIAL" install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s "$ANDROID_SERIAL" install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s "$ANDROID_SERIAL" shell am instrument -w -e class oyna.abugeek.mobile.FirstPictureTest oyna.abugeek.android.test/androidx.test.runner.AndroidJUnitRunner
+adb -s "$ANDROID_SERIAL" logcat -d -s OynaTest:I
+```
+
+The iPhone run used a temporary debug harness with one black 720p keyframe per trial, a fresh VideoToolbox decoder and an attached Metal layer. The Mac used the single-picture test above. Apple checks use the drawable's presentation timestamp. A discarded first drawable can be retried up to three times while its picture is still current.
+
+On Windows the native decoder starts as soon as the negotiated presenter has its D3D device. A reset clears frames at the request boundary so the worker can consume an IDR delivered immediately afterward. The portable test covers this race, overflow during a slow open, and recovery after a missing reference. Validate Media Foundation and DXGI separately on Windows.
+
+```sh
+c++ -std=c++17 -Wall -Wextra -Werror crates/win-presenter/tests/decoder_queue.cpp -o /tmp/oyna-decoder-queue
+/tmp/oyna-decoder-queue
+```
+
+For a paired Windows host, the Mac probe can time the first **encoded** frame without sending pointer moves. Close any other Oyna process using the same identity first. This measurement ends before decoding. Use the viewer startup records for actual presentation.
+
+```sh
+cargo run -p oyna-host-ffi --example mac_viewer_probe -- "$OYNA_WIN_HOST:5901" --no-input --secs 2
+```
+
 ## Host startup
 
 Use these checks to separate authentication and encoder costs from network and presentation time.

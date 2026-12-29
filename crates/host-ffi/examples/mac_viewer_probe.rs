@@ -89,6 +89,7 @@ mod probe {
         let mut codec = 2; // HEVC
         let mut udp = true;
         let mut secs = 10;
+        let mut send_input = true;
 
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -97,6 +98,7 @@ mod probe {
                 "--h264" => codec = 1,
                 "--hevc" => codec = 2,
                 "--tcp" => udp = false,
+                "--no-input" => send_input = false,
                 "--secs" => {
                     if let Some(s) = args.next() {
                         secs = s.parse().unwrap_or(10);
@@ -147,8 +149,10 @@ mod probe {
 
         for i in 1..=secs {
             std::thread::sleep(Duration::from_secs(1));
-            // Exercise input injection: send pointer move (action 0, no button, no scroll)
-            session.send_pointer(500 + (i * 20) as u16, 500, 0, 0, 0, 0);
+            // A first-frame measurement should leave the remote cursor alone.
+            if send_input {
+                session.send_pointer(500 + (i * 20) as u16, 500, 0, 0, 0, 0);
+            }
             let m = session.metrics();
             println!(
                 "METRICS: rtt={:.1}ms pongs={} loss={:.1}% encode={:.1}ms transit={:.1}ms",
