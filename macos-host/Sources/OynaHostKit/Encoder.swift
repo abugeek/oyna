@@ -77,6 +77,28 @@ private func oynaEncoderOutputCallback(
 /// ScreenCaptureKit produces. Output is Annex-B so it can be handed to
 /// WebCodecs without an avcC/hvcC description.
 public final class VideoEncoder {
+    // First use of VideoToolbox can exceed the viewer's handshake budget.
+    // Load the hardware encoder once per host process, without preparing
+    // frame buffers, capturing pixels or keeping an idle session alive.
+    static func warmUpHardware() {
+        DispatchQueue.global(qos: .utility).async { _ = hardwareWarmup }
+    }
+
+    private static let hardwareWarmup: Void = {
+        let specification = [
+            kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String: true,
+            kVTVideoEncoderSpecification_EnableLowLatencyRateControl as String: true
+        ] as CFDictionary
+        var session: VTCompressionSession?
+        let status = VTCompressionSessionCreate(
+            allocator: nil, width: 320, height: 180, codecType: kCMVideoCodecType_H264,
+            encoderSpecification: specification, imageBufferAttributes: nil,
+            compressedDataAllocator: nil, outputCallback: nil, refcon: nil,
+            compressionSessionOut: &session
+        )
+        if status == noErr, let session { VTCompressionSessionInvalidate(session) }
+    }()
+
     let width: Int
     let height: Int
     let codec: VideoCodec

@@ -69,3 +69,39 @@ final class PacketGateTests: XCTestCase {
         XCTAssertNil(PacketGate.firstFrameLength(Data("HTTP/1.1 200 OK\r\n".utf8)))
     }
 }
+
+final class CaptureAdmissionTests: XCTestCase {
+    func testImageAndStartCompletionWriteOneAcknowledgement() {
+        let gate = CaptureAdmission()
+        XCTAssertTrue(gate.open {})
+        XCTAssertFalse(gate.open { XCTFail("duplicate hello ACK") })
+        XCTAssertFalse(gate.cancel(), "a late failure must close the stream")
+    }
+
+    func testFailedCaptureCannotPublishALateImage() {
+        let gate = CaptureAdmission()
+        XCTAssertTrue(gate.cancel())
+        XCTAssertFalse(gate.open { XCTFail("success after a failed start") })
+    }
+
+    func testNeitherCallerCanOvertakeAnInProgressWrite() {
+        let gate = CaptureAdmission()
+        let writing = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            gate.open {
+                writing.signal()
+                release.wait()
+            }
+        }
+        XCTAssertEqual(writing.wait(timeout: .now() + 2), .success)
+        DispatchQueue.global().async {
+            gate.open { XCTFail("duplicate hello ACK") }
+            done.signal()
+        }
+        XCTAssertEqual(done.wait(timeout: .now() + 0.03), .timedOut)
+        release.signal()
+        XCTAssertEqual(done.wait(timeout: .now() + 2), .success)
+    }
+}

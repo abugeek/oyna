@@ -10,6 +10,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     private var configuration: SCStreamConfiguration?
     private let sampleQueue = DispatchQueue(label: "oyna.capture", qos: .userInteractive)
 
+    /// Fires only for a fresh complete image, never a cached or idle frame.
+    var onFirstComplete: (() -> Void)?
     public var onFrame: ((CVPixelBuffer, CMTime) -> Void)?
     var onError: ((String) -> Void)?
     var onAudio: ((AudioSamples) -> Void)?
@@ -220,6 +222,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         forceLock.unlock()
         if !loggedFormat {
             loggedFormat = true
+            onFirstComplete?()
             let format = CVPixelBufferGetPixelFormatType(pixelBuffer)
             log("capture buffer: \(CVPixelBufferGetWidth(pixelBuffer))x\(CVPixelBufferGetHeight(pixelBuffer)) format=0x\(String(format: "%08x", format))")
         }
@@ -291,4 +294,23 @@ public func fitSize(display: SCDisplay, maxWidth: Int, maxHeight: Int) -> (Int, 
     width = max(2, width & ~1)
     height = max(2, height & ~1)
     return (width, height)
+}
+
+/// One decision per capture. Wait for the winning write to finish before
+/// either caller proceeds to publish video or handle a late capture failure.
+final class CaptureAdmission: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending = true
+
+    @discardableResult
+    func open(_ acknowledge: () -> Void) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard pending else { return false }
+        pending = false
+        acknowledge()
+        return true
+    }
+
+    func cancel() -> Bool { open {} }
 }

@@ -33,7 +33,7 @@ final class ViewerRenderer: @unchecked Sendable {
     /// Asks the panel for the stream's rate. Without it a ProMotion display
     /// sits at 60 Hz (plan 08-M4).
     private let cadence: DisplayCadence?
-    private let queue = DispatchQueue(label: "dev.oyna.viewer.video")
+    private let queue = DispatchQueue(label: "dev.oyna.viewer.video", qos: .userInteractive)
     private var session: VTDecompressionSession?
     private var format: CMVideoFormatDescription?
     private var codec: OynaStreamCore.VideoCodec = .hevc

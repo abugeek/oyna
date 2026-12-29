@@ -498,6 +498,16 @@ public final class StreamServer {
         log("Oyna host listening on 0.0.0.0:\(options.port)")
         log("waiting for a client...")
 
+        // Warm the media frameworks only on an authorized desktop.
+        // Never block the listener or viewer on warmup. Don't cache window or
+        // display objects, start a capture, or prompt for access here.
+        if options.mockStream == nil, !options.loginWindow, CGPreflightScreenCaptureAccess() {
+            VideoEncoder.warmUpHardware()
+            Task.detached(priority: .utility) {
+                _ = try? await ScreenCapturer.availableDisplays()
+            }
+        }
+
         while true {
             listenerLock.lock()
             let stopped = shuttingDown
@@ -802,7 +812,9 @@ final class ClientSession {
             try startReplay(hello: hello, path: path)
             return
         }
+        let startupAt = DispatchTime.now().uptimeNanoseconds
         let display = try selectedDisplay()
+        let displayAt = DispatchTime.now().uptimeNanoseconds
         let pointBounds = CGDisplayBounds(display.displayID)
         let pixelWidth = max(2, Int(CGDisplayPixelsWide(display.displayID)))
         let pixelHeight = max(2, Int(CGDisplayPixelsHigh(display.displayID)))
@@ -866,6 +878,7 @@ final class ClientSession {
 
         let codec = VideoCodec(rawValue: hello.codec) ?? .h264
         let qualityFactor = hello.qualityPercent.map { Double($0) / 100.0 } ?? options.qualityFactor
+        let encoderAt = DispatchTime.now().uptimeNanoseconds
         let encoder: VideoEncoder
         do {
             encoder = try VideoEncoder.create(codec: codec,
@@ -881,6 +894,7 @@ final class ClientSession {
             throw HostError.unsupported("cannot start the \(codec.label) encoder: \(error)")
         }
         self.encoder = encoder
+        let preparedAt = DispatchTime.now().uptimeNanoseconds
 
         let capturer = ScreenCapturer()
         capturer.configure(display: display)
@@ -1024,11 +1038,41 @@ final class ClientSession {
             sessionNonce: proxyMediaNonce
         )
 
+        // ScreenCaptureKit can deliver a complete image well before its
+        // start call returns. Let either event acknowledge a new stream.
+        // No frame can overtake the ACK, even if both events race.
+        let admission = CaptureAdmission()
+        let captureAt = DispatchTime.now().uptimeNanoseconds
+        let acknowledge = { [weak self] in
+            guard let self else { return }
+            self.writeLock.lock()
+            defer { self.writeLock.unlock() }
+            guard !self.closed else { return }
+            self.seq &+= 1
+            if writeAll(self.fd, encodePacket(type: .helloAck, flags: 0, seq: self.seq, payload: ack)) {
+                self.ready = true
+                let ackAt = DispatchTime.now().uptimeNanoseconds
+                self.slog("oyna_host_startup display_us=\((displayAt - startupAt) / 1000) " +
+                          "encoder_us=\((preparedAt - encoderAt) / 1000) " +
+                          "capture_to_ack_us=\((ackAt - captureAt) / 1000) " +
+                          "total_us=\((ackAt - startupAt) / 1000)")
+            } else {
+                self.endControlLink("hello ack write failed")
+            }
+        }
+        if !restart {
+            capturer.onFirstComplete = { admission.open(acknowledge) }
+        }
         do {
             try startCaptureSync(capturer, width: width, height: height, fps: fps, showCursor: options.showCursor)
         } catch {
-            // The handshake has not been answered yet; `run` reports the
-            // failure to the client before closing the socket.
+            if !restart && !admission.cancel() {
+                // The client already saw success. A second, negative ACK
+                // would be invalid mid-stream. Close the failed capture.
+                writeLock.lock()
+                endControlLink("capture failed after first picture")
+                writeLock.unlock()
+            }
             throw error
         }
 
@@ -1041,26 +1085,14 @@ final class ClientSession {
             return
         }
 
-        // Write the ack and open the video gate under the same lock, otherwise
-        // the first encoded frame could overtake the handshake on the wire.
-        writeLock.lock()
-        if !closed {
-            seq &+= 1
-            if writeAll(fd, encodePacket(type: .helloAck, flags: 0, seq: seq, payload: ack)) {
-                ready = true
-            } else {
-                endControlLink("hello ack write failed")
-            }
+        if admission.open(acknowledge) {
+            // A still desktop can start without a complete frame. Ask for
+            // the cached image only on this path. Otherwise the encoder is
+            // already processing the first complete image as its first IDR.
+            encoder.requestKeyframe()
+            capturer.requestFrame()
         }
-        writeLock.unlock()
         sendTrustRecords()
-
-        // The first complete frame can arrive while the gate is still shut, so
-        // it is dropped. On a still desktop no second frame follows and the
-        // viewer stays black until the mouse moves. Now that the ack has been
-        // written and the gate is open, ask for one IDR of the cached frame.
-        encoder.requestKeyframe()
-        capturer.requestFrame()
 
         slog("streaming \(width)x\(height) \(codec.label) @ \(fps) fps, \(bitrate) kbps, display \(display.displayID), \(options.rateControl.rawValue), \(udpActive ? "UDP/OYN2" : "TCP/OYN1")")
     }
@@ -1868,7 +1900,10 @@ final class ClientSession {
         // front of the handshake. A strict client then rejects the connection
         // with "host did not acknowledge hello" and retries forever (measured
         // on the Honor, plan 01 A5 rig check).
-        guard ready else { return paused }
+        writeLock.lock()
+        let canAnnounce = ready && !closed
+        writeLock.unlock()
+        guard canAnnounce else { return paused }
         guard pauseNotice.shouldAnnounce(paused) else { return paused }
         sendPacket(type: .notice, flags: 0,
                    payload: Data((paused ? "Sharing paused by the host" : "Sharing resumed").utf8))

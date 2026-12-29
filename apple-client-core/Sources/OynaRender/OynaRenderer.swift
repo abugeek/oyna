@@ -40,7 +40,18 @@ public final class OynaRenderer {
         if decoder?.codec != codec {
             decoder = VideoDecoder(codec: codec)
         }
-        layer?.drawableSize = CGSize(width: width, height: height)
+        if let layer { resize(layer, to: CGSize(width: width, height: height)) }
+    }
+
+    /// The decoder queue has no display run loop to commit an implicit
+    /// transaction. Publish the new size before requesting its first drawable.
+    private func resize(_ layer: CAMetalLayer, to size: CGSize) {
+        guard layer.drawableSize != size else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.drawableSize = size
+        CATransaction.commit()
+        if !Thread.isMainThread { CATransaction.flush() }
     }
 
     public func attach(to layer: CAMetalLayer) {
@@ -74,7 +85,7 @@ public final class OynaRenderer {
             // A turned phone changes shape mid-stream, and the pass fills the
             // whole drawable: one of the old shape would squash the picture.
             let size = CGSize(width: CVPixelBufferGetWidth(picture), height: CVPixelBufferGetHeight(picture))
-            if layer.drawableSize != size { layer.drawableSize = size }
+            resize(layer, to: size)
             let submitted = draw(picture, on: layer, matrix: decoder.colourMatrix,
                                  startup: startup, onFirstSkipped: onFirstSkipped, report: report)
             if submitted {

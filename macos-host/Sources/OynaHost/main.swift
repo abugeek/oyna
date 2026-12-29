@@ -484,7 +484,7 @@ if options.encodeTest {
 if options.mockStream == nil, !CGPreflightScreenCaptureAccess() {
     log("warning: Screen Recording permission not granted yet — macOS will prompt on first capture")
 }
-if options.mockStream == nil, !InputInjector.ensureAccessibility() {
+if options.mockStream == nil, !options.viewOnly, !InputInjector.ensureAccessibility() {
     log("warning: Accessibility permission not granted — remote keyboard/mouse will be dropped until you enable it in System Settings > Privacy & Security > Accessibility")
 }
 if options.loginWindow || options.logInput {

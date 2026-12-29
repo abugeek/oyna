@@ -100,7 +100,11 @@ let package = Package(
         ),
         .testTarget(
             name: "OynaHostKitTests",
-            dependencies: ["OynaHostKit"],
+            dependencies: [
+                "OynaHostKit", "OynaHostFfi",
+                .product(name: "OynaRender", package: "apple-client-core"),
+                .product(name: "OynaStreamCore", package: "apple-client-core")
+            ],
             path: "Tests/OynaHostKitTests",
             // The kit is a static library, so every product that links it has
             // to carry the Rust archives too; the tests exercise the kit's
