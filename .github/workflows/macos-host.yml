@@ -46,6 +46,8 @@ jobs:
       # Builds the transport and core static libraries, generates the UniFFI
       # Swift bindings (not committed), then runs `swift build -c release`.
       - name: Build (release)
+        env:
+          OYNA_CODESIGN_IDENTITY: "" # Unsigned CI build, as in apple-apps.yml.
         run: ./build.sh
 
       - name: Smoke test the CLI
