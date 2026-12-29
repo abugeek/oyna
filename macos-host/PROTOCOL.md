@@ -44,6 +44,7 @@ Packet types:
 | 52 | battery | personal Drop receiver → requester |
 | 53 | device action | personal Drop, both directions |
 | 54 | read shared item | personal Drop, both directions |
+| 55 | clipboard picture | either side after capability negotiation |
 
 A TCP frame is exactly `16 + payload length` bytes.
 
