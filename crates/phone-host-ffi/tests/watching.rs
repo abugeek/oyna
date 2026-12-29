@@ -24,6 +24,7 @@ struct Phone {
     keys: Arc<MemoryKeyStore>,
     invites: AtomicBool,
     watching: Mutex<Vec<String>>,
+    ready: tokio::sync::Notify,
 }
 
 impl PhonePlatform for Phone {
@@ -38,6 +39,9 @@ impl PhonePlatform for Phone {
     }
     fn is_invited(&self, _public_key: Vec<u8>) -> bool {
         self.invites.load(Ordering::Relaxed)
+    }
+    fn stream_ready(&self) {
+        self.ready.notify_one();
     }
     fn watched_by(&self, names: Vec<String>) {
         *self.watching.lock().unwrap() = names;
@@ -90,6 +94,7 @@ fn setup(tier: Option<PairingTier>) -> Setup {
             keys,
             invites: AtomicBool::new(false),
             watching: Mutex::default(),
+            ready: tokio::sync::Notify::new(),
         }),
         phone_dir,
         mac: Arc::new(mac),
@@ -166,7 +171,10 @@ async fn my_mac_sees_a_still_screen_and_only_what_changes_after_it() {
 
     // Nothing moves on the phone, and the Mac still gets a first picture.
     let mut now = 2_000_000;
-    let first = until("the first picture", || due(host.wanted(now, false))).await;
+    tokio::time::timeout(Duration::from_secs(5), setup.phone.ready.notified())
+        .await
+        .expect("prompt for the first picture");
+    let first = due(host.wanted(now, false)).expect("first picture ready without a timer tick");
     assert!(first.keyframe);
     assert_eq!((first.width, first.height, first.fps), (540, 1170, 30));
     host.encoded(first.id, KEYFRAME.to_vec(), true, now);

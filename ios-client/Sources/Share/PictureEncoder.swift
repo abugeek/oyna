@@ -12,7 +12,9 @@ final class PictureEncoder: @unchecked Sendable {
     private var bitrate = 0
     private var fps = 0
 
-    init?(hevc: Bool, width: Int, height: Int) {
+    init?(hevc: Bool, width: Int, height: Int, bitrate: Int, fps: Int) {
+        self.bitrate = bitrate
+        self.fps = fps
         self.hevc = hevc
         self.width = width
         self.height = height
@@ -34,6 +36,8 @@ final class PictureEncoder: @unchecked Sendable {
             Self.set(created, kVTCompressionPropertyKey_ColorPrimaries, kCVImageBufferColorPrimaries_ITU_R_709_2)
             Self.set(created, kVTCompressionPropertyKey_TransferFunction, kCVImageBufferTransferFunction_ITU_R_709_2)
             Self.set(created, kVTCompressionPropertyKey_YCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2)
+            Self.setRate(created, fps: fps)
+            Self.setBitrate(created, bitrate: bitrate)
             guard VTCompressionSessionPrepareToEncodeFrames(created) == noErr else {
                 VTCompressionSessionInvalidate(created)
                 continue
@@ -54,15 +58,23 @@ final class PictureEncoder: @unchecked Sendable {
     func tune(bitrate: Int, fps: Int) {
         if fps != self.fps {
             self.fps = fps
-            Self.set(session, kVTCompressionPropertyKey_ExpectedFrameRate, fps as CFNumber)
-            Self.set(session, kVTCompressionPropertyKey_MaxKeyFrameInterval, fps * 10 as CFNumber)
+            Self.setRate(session, fps: fps)
         }
         if bitrate != self.bitrate {
             self.bitrate = bitrate
-            Self.set(session, kVTCompressionPropertyKey_AverageBitRate, bitrate as CFNumber)
-            // At most one and a half times that in any second.
-            Self.set(session, kVTCompressionPropertyKey_DataRateLimits, [bitrate / 8 * 3 / 2, 1] as CFArray)
+            Self.setBitrate(session, bitrate: bitrate)
         }
+    }
+
+    private static func setRate(_ session: VTCompressionSession, fps: Int) {
+        set(session, kVTCompressionPropertyKey_ExpectedFrameRate, fps as CFNumber)
+        set(session, kVTCompressionPropertyKey_MaxKeyFrameInterval, fps * 10 as CFNumber)
+    }
+
+    private static func setBitrate(_ session: VTCompressionSession, bitrate: Int) {
+        set(session, kVTCompressionPropertyKey_AverageBitRate, bitrate as CFNumber)
+        // At most one and a half times that in any second.
+        set(session, kVTCompressionPropertyKey_DataRateLimits, [bitrate / 8 * 3 / 2, 1] as CFArray)
     }
 
     /// `done` gets the picture as Annex-B on the encoder's own thread, or nil

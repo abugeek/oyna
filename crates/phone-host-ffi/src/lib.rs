@@ -74,6 +74,8 @@ pub trait PhonePlatform: Send + Sync {
     fn is_invited(&self, public_key: Vec<u8>) -> bool;
     /// The names of everyone watching now.
     fn watched_by(&self, names: Vec<String>);
+    /// A newly opened stream needs its first picture even on a still screen.
+    fn stream_ready(&self);
 }
 
 /// What one viewer needs from the encoder now.
@@ -116,6 +118,7 @@ type Streams = Arc<Mutex<BTreeMap<u64, Arc<Stream>>>>;
 
 /// The phone's one screen.
 struct PhoneScreen {
+    platform: Arc<dyn PhonePlatform>,
     width: u32,
     height: u32,
     streams: Streams,
@@ -164,6 +167,7 @@ impl DisplaySource for PhoneScreen {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         lock(&self.streams).insert(id, Arc::clone(&stream));
         Ok(Box::new(PhoneCapture {
+            first_picture: Some(Arc::clone(&self.platform)),
             id,
             stream,
             streams: Arc::clone(&self.streams),
@@ -172,6 +176,7 @@ impl DisplaySource for PhoneScreen {
 }
 
 struct PhoneCapture {
+    first_picture: Option<Arc<dyn PhonePlatform>>,
     id: u64,
     stream: Arc<Stream>,
     streams: Streams,
@@ -196,6 +201,11 @@ impl CaptureHandle for PhoneCapture {
 
     fn request_keyframe(&mut self) {
         self.stream.force_keyframe.store(true, Ordering::Relaxed);
+        // The engine requests an IDR immediately after open. The stream is
+        // registered and both locks are free before Swift can call wanted().
+        if let Some(platform) = self.first_picture.take() {
+            platform.stream_ready();
+        }
     }
 
     fn motion_frames(&self) -> u64 {
@@ -447,6 +457,7 @@ impl PhoneHost {
         let (listening, started) = mpsc::channel();
         let backends = Backends {
             display: Arc::new(PhoneScreen {
+                platform: Arc::clone(&platform),
                 width,
                 height,
                 streams: Arc::clone(&streams),

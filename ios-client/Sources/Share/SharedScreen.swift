@@ -34,6 +34,9 @@ final class SharedScreen: NSObject, @unchecked Sendable {
         self.tell = tell
         phone = Phone(invited: invited)
         super.init()
+        phone.ready = { [weak self] in
+            self?.queue.async { [weak self] in self?.send(changed: false, takenUs: Self.nowUs()) }
+        }
         phone.watched = { [weak self] names in self?.say(.watched(names)) }
     }
 
@@ -84,7 +87,8 @@ final class SharedScreen: NSObject, @unchecked Sendable {
             let height = Int(isWide == startedWide ? stream.height : stream.width)
             var encoder = encoders[stream.id]
             if encoder?.width != width || encoder?.height != height {
-                encoder = PictureEncoder(hevc: stream.hevc, width: width, height: height)
+                encoder = PictureEncoder(hevc: stream.hevc, width: width, height: height,
+                                         bitrate: Int(stream.bitrateBps), fps: Int(stream.fps))
                 encoders[stream.id] = encoder
             }
             guard let encoder else {
@@ -157,6 +161,7 @@ extension SharedScreen: SCStreamOutput, SCStreamDelegate {
 /// What Rust asks of the phone. Called on its threads, never on the queue above.
 private final class Phone: PhonePlatform, @unchecked Sendable {
     /// Set once, before the engine starts.
+    var ready: @Sendable () -> Void = {}
     var watched: @Sendable ([String]) -> Void = { _ in }
     private let keys = KeychainKeyStore()
     private let lock = NSLock()
@@ -184,6 +189,7 @@ private final class Phone: PhonePlatform, @unchecked Sendable {
 
     func isInvited(publicKey: Data) -> Bool { lock.withLock { invited.contains(publicKey) } }
 
+    func streamReady() { ready() }
     func watchedBy(names: [String]) { watched(names) }
 
     func end() {
