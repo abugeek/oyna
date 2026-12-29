@@ -26,6 +26,25 @@ public sealed class SharedPixelsTests
         Assert.All(sample, x => Assert.Equal(expected, (int)x));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SamplingDoesNotAllocateAfterSetup(bool share)
+    {
+        var sampler = new SharedPixels(3840, 2160, share, 0);
+        var input = new byte[3840 * 2160 * 4];
+        var output = sampler.Sample(input, 3840 * 4);
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        for (int frame = 0; frame < 8; frame++)
+        {
+            input[0] = (byte)frame;
+            sampler.Sample(input, 3840 * 4);
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+        Assert.Equal(0L, allocated);
+        GC.KeepAlive(output);
+    }
+
     [Fact]
     public void InvalidSurfaceSizeIsRejected()
     {
