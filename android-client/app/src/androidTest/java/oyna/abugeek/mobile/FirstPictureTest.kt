@@ -1,0 +1,74 @@
+package oyna.abugeek.mobile
+
+import android.graphics.SurfaceTexture
+import android.util.Base64
+import android.util.Log
+import android.view.Surface
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.channels.Channel
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+class FirstPictureTest {
+    @Test
+    fun singleIdrReachesSurfaceWithoutFollowupFrames() {
+        // One black 720p IDR, x264 bframes=0:ref=1:threads=1, SEI removed.
+        val idr = Base64.decode(
+            "AAAAAWdkAB+stAKALdgIgAAAAwCAAAAZB4wZUAAAAAFo7w8siwAAAWWIhAr//vZzfAprbbCVLgV292aj5dCS5fsQ" +
+                "YPrQAAADAAADAAADAAADAVBmYQdGv0ySuoAAAAMAAD3AAD4AAG6AATMAA9gADJAAOIAA/gAEyAAhoAD7AAYoADrA" +
+                "AAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAAD" +
+                "AAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADANmB",
+            Base64.DEFAULT,
+        )
+        checkPicture(VideoCodec.H264, idr, 0)
+    }
+
+    @Test
+    fun singleHevcIdrInUdpPayload() {
+        assumeTrue(DecoderCapabilities.hardwareSupports(VideoCodec.HEVC, 1280, 720))
+        // One black 720p IDR, x265 bframes=0:ref=1, SEI removed.
+        val idr = Base64.decode(
+            "AAAAAUABDAH//wFgAAADAJAAAAMAAAMAXboCQAAAAAFCAQEBYAAAAwCQAAADAAADAF2gAoCALRZbqSTK8BaAgAAA" +
+                "AwCAAAAMhAAAAAFEAcFytGJAAAABKAGvHRhoF1lVVFE00kr3AVv/8k7+xwAf0TKUFaImkgAAAwAAAwAAAwAAAwAA" +
+                "noCpccoFGIEngAAAAwAAAwAAAwAAAwAAFTCTDZQgAAADAAADAAADAAADAAADAABLwIcAAAMAAAMAAAMAAAMAAAMA" +
+                "AAMAAXMAAAMAAAMAAAMAAAMAAAMAAAMAALWAAAADAAADAAADAAADAAADAAADAAvYAAADAAADAAADAAADAAADAAAD" +
+                "AFHAAAADAAADAAADAAADAAADAAADATkAAAMAAAMAAAMAAAMAAAMAAAMCygAAAwAAAwAAAwAAAwAAAwAABHQAAAMA" +
+                "AAMAAAMAAAMAAAMAAAdsAAADAAADAAADAAADAAADAAAnoA==",
+            Base64.DEFAULT,
+        )
+        checkPicture(VideoCodec.HEVC, ByteArray(12) + idr, 12)
+    }
+
+    private fun checkPicture(codec: VideoCodec, data: ByteArray, offset: Int) {
+        repeat(5) {
+            val texture = SurfaceTexture(false)
+            val surface = Surface(texture)
+            val arrived = CountDownLatch(1)
+            var nanos = 0L
+            texture.setOnFrameAvailableListener {
+                nanos = System.nanoTime()
+                arrived.countDown()
+            }
+            val frames = Channel<StreamClient.Frame>(1)
+            val decoder = VideoDecoder(PlaybackClock())
+            try {
+                val start = System.nanoTime()
+                decoder.start(surface, 1280, 720, 30, codec, frames)
+                // Simulate the interval between negotiation and host IDR delivery.
+                Thread.sleep(50)
+                val frame = StreamClient.Frame(data, 1_000L, true, offset = offset)
+                assertTrue(frames.trySend(frame).isSuccess)
+                assertTrue("No picture from the initial IDR", arrived.await(3, TimeUnit.SECONDS))
+                Log.i("OynaTest", "codec=$codec surface_us=${(nanos - frame.arrivedNs) / 1000} " +
+                    "start_to_surface_us=${(nanos - start) / 1000}")
+            } finally {
+                decoder.stop()
+                frames.close()
+                surface.release()
+                texture.release()
+            }
+        }
+    }
+}

@@ -2067,6 +2067,15 @@ class StreamClient(
         if (frames.trySend(frame).isSuccess) {
             return
         }
+        if (!frame.keyframe && startup?.pending == true) {
+            // The hardware component may still be opening. Keep its decodable
+            // prefix, including the only IDR of a motionless desktop. Resume
+            // after the lost delta only when a new reference arrives.
+            telemetry?.onDrop(StreamTelemetry.Drop.CHANNEL)
+            waitingForKeyframe = true
+            requestKeyframe()
+            return
+        }
         var flushed = 1
         while (frames.tryReceive().isSuccess) {
             flushed++

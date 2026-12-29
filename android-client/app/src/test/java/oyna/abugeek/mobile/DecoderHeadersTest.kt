@@ -1,0 +1,29 @@
+package oyna.abugeek.mobile
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DecoderHeadersTest {
+    @Test
+    fun parameterSetsStayInsideTheAccessUnit() {
+        val data = byteArrayOf(0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x67, 2, 0, 0, 1, 0x68, 3)
+        val frame = StreamClient.Frame(data, 1L, true, offset = 5, length = 6)
+        assertArrayEquals(byteArrayOf(0, 0, 0, 1, 0x67, 2), VideoDecoder.findParameterSet(frame, 7, false))
+        assertNull(VideoDecoder.findParameterSet(frame, 8, false))
+        assertNull(VideoDecoder.findParameterSet(frame.copy(length = Int.MAX_VALUE), 7, false))
+        val hevc = StreamClient.Frame(byteArrayOf(5, 0, 0, 1, 64, 1, 0, 0, 1, 66, 2), 1L, true, offset = 1)
+        assertArrayEquals(byteArrayOf(0, 0, 0, 1, 64, 1), VideoDecoder.findParameterSet(hevc, 32, true))
+    }
+
+    @Test
+    fun av1CannotReadTheWireHeaderOrTrailingBytes() {
+        val data = byteArrayOf(0x0a, 1, 7, 0x12, 0, 0x0a, 1, 8)
+        assertTrue(Av1.hasSequenceHeader(data, 3, 5))
+        assertFalse(Av1.hasSequenceHeader(data, 3, 2))
+        assertFalse(Av1.hasSequenceHeader(data, 3, 4))
+        assertFalse(Av1.hasSequenceHeader(data, 3, Int.MAX_VALUE))
+    }
+}

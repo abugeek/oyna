@@ -21,28 +21,44 @@ object Av1 {
      */
     fun parseObus(data: ByteArray): List<Obu>? {
         val obus = mutableListOf<Obu>()
-        var offset = 0
-        while (offset < data.size) {
+        val valid = scan(data, 0, data.size) { kind, start, end -> obus.add(Obu(kind, start, end)) }
+        return if (valid) obus else null
+    }
+
+    fun hasSequenceHeader(data: ByteArray, offset: Int, length: Int): Boolean {
+        if (offset !in 0..data.size || length !in 0..(data.size - offset)) return false
+        var found = false
+        val valid = scan(data, offset, offset + length) { kind, _, _ ->
+            if (kind == OBU_SEQUENCE_HEADER) found = true
+        }
+        return valid && found
+    }
+
+    // Validate the complete unit, including OBUs after the sequence header,
+    // without building a per-OBU list on the decoder input thread.
+    private inline fun scan(data: ByteArray, start: Int, limit: Int, visit: (Int, Int, Int) -> Unit): Boolean {
+        var offset = start
+        while (offset < limit) {
             val header = data[offset].toInt() and 0xFF
-            if (header and 0x80 != 0) return null
+            if (header and 0x80 != 0) return false
             val kind = (header ushr 3) and 0x0F
             val hasExtension = header and 0x04 != 0
             val hasSize = header and 0x02 != 0
             var cursor = offset + 1 + if (hasExtension) 1 else 0
             val end = if (hasSize) {
-                val (size, next) = readLeb128(data, cursor) ?: return null
+                val (size, next) = readLeb128(data, cursor, limit) ?: return false
                 cursor = next
                 val result = cursor.toLong() + size
-                if (result > data.size) return null
+                if (result > limit) return false
                 result.toInt()
             } else {
-                data.size
+                limit
             }
-            if (cursor > end) return null
-            obus.add(Obu(kind, offset, end))
+            if (cursor > end) return false
+            visit(kind, offset, end)
             offset = end
         }
-        return obus
+        return true
     }
 
     /** The sequence header OBU of this temporal unit, if present. */
@@ -51,11 +67,11 @@ object Av1 {
         return data.copyOfRange(obu.start, obu.end)
     }
 
-    private fun readLeb128(data: ByteArray, start: Int): Pair<Long, Int>? {
+    private fun readLeb128(data: ByteArray, start: Int, limit: Int): Pair<Long, Int>? {
         var value = 0L
         var offset = start
         for (index in 0 until 8) {
-            if (offset >= data.size) return null
+            if (offset >= limit) return null
             val byte = data[offset].toInt() and 0xFF
             offset++
             value = value or ((byte and 0x7F).toLong() shl (index * 7))
