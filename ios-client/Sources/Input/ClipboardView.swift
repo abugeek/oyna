@@ -1,3 +1,4 @@
+import OynaStreamCore
 import SwiftUI
 
 struct ClipboardView: View {
