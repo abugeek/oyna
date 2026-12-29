@@ -32,7 +32,7 @@ use oyna_win_ffi::{
 
 #[test]
 fn the_abi_version_is_the_one_in_the_header() {
-    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 19);
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 23);
     assert_eq!(
         oyna_win_ffi::oyna_win_ffi_abi_version(),
         OYNA_WIN_FFI_ABI_VERSION
@@ -54,6 +54,15 @@ fn the_header_carries_the_same_abi_version_and_the_new_surface() {
         format!("#define OYNA_WIN_FFI_ABI_VERSION {OYNA_WIN_FFI_ABI_VERSION}u")
     );
     for declaration in [
+        "oyna_drop_claim",
+        "oyna_session_mark",
+        "oyna_enable_marks",
+        "oyna_take_mark",
+        "oyna_drop_start",
+        "oyna_drop_command",
+        "oyna_drop_next",
+        "oyna_drop_release",
+        "oyna_drop_stop",
         "OynaCursorCapturedCallback",
         "on_cursor_captured",
         "oyna_session_cursor_captured",

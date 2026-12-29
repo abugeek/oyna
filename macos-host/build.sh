@@ -2,6 +2,19 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Match the declared Xcode and SwiftPM macOS deployment floor. The native
+# dependency compiler must not silently use the installed SDK version.
+export MACOSX_DEPLOYMENT_TARGET=13.0
+
+# Resolve against the certificate's actual team, not Keychain order.
+# An explicitly empty identity is reserved for unsigned CI/snapshot builds.
+if [ -z "${OYNA_CODESIGN_IDENTITY+x}" ]; then
+  OYNA_CODESIGN_IDENTITY="$(python3 ../scripts/resolve-apple-signing.py --kind development --team "${OYNA_APPLE_TEAM_ID:-JVSN9NMGVQ}")"
+elif [ -n "$OYNA_CODESIGN_IDENTITY" ]; then
+  OYNA_CODESIGN_IDENTITY="$(python3 ../scripts/resolve-apple-signing.py --kind development --team "${OYNA_APPLE_TEAM_ID:-JVSN9NMGVQ}" --identity "$OYNA_CODESIGN_IDENTITY")"
+fi
+export OYNA_CODESIGN_IDENTITY
+
 if ! command -v swift >/dev/null 2>&1; then
   echo "swift not found. Install Xcode Command Line Tools: xcode-select --install" >&2
   exit 1
@@ -24,6 +37,12 @@ fi
 # copy is dropped). One call unifies the features: the copies are identical.
 cargo build -p oyna-transport -p oyna-core-ffi -p oyna-viewer-ffi -p oyna-host-ffi \
   --release --manifest-path ../Cargo.toml
+
+# Reject stale cached objects that would make the advertised floor untrue.
+python3 ../scripts/check-macos-archive-floor.py --floor "$MACOSX_DEPLOYMENT_TARGET" \
+  ../target/release/liboyna_core_ffi.a \
+  ../target/release/liboyna_viewer_ffi.a \
+  ../target/release/liboyna_host_ffi.a
 
 # Generated UniFFI sources are not committed. Put them where Package.swift
 # expects them before SwiftPM loads the package.
@@ -90,6 +109,7 @@ for archive in core_ffi viewer_ffi host_ffi; do
   cp -n "$EXTRACT"/*.o "$MERGEDIR"/ 2>/dev/null || true
 done
 libtool -static -o "$APPLELIB" "$MERGEDIR"/*.o 2>/dev/null
+python3 ../scripts/check-macos-archive-floor.py --floor "$MACOSX_DEPLOYMENT_TARGET" "$APPLELIB"
 rm -rf "$MERGEDIR" "$EXTRACT"
 
 swift build -c release
@@ -101,11 +121,7 @@ BIN="$(pwd)/.build/release/oyna-host"
 # grant (SCStreamErrorDomain -3801). Signing with a stable identity, e.g.
 #   OYNA_CODESIGN_IDENTITY="Apple Development: you@example.com (TEAMID)"
 # keeps one grant valid across rebuilds.
-if [ -z "${OYNA_CODESIGN_IDENTITY+x}" ] && command -v security >/dev/null 2>&1; then
-  OYNA_CODESIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
-    | sed -n 's/^[[:space:]]*[0-9][0-9]*)[[:space:]]*\([0-9A-F]\{40\}\)[[:space:]]*"Apple Development:.*$/\1/p' \
-    | head -n 1 || true)"
-fi
+
 
 if [ -n "${OYNA_CODESIGN_IDENTITY:-}" ]; then
   codesign --force --sign "$OYNA_CODESIGN_IDENTITY" --identifier dev.oyna.host "$BIN"

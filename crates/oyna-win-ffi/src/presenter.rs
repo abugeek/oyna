@@ -252,6 +252,33 @@ pub unsafe extern "C" fn oyna_presenter_swap_chain(presenter: *mut OynaPresenter
     }
 }
 
+/// Request (null, 0), cancel (null, 1), or poll for a PGM frame.
+/// Returns zero pending, positive byte count on success, negative on failure.
+///
+/// # Safety
+/// The presenter must be null or live and any non-null buffer writable for capacity bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_presenter_picture(
+    presenter: *mut OynaPresenter,
+    out: *mut u8,
+    capacity: i32,
+) -> i32 {
+    #[cfg(windows)]
+    {
+        // SAFETY: both pointers meet the caller contract above.
+        unsafe {
+            presenter
+                .as_ref()
+                .map_or(-1, |p| p.inner.picture(out, capacity))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (presenter, out, capacity);
+        -1
+    }
+}
+
 /// Resize a composition surface, in physical pixels.
 ///
 /// # Safety

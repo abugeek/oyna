@@ -11,6 +11,7 @@ import QuartzCore
 /// texture cache, the YUV pass — stays inside. `counters` is what the telemetry
 /// overlay and the verification records read.
 public final class OynaRenderer {
+    public let snapshot = PictureSnapshot()
     public let presenter: MetalPresenter
 
     private var decoder: VideoDecoder?
@@ -76,6 +77,7 @@ public final class OynaRenderer {
                 self?.noteDisplayed(displayed)
             }
             if submitted {
+                snapshot.update(picture)
                 presented = DispatchTime.now().uptimeNanoseconds
             } else {
                 noteDropped()

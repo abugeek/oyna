@@ -98,6 +98,7 @@ dependencies {
             because("The app and AndroidX Test share one runtime version of concurrent-futures")
         }
     }
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.google.android.material:material:1.14.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     // UniFFI's Kotlin bindings call the Rust core through JNA.

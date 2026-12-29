@@ -578,6 +578,10 @@ impl RemoteSession {
             .collect()
     }
 
+    pub fn draw_mark(&self, kind: u8, point: u32) {
+        self.handle.draw_mark(kind, point);
+    }
+
     /// Ask the host to show another of its displays.
     pub fn select_display(&self, display_id: u32) {
         self.handle.select_display(display_id);
@@ -1367,5 +1371,62 @@ mod tests {
                 .iter()
                 .any(|pair| pair != &[0, 0])
         );
+    }
+}
+
+/// Receives local PCM only. No screen session or input methods are exposed.
+#[uniffi::export(with_foreign)]
+pub trait ListenEvents: Send + Sync {
+    fn on_pcm(&self, data: Vec<u8>);
+    fn on_end(&self);
+}
+
+#[derive(Debug, uniffi::Object)]
+pub struct RemoteListener {
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for RemoteListener {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+#[uniffi::export]
+impl RemoteListener {
+    /// Run off the main thread since opening the identity may require an unlock.
+    #[uniffi::constructor]
+    pub fn start(
+        host: String,
+        port: u16,
+        device_dir: String,
+        name: String,
+        key: Vec<u8>,
+        events: Arc<dyn ListenEvents>,
+    ) -> Result<Arc<Self>, ViewerFailure> {
+        let expected = key.try_into().map_err(|_| ViewerFailure::Setup {
+            message: "invalid audio source".into(),
+        })?;
+        let (device, _) = shared_runtime(Path::new(&device_dir), &name)
+            .map_err(|message| ViewerFailure::Setup { message })?;
+        let viewer = ViewerRuntime::with_device(device);
+        let task = runtime()?.spawn(async move {
+            let decoder = Mutex::new(None);
+            let _ = viewer
+                .listen(&host, port, expected, |packet| {
+                    if let Some(data) =
+                        decode_opus(&decoder, packet.data, packet.sample_rate, packet.channels)
+                    {
+                        events.on_pcm(data);
+                    }
+                })
+                .await;
+            events.on_end();
+        });
+        Ok(Arc::new(Self { task }))
+    }
+
+    pub fn stop(&self) {
+        self.task.abort();
     }
 }

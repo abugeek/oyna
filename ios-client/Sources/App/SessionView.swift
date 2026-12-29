@@ -1,3 +1,5 @@
+import OynaDrop
+import OynaRender
 import OynaStreamCore
 import SwiftUI
 import UIKit
@@ -14,9 +16,11 @@ struct SessionView: View {
     @Bindable var onboarding: OnboardingStore
     @State private var revealed = false
     private enum ControlSheet: String, Identifiable {
-        case displays, touch, clipboard, gestures
+        case displays, touch, clipboard, gestures, pictureText, still
         var id: String { rawValue }
     }
+    @State private var drawing = false
+    @State private var frozenPicture: CGImage?
     @State private var controlSheet: ControlSheet?
     @State private var showsMore = false
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -43,7 +47,7 @@ struct SessionView: View {
         GeometryReader { geometry in
             let dock = dockedVideo(in: geometry)
             ZStack(alignment: .top) {
-                RemoteVideoView(session: session, dock: dock, onThreeFingerTap: showControls, onInput: {
+                RemoteVideoView(session: session, dock: dock, drawing: drawing, onThreeFingerTap: showControls, onInput: {
                     if isDocked {
                         if !trackpadUsed { trackpadUsed = true }
                     } else if controlsVisible && !voiceOver && !session.isEditingTouchPad && !session.isConnecting {
@@ -72,7 +76,7 @@ struct SessionView: View {
                 // video, never composited into the decode path. It hides while
                 // a real controller is attached, so a person is never fighting
                 // two pads for the same stick.
-                if session.showsTouchPad || session.isEditingTouchPad {
+                if !drawing && (session.showsTouchPad || session.isEditingTouchPad) {
                     TouchPadOverlay(
                         layout: session.touchPadLayout,
                         onReading: { reading in session.updateTouchPad(reading) },
@@ -185,7 +189,7 @@ struct SessionView: View {
     private static let barGap: CGFloat = 8
     private static let compactWidth: CGFloat = 640
 
-    private var barVisible: Bool { controlsVisible || isDocked }
+    private var barVisible: Bool { drawing || controlsVisible || isDocked }
 
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
@@ -357,6 +361,22 @@ struct SessionView: View {
                     session.releaseInput()
                     controlSheet = .gestures
                 }
+                Button {
+                    drawing.toggle()
+                    controlsVisible = true
+                } label: {
+                    Label(drawing ? String(localized: "quick.done") : String(localized: "quick.draw"), systemImage: "pencil.tip")
+                }
+                Button("quick.still", systemImage: "pencil.and.outline") {
+                    session.releaseInput()
+                    frozenPicture = session.presenter.snapshot.image()
+                    controlSheet = .still
+                }
+                Button("Copy text from picture", systemImage: "text.viewfinder") {
+                    session.releaseInput()
+                    frozenPicture = session.presenter.snapshot.image()
+                    controlSheet = .pictureText
+                }
                 Button(session.isPaused ? "Resume picture" : "Pause picture",
                        systemImage: session.isPaused ? "play.fill" : "pause.fill") {
                     session.togglePause()
@@ -379,6 +399,14 @@ struct SessionView: View {
             .navigationDestination(item: $controlSheet) { sheet in
                 Group {
                     switch sheet {
+                    case .still:
+                        MarkedStill(image: frozenPicture)
+                            .navigationTitle("quick.still")
+                            .onDisappear { frozenPicture = nil }
+                    case .pictureText:
+                        PictureText(image: frozenPicture)
+                            .navigationTitle("Copy text from picture")
+                            .onDisappear { frozenPicture = nil }
                     case .gestures:
                         List { GestureGuideRows(trackpadMode: session.trackpadMode, watchOnly: session.watchOnly) }
                             .navigationTitle("Gestures")

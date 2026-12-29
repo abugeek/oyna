@@ -8,6 +8,9 @@ with mechanical checks:
    zero ignored `let _ =` on I/O calls in Rust library crates.
 3. Structured logging: zero println!/eprintln! in Rust library crates outside
    src/bin/ and #[cfg(test)] blocks.
+4. Native Mac build entry: the normal command produces the app, not the CLI.
+5. Native Mac source plist has no duplicate metadata keys.
+6. Mac display/audio code stays independent of the direct host library.
 
 Run over the repository (default) or run self-tests:
     python3 scripts/check-repo-invariants.py
@@ -22,9 +25,11 @@ Escape hatches (must include a reason on the same or previous line):
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 SKIP_DIRS = {
     "target",
@@ -133,9 +138,76 @@ def check_rust_lib_text(path: str, text: str) -> list[str]:
     return errors
 
 
+NATIVE_MAC_BUILD_SCRIPTS = {
+    "build:macos": "macos-host/App/build.sh",
+    "build:macos:cli": "macos-host/build.sh",
+}
+
+
+def check_mac_build_scripts(scripts: dict) -> list[str]:
+    return [
+        f"package.json: {name} must point to {expected}"
+        for name, expected in NATIVE_MAC_BUILD_SCRIPTS.items()
+        if scripts.get(name) != expected
+    ]
+
+
+def check_native_mac_entry(root: Path) -> list[str]:
+    try:
+        scripts = json.loads((root / "package.json").read_text(encoding="utf-8"))["scripts"]
+    except (OSError, ValueError, KeyError):
+        return ["package.json: native build scripts are missing or unreadable"]
+    if not isinstance(scripts, dict):
+        return ["package.json: scripts must be an object"]
+    errors = check_mac_build_scripts(scripts)
+    for expected in NATIVE_MAC_BUILD_SCRIPTS.values():
+        if not (root / expected).is_file():
+            errors.append(f"Missing native Mac build entry: {expected}")
+    return errors
+
+
+def check_plist_duplicate_keys(path: str, text: str) -> list[str]:
+    errors: list[str] = []
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return [f"{path}: invalid XML plist"]
+    for mapping in root.iter("dict"):
+        seen: set[str] = set()
+        for child in mapping:
+            if child.tag != "key" or child.text is None:
+                continue
+            if child.text in seen:
+                errors.append(f"{path}: duplicate plist key '{child.text}'")
+            seen.add(child.text)
+    return errors
+
+
+def check_mac_media_imports(name: str, text: str) -> list[str]:
+    errors: list[str] = []
+    if re.search(r"(?m)^\s*import\s+OynaHost(?:Kit|Ffi)\b", text):
+        errors.append(f"{name}: viewer media must not import the direct host libraries")
+    if name == "ViewerRenderer.swift" and re.search(r"(?m)^\s*(?:final\s+)?class\s+ViewerVideoView\b", text):
+        errors.append(f"{name}: direct input view belongs in ViewerVideoView.swift")
+    return errors
+
+
 def scan(root: Path) -> int:
     errors: list[str] = []
     errors.extend(check_crate_layering(root))
+    errors.extend(check_native_mac_entry(root))
+    mac_plist = root / "macos-host/App/Resources/Info.plist"
+    if mac_plist.is_file():
+        errors.extend(check_plist_duplicate_keys(str(mac_plist), mac_plist.read_text(encoding="utf-8")))
+    media_dir = root / "macos-host/App/Sources/HostApp"
+    for name in ("ViewerRenderer.swift", "ViewerAudio.swift"):
+        path = media_dir / name
+        if not path.is_file():
+            errors.append(f"Missing shared Mac media source: {path}")
+        else:
+            errors.extend(check_mac_media_imports(name, path.read_text(encoding="utf-8")))
+    if not (media_dir / "ViewerVideoView.swift").is_file():
+        errors.append("Missing separate native Mac direct input view")
 
     for ext in ("*.cs", "*.kt", "*.swift"):
         for path in sorted(root.rglob(ext)):
@@ -157,7 +229,7 @@ def scan(root: Path) -> int:
             print(err)
         print(f"{len(errors)} repo invariant violation(s) found")
         return 1
-    print("repo invariants OK (crate layering, empty catch, ignored I/O, library stdio)")
+    print("repo invariants OK (crate layering, native Mac build entry, unique plist keys, independent Mac media, empty catch, ignored I/O, library stdio)")
     return 0
 
 
@@ -205,6 +277,14 @@ def selftest() -> int:
         len(check_rust_lib_text("lib.rs", '#[cfg(test)]\nmod t { fn x() { println!("ok"); } }'))
         == 0,
     )
+    check("native Mac app and CLI commands stay distinct", not check_mac_build_scripts(NATIVE_MAC_BUILD_SCRIPTS))
+    check("detects a CLI accidentally exposed as the native app", len(check_mac_build_scripts({**NATIVE_MAC_BUILD_SCRIPTS, "build:macos": "macos-host/build.sh"})) == 1)
+    check("detects a missing separate CLI command", len(check_mac_build_scripts({"build:macos": "macos-host/App/build.sh"})) == 1)
+    check("detects shadowed plist permission metadata", len(check_plist_duplicate_keys("Info.plist", "<plist><dict><key>NSLocalNetworkUsageDescription</key><string>one</string><key>NSLocalNetworkUsageDescription</key><string>two</string></dict></plist>")) == 1)
+    check("allows distinct plist dictionaries", not check_plist_duplicate_keys("Info.plist", "<plist><dict><key>A</key><dict><key>A</key><string>one</string></dict></dict></plist>"))
+    check("detects a host dependency inside viewer media", len(check_mac_media_imports("ViewerAudio.swift", "import OynaHostKit\n")) == 1)
+    check("keeps direct input view separate from display renderer", len(check_mac_media_imports("ViewerRenderer.swift", "final class ViewerVideoView {}")) == 1)
+    check("allows standalone native renderer imports", not check_mac_media_imports("ViewerRenderer.swift", "import OynaRender\nimport OynaStreamCore\n"))
     return 0 if failures == 0 else 3
 
 

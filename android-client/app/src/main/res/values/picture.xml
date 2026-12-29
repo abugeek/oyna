@@ -1,0 +1,11 @@
+<resources>
+    <string name="picture_text">Copy text from picture</string>
+    <string name="picture_reading">Reading picture…</string>
+    <string name="picture_error">Couldn’t read this picture.</string>
+    <string name="picture_empty">No text found.</string>
+    <string name="listen_here">Listen here</string>
+    <string name="stop_listening">Stop listening</string>
+    <string name="listening">Listening…</string>
+    <string name="listen_error">Audio unavailable.</string>
+    <string name="device_low_power">Low battery on %1$s</string>
+</resources>

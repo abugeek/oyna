@@ -1,0 +1,11 @@
+<resources>
+    <string name="picture_text">Rasmdagi matnni nusxalash</string>
+    <string name="picture_reading">Rasm oʻqilmoqda…</string>
+    <string name="picture_error">Rasmni oʻqib boʻlmadi.</string>
+    <string name="picture_empty">Matn topilmadi.</string>
+    <string name="listen_here">Shu yerda tinglash</string>
+    <string name="stop_listening">Tinglashni toʻxtatish</string>
+    <string name="listening">Tinglanmoqda…</string>
+    <string name="listen_error">Audio mavjud emas.</string>
+    <string name="device_low_power">%1$s batareyasi kam qoldi</string>
+</resources>

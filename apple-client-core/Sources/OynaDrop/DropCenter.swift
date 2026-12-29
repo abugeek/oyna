@@ -1,4 +1,7 @@
 import Combine
+#if os(iOS)
+import UIKit
+#endif
 import Foundation
 import OSLog
 import OynaStreamCore
@@ -44,6 +47,102 @@ public final class DropCenter: ObservableObject {
     private let network = DropNearby()
     private let radio = DropRadio()
     private let logger = Logger(subsystem: "oyna.abugeek", category: "drop")
+
+    private var powerUpdates: Task<Void, Never>?
+    private var readings: [Data: (ContinuousClock.Instant, UInt16)] = [:]
+
+    private var lowPower: [Data: LowPowerWarning] = [:]
+
+    func lastPower(_ key: Data) -> (UInt16, Int)? {
+        guard let (when, reading) = readings[key] else { return nil }
+        let seconds = when.duration(to: .now).components.seconds
+        guard seconds < 86_400 else { return nil }
+        return (reading, Int(seconds / 60))
+    }
+
+    func power(of device: DropDevice) async -> (UInt16, Bool)? {
+        guard running, nearby.contains(device) else { return nil }
+        if let (time, reading) = readings[device.key], time.duration(to: .now) < .seconds(60) {
+            return (reading, false)
+        }
+        let core = core
+        let reading = await Task.detached(priority: .utility) {
+            try? core.readBattery(host: device.host, port: device.port, publicKey: device.key)
+        }.value
+        guard running, nearby.contains(device), !Task.isCancelled, let reading else { return nil }
+        if let last = readings[device.key], last.0.duration(to: .now) > .seconds(180) {
+            lowPower.removeValue(forKey: device.key)
+        }
+        readings[device.key] = (.now, reading)
+        return (reading, lowPower[device.key, default: LowPowerWarning()].update(reading))
+    }
+
+    #if os(iOS)
+    var camera: RequestedPhoto?
+    #endif
+    private var askingDevice = false
+
+    func shared(_ device: DropDevice, item: String) async -> Data? {
+        guard let source = nearby.first(where: { $0.key == device.key }) else { return nil }
+        let core = core
+        return await Task.detached {
+            try? core.readShared(host: source.host, port: source.port, publicKey: source.key, item: item)
+        }.value
+    }
+
+    @discardableResult
+    func publish(_ device: DropDevice, mode: UInt8, name: String = "", data: Data = Data()) -> UInt8? {
+        try? receiver?.publishShared(publicKey: device.key, mode: mode, name: name, data: data)
+    }
+
+    func ask(_ device: DropDevice, code: UInt8) async {
+        guard !askingDevice, nearby.contains(device) else { return }
+        askingDevice = true
+        defer { askingDevice = false }
+        let detail = NSLocalizedString("quick.a\(code)", comment: "") +
+            ((9...11).contains(code) ? "\n" + say("quick.risk") : "")
+        let yes = await withCheckedContinuation { reply in
+            ActionPrompt.show(title: say("quick.target", device.name), detail: detail, button: say("quick.request")) {
+                reply.resume(returning: $0)
+            }
+        }
+        guard yes, running, nearby.contains(device) else { return }
+        let core = core
+        let ok = await Task.detached(priority: .userInitiated) {
+            try? core.requestAction(host: device.host, port: device.port, publicKey: device.key, code: code)
+        }.value
+        if running { ActionPrompt.show(title: device.name, detail: say(ok == true ? "quick.ok" : "quick.no")) { _ in } }
+    }
+
+    private func handleAction(_ id: UInt64, peer: DropPeer, code: UInt8) {
+        guard let receiver else { return }
+        #if os(iOS)
+        guard code == 12, camera == nil, moment == nil,
+              let target = nearby.first(where: { $0.key == peer.publicKey }) else {
+            receiver.answer(id: id, accept: false)
+            return
+        }
+        let text = say("quick.camera", peer.name)
+        #else
+        guard (2...11).contains(code) else { receiver.answer(id: id, accept: false); return }
+        let text = NSLocalizedString("quick.a\(code)", comment: "") + (code >= 9 ? "\n" + say("quick.risk") : "")
+        #endif
+        ActionPrompt.show(title: say("quick.from", peer.name), detail: text, button: say("quick.accept")) { [weak self] yes in
+            guard let self, self.running, yes, receiver.claimAction(id: id) else {
+                receiver.answer(id: id, accept: false)
+                return
+            }
+            #if os(iOS)
+            let camera = RequestedPhoto(target: target, center: self)
+            self.camera = camera
+            let accepted = camera.start()
+            if !accepted { self.camera = nil }
+            #else
+            let accepted = ActionPrompt.execute(code)
+            #endif
+            receiver.answer(id: id, accept: accepted)
+        }
+    }
 
     private var running = false
     private var receiver: DropReceiver?
@@ -97,6 +196,12 @@ public final class DropCenter: ObservableObject {
     public func stop() {
         guard running else { return }
         running = false
+        powerUpdates?.cancel()
+        readings.removeAll()
+        lowPower.removeAll()
+        #if os(iOS)
+        UIDevice.current.isBatteryMonitoringEnabled = false
+        #endif
         midnight?.cancel()
         network.publish(nil, port: 0)
         radio.stop()
@@ -123,6 +228,19 @@ public final class DropCenter: ObservableObject {
 
     private func advertise() {
         guard running, let receiver else { return }
+        powerUpdates?.cancel()
+        #if os(iOS)
+        if !receives { UIDevice.current.isBatteryMonitoringEnabled = false }
+        #endif
+        if receives {
+            receiver.setBattery(value: LocalPower.sample())
+            powerUpdates = Task { [weak receiver] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                    receiver?.setBattery(value: LocalPower.sample())
+                }
+            }
+        }
         receiver.setReceiving(receiving: receives ? .known : .off)
         let advertisement = receiver.advertisement(platformWord: platformWord)
         ownID = advertisement.flatMap { readDropAdvertisement(txt: $0.txt)?.rid }
@@ -158,6 +276,9 @@ public final class DropCenter: ObservableObject {
             devices[device.publicKey] = DropDevice(key: device.publicKey, name: device.displayName, platform: device.platform,
                                                    isMine: device.kind == .personal, host: spot.host, port: spot.port)
         }
+        let personal = Set((try? core.myDevices())?.map(\.publicKey) ?? [])
+        lowPower = lowPower.filter { devices[$0.key]?.isMine == true }
+        readings = readings.filter { personal.contains($0.key) }
         ready = devices.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         if let outgoing, !outgoing.connected { connect() }
         guard again else { return }
@@ -384,6 +505,8 @@ public final class DropCenter: ObservableObject {
             return
         }
         switch event {
+        case .action(let peer, let code):
+            handleAction(id, peer: peer, code: code)
         case .near(let peer, _, _, let grid):
             guard show(id, from: peer) else { return }
             if let image = grid.flatMap(DropPicture.image(fromGrid:)) { moment?.show(photo: image) }
@@ -528,6 +651,10 @@ public final class DropCenter: ObservableObject {
         closing = nil
         stopSeeking()
         disconnect()
+        if let file = outgoing?.file, file.lastPathComponent.hasPrefix("Oyna-camera-"),
+           file.deletingLastPathComponent().standardizedFileURL == FileManager.default.temporaryDirectory.standardizedFileURL {
+            try? FileManager.default.removeItem(at: file)
+        }
         outgoing = nil
         incoming = nil
         screenOf = nil

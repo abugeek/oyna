@@ -5,6 +5,18 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Keep native dependencies and the Xcode target on the same macOS floor.
+export MACOSX_DEPLOYMENT_TARGET=13.0
+
+# Resolve against the certificate's actual team, not Keychain order.
+# An explicitly empty identity is reserved for unsigned CI/snapshot builds.
+if [ -z "${OYNA_CODESIGN_IDENTITY+x}" ]; then
+  OYNA_CODESIGN_IDENTITY="$(python3 ../../scripts/resolve-apple-signing.py --kind development --team "${OYNA_APPLE_TEAM_ID:-JVSN9NMGVQ}")"
+elif [ -n "$OYNA_CODESIGN_IDENTITY" ]; then
+  OYNA_CODESIGN_IDENTITY="$(python3 ../../scripts/resolve-apple-signing.py --kind development --team "${OYNA_APPLE_TEAM_ID:-JVSN9NMGVQ}" --identity "$OYNA_CODESIGN_IDENTITY")"
+fi
+export OYNA_CODESIGN_IDENTITY
+
 if [ -f "$HOME/.cargo/env" ]; then
   # shellcheck disable=SC1091
   . "$HOME/.cargo/env"
@@ -35,11 +47,7 @@ if [ ! -d "$APP" ]; then
   exit 1
 fi
 
-if [ -z "${OYNA_CODESIGN_IDENTITY+x}" ] && command -v security >/dev/null 2>&1; then
-  OYNA_CODESIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
-    | sed -n 's/^[[:space:]]*[0-9][0-9]*)[[:space:]]*\([0-9A-F]\{40\}\)[[:space:]]*"Apple Development:.*$/\1/p' \
-    | head -n 1 || true)"
-fi
+
 
 if [ -n "${OYNA_CODESIGN_IDENTITY:-}" ]; then
   # Nested code is signed first with its own identifier, then the app signs
@@ -51,6 +59,11 @@ if [ -n "${OYNA_CODESIGN_IDENTITY:-}" ]; then
   codesign --force --sign "$OYNA_CODESIGN_IDENTITY" \
     --identifier oyna.abugeek.macos.loginwindow-helper \
     "$APP/Contents/MacOS/oyna-host"
+  if [ -f "$APP/Contents/Resources/oyna-privileged" ]; then
+    codesign --force --sign "$OYNA_CODESIGN_IDENTITY" \
+      --identifier oyna.abugeek.macos.privileged \
+      "$APP/Contents/Resources/oyna-privileged"
+  fi
   codesign --force --sign "$OYNA_CODESIGN_IDENTITY" \
     --identifier oyna.abugeek.macos "$APP"
   codesign --verify --deep --strict "$APP"

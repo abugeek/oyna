@@ -36,6 +36,7 @@ unsafe extern "C" {
         stream_height: i32,
         fps: i32,
     ) -> *mut c_void;
+    fn oyna_native_video_win_picture(handle: *mut c_void, out: *mut u8, capacity: i32) -> i32;
     fn oyna_native_video_win_swap_chain(handle: *mut c_void) -> *mut c_void;
     fn oyna_native_video_win_resize(handle: *mut c_void, width: i32, height: i32);
     fn oyna_native_video_win_keysym_for_vk(vk: i32, scan: i32) -> u32;
@@ -182,6 +183,15 @@ impl Presenter {
     pub fn swap_chain(&self) -> *mut c_void {
         // SAFETY: `self.handle` came from create and is alive until drop.
         unsafe { oyna_native_video_win_swap_chain(self.handle.as_ptr()) }
+    }
+
+    /// Request, cancel or retrieve one in-memory PGM picture.
+    ///
+    /// # Safety
+    /// A non-null buffer must be writable for capacity bytes during the call.
+    pub unsafe fn picture(&self, out: *mut u8, capacity: i32) -> i32 {
+        // SAFETY: the presenter is live and the caller supplied the writable buffer.
+        unsafe { oyna_native_video_win_picture(self.handle.as_ptr(), out, capacity) }
     }
 
     /// Resize the composition surface, in physical pixels.

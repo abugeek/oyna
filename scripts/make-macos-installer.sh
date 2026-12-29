@@ -13,7 +13,8 @@
 # macos-host/App/project.yml, and stamps the built app's Info.plist when that
 # disagrees, so the shipped bundle always carries the VERSION file's number.
 #
-# Signing: OYNA_CODESIGN_IDENTITY when set, otherwise an ad-hoc signature (-).
+# Signing: resolve the correct Developer ID Application for notarization;
+# without a release identity/profile the output is ad-hoc, for local use only.
 # Notarization: only when OYNA_NOTARY_PROFILE is set (a `notarytool
 # store-credentials` profile); without it the step is skipped with a message.
 #
@@ -26,6 +27,7 @@
 #       --notary-profile P  notarytool keychain profile (default: $OYNA_NOTARY_PROFILE)
 #       --check             only report versions and drift, build nothing
 #       --strict            exit 1 when VERSION, hostVersion and project.yml disagree
+#       --check-signing     validate the app bundle and release identity; do not sign/upload
 #       --keep-staging      keep the staging directory for inspection
 #   -h, --help              this text
 #
@@ -40,6 +42,7 @@ OUTPUT="$ROOT/dist"
 IDENTITY="${OYNA_CODESIGN_IDENTITY:-}"
 NOTARY_PROFILE="${OYNA_NOTARY_PROFILE:-}"
 CHECK_ONLY=0
+CHECK_SIGNING=0
 STRICT=0
 KEEP_STAGING=0
 
@@ -57,6 +60,7 @@ while [ $# -gt 0 ]; do
     --identity) IDENTITY="${2:?--identity needs a value}"; shift 2 ;;
     --notary-profile) NOTARY_PROFILE="${2:?--notary-profile needs a value}"; shift 2 ;;
     --check) CHECK_ONLY=1; shift ;;
+    --check-signing) CHECK_SIGNING=1; shift ;;
     --strict) STRICT=1; shift ;;
     --keep-staging) KEEP_STAGING=1; shift ;;
     -h|--help) usage ;;
@@ -119,24 +123,28 @@ fi
 [ -d "$APP" ] || die "no app at $APP — run macos-host/App/build.sh first, or pass the app path"
 [ -x "$APP/Contents/MacOS/Oyna" ] || die "$APP has no Contents/MacOS/Oyna"
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
-[ "$BUNDLE_ID" = "dev.oyna.hostapp" ] || say "warning: unexpected bundle id '$BUNDLE_ID'"
+[ "$BUNDLE_ID" = "oyna.abugeek.macos" ] || die "unexpected bundle id '$BUNDLE_ID'; expected the direct host, not the Store edition"
 
-if [ -z "$IDENTITY" ]; then
-  IDENTITY="-"
-  say ""
-  say "signing: ad-hoc (set OYNA_CODESIGN_IDENTITY for a Developer ID build)"
-else
-  say ""
-  say "signing: $IDENTITY"
+# Release signing is never inferred from Keychain order or accepted from the
+# wrong team. Resolve the already-installed certificate before changing files.
+if [ -z "$IDENTITY" ] && [ -n "$NOTARY_PROFILE" ]; then
+  IDENTITY="$(python3 "$ROOT/scripts/resolve-apple-signing.py" --kind developer-id --team "${OYNA_APPLE_TEAM_ID:-JVSN9NMGVQ}")"
+elif [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ]; then
+  IDENTITY="$(python3 "$ROOT/scripts/resolve-apple-signing.py" --kind developer-id --team "${OYNA_APPLE_TEAM_ID:-JVSN9NMGVQ}" --identity "$IDENTITY")"
 fi
-
-if [ -n "$NOTARY_PROFILE" ]; then
-  [ "$IDENTITY" != "-" ] || die "OYNA_NOTARY_PROFILE is set but signing is ad-hoc; notarization needs a Developer ID identity"
-  case "$IDENTITY" in
-    "Developer ID Application"*) ;;
-    *) say "warning: '$IDENTITY' is not a Developer ID Application identity;"
-       say "         notarytool will almost certainly reject it." ;;
-  esac
+if [ -z "$IDENTITY" ]; then IDENTITY="-"; fi
+if [ -n "$NOTARY_PROFILE" ] && [ "$IDENTITY" = "-" ]; then
+  die "notarization requires a matching Developer ID Application identity"
+fi
+if [ "$IDENTITY" = "-" ]; then
+  say "signing: ad-hoc (local testing only)"
+else
+  say "signing: verified Developer ID Application for intended team"
+fi
+if [ "$CHECK_SIGNING" -eq 1 ]; then
+  [ "$IDENTITY" != "-" ] || die "no Developer ID release identity selected; set OYNA_NOTARY_PROFILE or --identity"
+  say "Release signing selection passed; nothing signed or uploaded."
+  exit 0
 fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/oyna-dmg.XXXXXX")"
@@ -170,16 +178,19 @@ if [ "$APP_PLIST_VERSION" != "$VERSION" ]; then
   say "stamped Info.plist: $APP_PLIST_VERSION -> $VERSION"
 fi
 
-# Sign after stamping: editing Info.plist invalidates any earlier signature.
-if [ "$IDENTITY" = "-" ]; then
-  codesign --force --deep --sign - --identifier dev.oyna.hostapp "$STAGED"
-else
-  SIGN_ARGS=(--force --deep --sign "$IDENTITY" --identifier dev.oyna.hostapp --options runtime)
-  if [ -n "$NOTARY_PROFILE" ]; then
-    SIGN_ARGS+=(--timestamp)
-  fi
-  codesign "${SIGN_ARGS[@]}" "$STAGED"
+# Sign from inside out. Preserve each existing component's identifier; do
+# not use --deep for signing. --deep is only appropriate for verification.
+SIGN_ARGS=(--force --sign "$IDENTITY")
+if [ "$IDENTITY" != "-" ]; then
+  SIGN_ARGS+=(--options runtime)
+  if [ -n "$NOTARY_PROFILE" ]; then SIGN_ARGS+=(--timestamp); fi
 fi
+codesign "${SIGN_ARGS[@]}" --identifier oyna.abugeek.macos.privileged "$STAGED/Contents/MacOS/oyna-privileged"
+codesign "${SIGN_ARGS[@]}" --identifier oyna.abugeek.macos.loginwindow-helper "$STAGED/Contents/MacOS/oyna-host"
+if [ -f "$STAGED/Contents/Resources/oyna-privileged" ]; then
+  codesign "${SIGN_ARGS[@]}" --identifier oyna.abugeek.macos.privileged "$STAGED/Contents/Resources/oyna-privileged"
+fi
+codesign "${SIGN_ARGS[@]}" --identifier oyna.abugeek.macos "$STAGED"
 codesign --verify --deep --strict "$STAGED"
 
 if [ -n "$NOTARY_PROFILE" ]; then

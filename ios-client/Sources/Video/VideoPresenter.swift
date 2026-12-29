@@ -22,6 +22,7 @@ import UIKit
 /// that is early.
 @MainActor
 final class VideoPresenter {
+    let snapshot = PictureSnapshot()
     let layer = CAMetalLayer()
     /// Draws off the main actor: waiting for a drawable must not hold up decode.
     private let drawing: LatestFrameQueue<DecodedFrame>?
@@ -44,8 +45,10 @@ final class VideoPresenter {
             presenter.attach(layer)
             nonisolated(unsafe) let layer = layer
             let shown = shownPtsUs
+            let snapshot = self.snapshot
             drawing = LatestFrameQueue { frame in
                 guard presenter.present(pixelBuffer: frame.image.buffer, on: layer, matrix: frame.matrix) else { return }
+                snapshot.update(frame.image.buffer)
                 let isFirst = shown.value.withLock { value in
                     defer { value = frame.ptsMicroseconds }
                     return value == nil
@@ -101,6 +104,7 @@ final class VideoPresenter {
 
     func reset() {
         drawing?.clear()
+        snapshot.update(nil)
         shownPtsUs.value.withLock { $0 = nil }
         videoSize = .zero
     }

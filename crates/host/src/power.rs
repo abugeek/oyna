@@ -51,12 +51,12 @@ pub trait PowerAssertion: Send + Sync + fmt::Debug {
 #[derive(Debug, Default)]
 struct Held {
     sessions: usize,
+    screens: usize,
 }
 
 /// The engine's session-held power assertions.
 ///
-/// One value per host process. Every served session holds a [`PowerHold`];
-/// the first hold creates both assertions and the last drop releases them.
+/// Audio-only sessions keep the system awake. Only screen sessions hold the display.
 #[derive(Debug)]
 pub struct SessionPower {
     assertions: Arc<dyn PowerAssertion>,
@@ -73,58 +73,60 @@ impl SessionPower {
         })
     }
 
-    /// Takes a hold for one session; the assertion appears on the first hold.
+    /// Hold both the system and display for a screen session.
     pub fn hold(self: &Arc<Self>) -> PowerHold {
-        let first = {
-            let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-            held.sessions += 1;
-            held.sessions == 1
-        };
-        if first {
-            tracing::info!("keeping this Mac awake while a session is served");
+        self.acquire(true)
+    }
+
+    pub(crate) fn hold_audio(self: &Arc<Self>) -> PowerHold {
+        self.acquire(false)
+    }
+
+    fn acquire(self: &Arc<Self>, display: bool) -> PowerHold {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.sessions == 0 {
             self.assertions.take_system();
-            self.assertions.take_display();
+        }
+        held.sessions += 1;
+        if display {
+            if held.screens == 0 {
+                self.assertions.take_display();
+            }
+            held.screens += 1;
         }
         PowerHold {
             power: Arc::clone(self),
+            display,
         }
     }
 
-    /// Releases one session's hold; the last one releases the assertions.
-    fn release_one(&self) {
-        let last = {
-            let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-            if held.sessions == 0 {
-                // A hold dropped after `release_all` (host shutdown): the
-                // assertions are already gone and must not be released twice.
-                return;
+    fn release_one(&self, display: bool) {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.sessions == 0 {
+            return;
+        }
+        if display {
+            held.screens -= 1;
+            if held.screens == 0 {
+                self.assertions.release_display();
             }
-            held.sessions -= 1;
-            held.sessions == 0
-        };
-        if last {
+        }
+        held.sessions -= 1;
+        if held.sessions == 0 {
             self.assertions.release_system();
-            self.assertions.release_display();
-            tracing::info!("the last session ended; this Mac may sleep again");
         }
     }
 
-    /// Releases every assertion now, whatever the session count says.
-    ///
-    /// Used on host shutdown: spawned session tasks may still be unwinding, and
-    /// the machine must not be kept awake by a host that is no longer serving.
+    /// Host shutdown releases both assertions even while tasks unwind.
     pub fn release_all(&self) {
-        let had_sessions = {
-            let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-            let had = held.sessions > 0;
-            held.sessions = 0;
-            had
-        };
-        if had_sessions {
-            self.assertions.release_system();
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.screens > 0 {
             self.assertions.release_display();
-            tracing::info!("host shutdown released the power assertions");
         }
+        if held.sessions > 0 {
+            self.assertions.release_system();
+        }
+        *held = Held::default();
     }
 }
 
@@ -132,11 +134,12 @@ impl SessionPower {
 #[derive(Debug)]
 pub struct PowerHold {
     power: Arc<SessionPower>,
+    display: bool,
 }
 
 impl Drop for PowerHold {
     fn drop(&mut self) {
-        self.power.release_one();
+        self.power.release_one(self.display);
     }
 }
 
@@ -218,6 +221,21 @@ mod tests {
         drop(hold);
         assert_eq!(backend.releases(PowerScope::System), 1);
         assert_eq!(backend.releases(PowerScope::Display), 1);
+    }
+
+    #[test]
+    fn listening_allows_display_sleep_even_after_a_screen_session() {
+        let backend = CountingPower::new();
+        let power = SessionPower::new(backend.clone());
+        let listener = power.hold_audio();
+        assert_eq!(backend.takes(PowerScope::Display), 0);
+        let screen = power.hold();
+        assert_eq!(backend.takes(PowerScope::System), 1);
+        drop(screen);
+        assert_eq!(backend.releases(PowerScope::Display), 1);
+        assert_eq!(backend.releases(PowerScope::System), 0);
+        drop(listener);
+        assert_eq!(backend.releases(PowerScope::System), 1);
     }
 
     #[test]

@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "build:windows": "dotnet build windows-app/Oyna.WinUI.sln",
-    "build:macos": "macos-host/build.sh",
+    "build:macos": "macos-host/App/build.sh",
+    "build:macos:cli": "macos-host/build.sh",
     "build:android": "cd android-client && ./gradlew assembleDebug",
     "build:ios": "cd ios-client && ./build.sh"
   }

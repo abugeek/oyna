@@ -42,6 +42,7 @@ pub mod game_detect;
 pub mod gamepad;
 pub mod input_tag;
 pub mod input_udp;
+pub mod marks;
 pub mod observer;
 pub mod opus;
 pub mod outgoing_files;

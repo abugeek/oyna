@@ -8,7 +8,6 @@ use oyna_protocol::{
     self as protocol, ACK_STATUS_BAD_REQUEST, ACK_STATUS_UNSUPPORTED, Hello, TYPE_HELLO,
 };
 use oyna_transport::codec::{self, ClientRequest};
-use tokio::io::{AsyncRead, ReadHalf};
 use tokio::sync::mpsc;
 
 use crate::admission::ViewerAccess;
@@ -17,7 +16,7 @@ use crate::power::PowerHold;
 use crate::resume::ResumeTokenStore;
 use crate::takeover::ActiveSessionInfo;
 
-use super::{TrustSync, read_packet, send_ack};
+use super::{TrustSync, send_ack};
 
 /// Result of a completed client handshake and codec negotiation.
 pub(super) struct NegotiatedSession {
@@ -30,8 +29,8 @@ pub(super) struct NegotiatedSession {
 /// Reads the initial `Hello` or `ResumeRequest`, validates protocol version,
 /// acquires the idle-sleep power hold, and selects a common video codec.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn negotiate_session<S>(
-    read_half: &mut ReadHalf<S>,
+pub(super) async fn negotiate_session(
+    greeting: Option<(u8, Vec<u8>)>,
     packet_tx: &mpsc::Sender<Vec<u8>>,
     peer: SocketAddr,
     backends: &Backends,
@@ -40,16 +39,11 @@ pub(super) async fn negotiate_session<S>(
     resume_tokens: Option<&Arc<ResumeTokenStore>>,
     session_info: Option<&ActiveSessionInfo>,
     initial_hello: Option<Hello>,
-) -> Result<NegotiatedSession, String>
-where
-    S: AsyncRead + Unpin,
-{
+) -> Result<NegotiatedSession, String> {
     let (hello, is_resumed) = if let Some(h) = initial_hello {
         (h, false)
     } else {
-        let (kind, payload) = read_packet(read_half)
-            .await
-            .map_err(|error| format!("read hello or resume: {error}"))?;
+        let (kind, payload) = greeting.ok_or("missing greeting")?;
         match kind {
             TYPE_HELLO => {
                 let hello = Hello::parse(&payload).ok_or_else(|| "malformed hello".to_string())?;

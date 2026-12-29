@@ -1,4 +1,5 @@
 import OynaStreamCore
+import OynaDrop
 import SwiftUI
 
 struct RemoteVideoView: View {
@@ -6,6 +7,7 @@ struct RemoteVideoView: View {
     /// Where the picture sits when it is docked above the trackpad (a
     /// screen held upright); nil fills the view. Touches count on the whole view either way.
     var dock: CGRect?
+    var drawing = false
     var onThreeFingerTap: () -> Void = {}
     var onInput: () -> Void = {}
     @FocusState private var hasKeyboardFocus: Bool
@@ -55,8 +57,18 @@ struct RemoteVideoView: View {
                 }
                 .accessibilityAction(named: Text("Reset zoom"), interaction.resetZoom)
                 .overlay { pressRing }
+                .allowsHitTesting(!drawing)
+                .overlay {
+                    if drawing {
+                        MarkCanvas { kind, location, _ in
+                            let local = CGPoint(x: location.x - box.minX, y: location.y - box.minY)
+                            session.drawMark(kind, at: interaction.viewport.unproject(local, bounds: box.size), in: box.size)
+                        }
+                        .onAppear { interaction.cancel(session: session) }
+                    }
+                }
                 .overlay(alignment: .topLeading) {
-                    if interaction.viewport.scale > 1.02 {
+                    if !drawing && interaction.viewport.scale > 1.02 {
                         Button("Reset zoom", systemImage: "arrow.counterclockwise", action: interaction.resetZoom)
                             .buttonStyle(.borderedProminent)
                             .padding()

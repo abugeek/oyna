@@ -124,6 +124,7 @@ public sealed partial class MainWindow : Window
         RootGrid.Loaded += (_, _) =>
         {
             _rootLoaded.TrySetResult();
+            StartDrop();
             StartWatching();
         };
 
@@ -1086,6 +1087,11 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        foreach (var card in yours.Concat(saved))
+        {
+            card.TakesDrop = _dropTargets.Contains(card.PublicKeyHex);
+            if (card.Kind == 0) card.Battery = BatteryLabel(card.PublicKeyHex);
+        }
         var byName = StringComparer.CurrentCultureIgnoreCase;
         // The device you used last comes first; never-used ones follow by name.
         Comparison<DeviceCard> recentFirst = (left, right) =>
@@ -1244,11 +1250,26 @@ public sealed partial class MainWindow : Window
             };
             primary.Click += (_, _) => OpenOrAdd(card);
             menu.Items.Add(primary);
+            if (card.TakesDrop)
+            {
+                if (card.Kind == 0 && FindTrustedItem(card.PublicKeyHex) is { } personal)
+                    AddQuickActions(menu, personal);
+                var drop = new MenuFlyoutItem { Text = Strings.Get("drop.send"), IsEnabled = !_transfers.ContainsKey(0) };
+                drop.Click += (_, _) => _ = PickAndSendFilesToCardAsync(card, viaDrop: true);
+                menu.Items.Add(drop);
+            }
             if (card.IsKnown && !card.NeedsUpdate)
             {
+                if (card.Kind == 0 && card.IsNearby && card.PublicKeyHex.Length == 64 && card.Role == "host")
+                {
+                    var listen = new MenuFlyoutItem { Text = Strings.Get("session.listen_here") };
+                    listen.Click += (_, _) => OpenDevice(card.Name, card.Host, card.Port, Native.AuthDevice,
+                        string.Empty, listenKey: Convert.FromHexString(card.PublicKeyHex));
+                    menu.Items.Add(listen);
+                }
                 var sendFiles = new MenuFlyoutItem { Text = Strings.Get("devices.send_files") };
                 sendFiles.Click += (_, _) => _ = PickAndSendFilesToCardAsync(card);
-                menu.Items.Add(sendFiles);
+                if (!card.TakesDrop || card.IsNearby) menu.Items.Add(sendFiles);
             }
             if (!card.IsKnown && !card.NeedsUpdate)
             {
@@ -1314,6 +1335,11 @@ public sealed partial class MainWindow : Window
     /// One primary action per card: open a paired device or add one nearby.
     private void OpenOrAdd(DeviceCard card)
     {
+        if (card.TakesDrop && !card.IsNearby)
+        {
+            _ = PickAndSendFilesToCardAsync(card, viaDrop: true);
+            return;
+        }
         if (card.NeedsUpdate)
         {
             ShowDevicesInfo(
@@ -1386,7 +1412,7 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    private async Task PickAndSendFilesToCardAsync(DeviceCard card)
+    private async Task PickAndSendFilesToCardAsync(DeviceCard card, bool viaDrop = false)
     {
         var picker = new FileOpenPicker();
         picker.FileTypeFilter.Add("*");
@@ -1399,7 +1425,8 @@ public sealed partial class MainWindow : Window
         var paths = files.Where(f => !string.IsNullOrEmpty(f.Path)).Select(f => f.Path).ToList();
         if (paths.Count > 0)
         {
-            OpenDevice(card.Name, card.Host, card.Port, Native.AuthDevice, string.Empty, paths);
+            if (viaDrop) SendDrop(card, paths);
+            else OpenDevice(card.Name, card.Host, card.Port, Native.AuthDevice, string.Empty, paths);
         }
     }
 
@@ -1426,7 +1453,7 @@ public sealed partial class MainWindow : Window
         ushort port,
         int auth,
         string code,
-        IReadOnlyList<string>? initialFiles = null)
+        IReadOnlyList<string>? initialFiles = null, byte[]? listenKey = null)
     {
         var (codec, codecMask) = CodecBox.SelectedIndex switch
         {
@@ -1449,6 +1476,7 @@ public sealed partial class MainWindow : Window
             Codec = codec,
             CodecMask = codecMask,
             InitialFilesToSend = initialFiles,
+            ListenKey = listenKey,
             IsMine = _yours.Any(card =>
                 (string.Equals(card.Host, host, StringComparison.OrdinalIgnoreCase) && card.Port == port) ||
                 string.Equals(card.Name, name, StringComparison.OrdinalIgnoreCase)),
@@ -3086,6 +3114,9 @@ public sealed partial class MainWindow : Window
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        _marks.Close();
+        _dropTimer.Stop();
+        Native.oyna_drop_stop();
         _watchingBanner?.CloseBanner();
         try
         {

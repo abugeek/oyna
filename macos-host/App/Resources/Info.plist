@@ -27,15 +27,10 @@
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_oyna._tcp</string>
-		<string>_oyna-drop._tcp</string>
-	</array>
-	<key>NSBluetoothAlwaysUsageDescription</key>
+	<key>NSAppleEventsUsageDescription</key>
+    <string>Perform media and power actions you approve on this Mac.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Oyna tells which of your devices is nearest when you send a photo.</string>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>Oyna finds and connects to your devices on the local network.</string>
 	<!-- Handoff of an open device between Oyna on a Mac and on an iPhone or iPad. -->
 	<key>NSUserActivityTypes</key>
 	<array>

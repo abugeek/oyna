@@ -269,6 +269,9 @@ impl fmt::Debug for SessionStreams {
 }
 
 impl SessionStreams {
+    pub(crate) fn mark_display(&self) -> usize {
+        self.stream0_display
+    }
     /// A manager for a session whose own stream runs at `stream0_fps` and
     /// `stream0_bitrate_bps`.
     #[must_use]

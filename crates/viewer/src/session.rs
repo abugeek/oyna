@@ -1328,6 +1328,13 @@ impl SessionHandle {
         }
     }
 
+    /// An ephemeral normalized mark on stream zero. Never synthesize input.
+    pub fn draw_mark(&self, kind: u8, point: u32) {
+        if matches!(kind, 33..=35) && !self.shared.is_closed() {
+            self.shared.send_control(kind, point);
+        }
+    }
+
     /// Ask the host to switch display.
     pub fn select_display(&self, display_id: u32) {
         if !self.shared.is_closed() {

@@ -13,7 +13,32 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 19;
+    internal const uint AbiVersionExpected = 23;
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte oyna_output_preset(byte code);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_drop_shared([MarshalAs(UnmanagedType.LPUTF8Str)] string peer, byte mode,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string item, [In, Out] byte[] buffer, int length);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte oyna_drop_claim(ulong id);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void oyna_session_mark(IntPtr session, byte kind, uint point);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void oyna_enable_marks(byte on);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern ulong oyna_take_mark();
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_drop_start();
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void oyna_drop_stop();
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_drop_command([MarshalAs(UnmanagedType.LPUTF8Str)] string json);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr oyna_drop_next();
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void oyna_drop_release(IntPtr json);
     internal const ushort DefaultPort = 5901;
 
     internal const int Ok = 0;
@@ -317,6 +342,10 @@ internal static unsafe class Native
     internal static extern void oyna_pairing_free(IntPtr pairing);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr oyna_session_listen(
+        ConnectRequest* request, IntPtr identity, SessionCallbacks* callbacks, out int error, byte* key);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr oyna_session_connect(
         ConnectRequest* request,
         IntPtr identity,
@@ -469,6 +498,9 @@ internal static unsafe class Native
     internal static extern IntPtr oyna_presenter_create_composition(
         IntPtr captureWindow, int width, int height, int codec,
         int streamWidth, int streamHeight, int fps);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_presenter_picture(IntPtr presenter, [Out] byte[]? buffer, int capacity);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr oyna_presenter_swap_chain(IntPtr presenter);

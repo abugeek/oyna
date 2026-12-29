@@ -64,6 +64,7 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>screen-capture</string>
+		<string>audio</string>
 	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>

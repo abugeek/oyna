@@ -3,6 +3,8 @@ namespace Oyna.WinUI;
 /// <summary>What the device list hands to a new session window.</summary>
 internal sealed class SessionOptions
 {
+    public byte[]? ListenKey { get; init; }
+
     public required string Host { get; init; }
 
     public ushort Port { get; init; } = Native.DefaultPort;

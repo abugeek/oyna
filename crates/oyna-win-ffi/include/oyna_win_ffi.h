@@ -32,7 +32,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 19u
+#define OYNA_WIN_FFI_ABI_VERSION 23u
 
 /* Controller driver state (ABI 10, OynaHostStatus.controller_driver). */
 #define OYNA_DRIVER_MISSING 0 /* not installed: offer the installer */
@@ -89,6 +89,22 @@ extern "C" {
 #define OYNA_PAIR_ACCEPT_MINE 4 /* codes match; add to My Devices */
 
 uint32_t oyna_win_ffi_abi_version(void);
+
+/* Independent Drop service. Commands and events are UTF-8 JSON local to WinUI.
+ * Release each non-null result from next exactly once. */
+uint8_t oyna_output_preset(uint8_t code);
+/* Mode 255 reads an item into the supplied buffer, returning byte count or -1.
+ * Local modes take the buffer as input. Run reads off the UI thread. */
+int32_t oyna_drop_shared(const char *peer, uint8_t mode, const char *item, uint8_t *buffer, int32_t length);
+uint8_t oyna_drop_claim(uint64_t id);
+void oyna_session_mark(void *session, uint8_t kind, uint32_t point);
+void oyna_enable_marks(uint8_t on);
+uint64_t oyna_take_mark(void);
+int32_t oyna_drop_start(void);
+void oyna_drop_stop(void);
+int32_t oyna_drop_command(const char *json);
+char *oyna_drop_next(void);
+void oyna_drop_release(char *json);
 
 /* The last failure on this thread. Owned by the DLL, valid until the next
  * failing call on the same thread; never null, empty means "no message". */
@@ -299,6 +315,10 @@ void *oyna_session_connect(const OynaConnectRequest *request,
                            const OynaSessionCallbacks *callbacks,
                            int32_t *out_error);
 
+/* ABI 20. The 32-byte peer key is copied before returning. */
+void *oyna_session_listen(const OynaConnectRequest *request, const void *identity,
+                          const OynaSessionCallbacks *callbacks, int32_t *out_error,
+                          const uint8_t *key);
 int32_t oyna_session_disconnect(void *session);
 void oyna_session_free(void *session);
 
@@ -458,6 +478,8 @@ void *oyna_presenter_create_composition(void *capture_window,
                                         int32_t fps);
 /* Borrowed IDXGISwapChain1*; the presenter owns it. */
 void *oyna_presenter_swap_chain(void *presenter);
+/* null/0 requests, null/1 cancels, otherwise poll for PGM bytes. */
+int32_t oyna_presenter_picture(void *presenter, uint8_t *out, int32_t capacity);
 /* Composition surface size, in physical pixels. */
 int32_t oyna_presenter_resize(void *presenter, int32_t width, int32_t height);
 /* Plan 12 R1 prototype: shift the last picture for a wheel delta. No effect

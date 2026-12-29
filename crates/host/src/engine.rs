@@ -241,7 +241,7 @@ pub async fn run_with_shutdown(
                 let connection_coordinator = Arc::clone(&coordinator);
                 let connection_resume_tokens = Arc::clone(&resume_tokens);
                 tokio::spawn(async move {
-                    let result = handle_connection(
+                    let result = Box::pin(handle_connection(
                         stream,
                         peer,
                         &connection_config,
@@ -250,7 +250,7 @@ pub async fn run_with_shutdown(
                         connection_active,
                         connection_coordinator,
                         connection_resume_tokens,
-                    )
+                    ))
                     .await;
                     if let Err(error) = result {
                         tracing::warn!(%peer, %error, "client session ended with error");

@@ -90,6 +90,11 @@ pub struct OfferedItem {
 /// [`Open`](Self::Open) or [`Ended`](Self::Ended).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReceiveEvent {
+    /// A one-shot request requiring local approval. Claim before executing.
+    Action {
+        peer: DropPeer,
+        code: u8,
+    },
     /// The sender started the gesture, or let go of it.
     Near {
         peer: DropPeer,
@@ -157,14 +162,17 @@ struct State {
     /// Senders with an offer open or a transfer running.
     busy: HashSet<Key>,
     controls: HashMap<u64, mpsc::Sender<Control>>,
+    action: Option<(u64, Key, u8, Instant)>,
 }
 
 /// Receives Drops on this device.
 pub struct DropService {
-    device: DropDevice,
+    pub(crate) device: DropDevice,
     app: Arc<dyn DropApp>,
     state: Mutex<State>,
     connections: AtomicUsize,
+    battery: Mutex<Option<(Instant, u16)>>,
+    pub(crate) share: Mutex<crate::share::Share>,
     next_id: AtomicU64,
 }
 
@@ -177,6 +185,12 @@ impl std::fmt::Debug for DropService {
 }
 
 impl DropService {
+    /// Update this device's reading. Never publish it in discovery.
+    pub fn set_battery(&self, value: u16) {
+        *self.battery.lock().unwrap_or_else(PoisonError::into_inner) =
+            crate::valid_battery(value).then(|| (Instant::now(), value));
+    }
+
     /// A receiver that is [`Receiving::Off`] until the app turns it on.
     #[must_use]
     pub fn new(device: DropDevice, app: Arc<dyn DropApp>) -> Arc<Self> {
@@ -188,10 +202,13 @@ impl DropService {
                 declines: HashMap::new(),
                 busy: HashSet::new(),
                 controls: HashMap::new(),
+                action: None,
             }),
             device,
             app,
             connections: AtomicUsize::new(0),
+            battery: Mutex::new(None),
+            share: Mutex::default(),
             next_id: AtomicU64::new(1),
         })
     }
@@ -205,6 +222,10 @@ impl DropService {
     pub fn set_receiving(&self, receiving: Receiving) {
         let mut state = self.state();
         state.receiving = receiving != Receiving::Off;
+        if !state.receiving {
+            state.action = None;
+            self.clear_share();
+        }
         state.nearby_until =
             (receiving == Receiving::Everyone).then(|| Instant::now() + NEARBY_WINDOW);
         state.declines.clear();
@@ -353,6 +374,52 @@ impl DropService {
         let (reader, mut writer) = tokio::io::split(tls);
         let mut reader = PacketReader::new(reader);
         let peer = self.device.read_hello(&mut reader, key, nearby).await?;
+        if peer.shows & crate::share::REQUEST != 0 {
+            if nearby
+                || peer.shows != crate::share::REQUEST
+                || peer.kind != Some(DeviceKind::Personal)
+            {
+                return Err(DropError::NotReceiving);
+            }
+            return tokio::time::timeout(
+                crate::IDLE_TIMEOUT,
+                self.serve_share(key, &mut reader, &mut writer),
+            )
+            .await
+            .map_err(|_| DropError::Timeout)?;
+        }
+        if peer.shows & crate::ACTION_REQUEST != 0 {
+            if nearby
+                || peer.shows != crate::ACTION_REQUEST
+                || peer.kind != Some(DeviceKind::Personal)
+            {
+                return Err(DropError::NotReceiving);
+            }
+            return self.action(peer, &mut reader, &mut writer).await;
+        }
+        if peer.shows & crate::BATTERY_REQUEST != 0 {
+            self.check_open(nearby)?;
+            if nearby || self.device.standing(&key, false)?.kind != Some(DeviceKind::Personal) {
+                return Err(DropError::NotReceiving);
+            }
+            let value = self
+                .battery
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .filter(|(when, _)| when.elapsed() < Duration::from_secs(120))
+                .map_or(255, |(_, value)| value);
+            write(
+                &mut writer,
+                &self.device.hello(crate::BATTERY_REQUEST, false, "")?,
+            )
+            .await?;
+            write(
+                &mut writer,
+                &oyna_protocol::packet(oyna_protocol::TYPE_BATTERY, 0, &value.to_be_bytes()),
+            )
+            .await?;
+            return Ok(());
+        }
         let early_preview = peer.kind == Some(DeviceKind::Personal) && !nearby;
         let shows = DROP_SHOWS_MOTION
             | DROP_SHOWS_PREVIEW
@@ -382,6 +449,78 @@ impl DropService {
             show: None,
         };
         incoming.serve(&mut reader, &mut writer, controls).await
+    }
+
+    /// Consume this exact live request once and recheck trust after the local prompt.
+    #[must_use]
+    pub fn claim_action(&self, id: u64) -> bool {
+        let mut state = self.state();
+        let Some((pending, key, code, when)) = state.action else {
+            return false;
+        };
+        if pending != id {
+            return false;
+        }
+        state.action = None;
+        state.receiving
+            && when.elapsed() < crate::ACTION_WINDOW
+            && self.device.allows_action(&key, code)
+    }
+
+    async fn action<R: tokio::io::AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+        &self,
+        peer: DropPeer,
+        reader: &mut PacketReader<R>,
+        writer: &mut W,
+    ) -> Result<(), DropError> {
+        use oyna_protocol::{TYPE_DEVICE_ACTION, packet};
+        write(
+            writer,
+            &self.device.hello(crate::ACTION_REQUEST, false, "")?,
+        )
+        .await?;
+        let nonce = rand::random::<[u8; 8]>();
+        write(writer, &packet(TYPE_DEVICE_ACTION, 0, &nonce)).await?;
+        let (kind, data) = tokio::time::timeout(HANDSHAKE_TIMEOUT, reader.next())
+            .await
+            .map_err(|_| DropError::Timeout)??;
+        if kind != TYPE_DEVICE_ACTION || data.len() != 9 || data[..8] != nonce {
+            return Err(DropError::Violation("invalid action challenge"));
+        }
+        let code = data[8];
+        if !self.device.allows_action(&peer.key, code) {
+            return Err(DropError::NotReceiving);
+        }
+        let id = rand::random::<u64>() | (1 << 63);
+        let (tx, mut rx) = mpsc::channel(1);
+        {
+            let mut state = self.state();
+            if !state.receiving || state.action.is_some() {
+                return Err(DropError::NotReceiving);
+            }
+            state.action = Some((id, peer.key, code, Instant::now()));
+            state.controls.insert(id, tx);
+        }
+        self.app.on_event(id, ReceiveEvent::Action { peer, code });
+        let yes = tokio::select! {
+            biased;
+            _=reader.next()=>false,
+            ()=tokio::time::sleep(crate::ACTION_WINDOW)=>false,
+            control=rx.recv()=>matches!(control,Some(Control::Answer(true))),
+        };
+        let claimed = {
+            let mut state = self.state();
+            state.controls.remove(&id);
+            if state.action.is_some_and(|a| a.0 == id) {
+                state.action = None;
+                false
+            } else {
+                state.receiving
+            }
+        };
+        let mut reply = nonce.to_vec();
+        reply.push(u8::from(yes && claimed));
+        write(writer, &packet(TYPE_DEVICE_ACTION, 0, &reply)).await
     }
 
     fn check_open(&self, nearby: bool) -> Result<(), DropError> {

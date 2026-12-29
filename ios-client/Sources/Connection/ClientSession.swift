@@ -1,4 +1,5 @@
 import Foundation
+import MediaPlayer
 import Observation
 import OynaStreamCore
 import OSLog
@@ -161,6 +162,83 @@ final class ClientSession {
         // a host that has not upgraded yet, drives the OPA2 upgrade.
         if let stored = PairingStore.load(id: settings.id) {
             pairingCode = String(data: stored, encoding: .utf8) ?? ""
+        }
+    }
+
+    private(set) var listeningName: String?
+    @ObservationIgnored private var listeningTransport: HostTransport?
+    @ObservationIgnored private var stopTarget: Any?
+
+    func listen(to name: String, key: Data) {
+        disconnect()
+        guard settings.paired, OpusSupport.isAvailable,
+              (try? CoreDevice.shared.myDevices().contains { $0.publicKey == key }) == true,
+              let link = try? HostTransport(settings: settings) else {
+            errorMessage = String(localized: "Audio unavailable.")
+            return
+        }
+        let id = generation
+        listeningName = name
+        listeningTransport = link
+        errorMessage = nil
+        audio.enabled = true
+        audio.resetCounters()
+        clock.reset()
+        connectionTask = Task { [weak self] in
+            let deadline = Task {
+                try await Task.sleep(for: .seconds(12))
+                await link.expire()
+            }
+            defer { deadline.cancel() }
+            do {
+                try await link.open()
+                guard await link.peerKey() == key else { throw ClientError.authentication }
+                try Task.checkCancellation()
+                try await link.send([OYN1Packet(kind: 51, payload: Data([1]))])
+                var framer = OYN1Framer(maximumPayload: 8192)
+                var accepted = false
+                while !Task.isCancelled {
+                    let data = try await link.receive(maximum: 16384)
+                    guard let self, self.generation == id else { return }
+                    guard !data.isEmpty else { throw ClientError.insecureHost }
+                    for packet in try framer.append(data) {
+                        guard self.generation == id else { return }
+                        if !accepted {
+                            guard packet.kind == 51, packet.payload == Data([1]) else { throw ClientError.insecureHost }
+                            accepted = true
+                            continue
+                        }
+                        guard packet.kind == 13 else { throw ClientError.insecureHost }
+                        let opus = try OpusAudioPacket(payload: packet.payload)
+                        guard opus.sampleRate == 48000, opus.channels == 2, opus.samplesPerFrame == 960,
+                              opus.ptsMicroseconds < UInt64(Int64.max / 2) else { throw ClientError.insecureHost }
+                        for frame in opus.timedFrames {
+                            guard self.generation == id else { return }
+                            try await self.audio.play(.opus(frame))
+                            guard self.generation == id else { return }
+                            if self.stopTarget == nil && self.audio.playedBuffers > 0 {
+                                deadline.cancel()
+                                self.installListeningControls(name)
+                            }
+                        }
+                    }
+                }
+            } catch {
+                guard let self, self.generation == id else { return }
+                self.disconnect()
+                self.errorMessage = String(localized: "Audio unavailable.")
+            }
+        }
+    }
+
+    private func installListeningControls(_ name: String) {
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+            MPMediaItemPropertyTitle: name, MPNowPlayingInfoPropertyIsLiveStream: true,
+            MPNowPlayingInfoPropertyPlaybackRate: 1.0
+        ]
+        stopTarget = MPRemoteCommandCenter.shared().stopCommand.addTarget { [weak self] _ in
+            Task { @MainActor in if self?.listeningName != nil { self?.disconnect() } }
+            return .success
         }
     }
 
@@ -1043,6 +1121,16 @@ final class ClientSession {
     }
 
     func disconnect() {
+        if let listeningTransport {
+            Task { await listeningTransport.close() }
+            self.listeningTransport = nil
+            listeningName = nil
+            if let stopTarget {
+                MPRemoteCommandCenter.shared().stopCommand.removeTarget(stopTarget)
+                self.stopTarget = nil
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            }
+        }
         answerApproval(false)
         hasShownPicture = false
         filesAfterOpening = false
@@ -1079,6 +1167,10 @@ final class ClientSession {
     }
 
     func suspend() {
+        if listeningName != nil && audio.playedBuffers > 0 {
+            discovery.stop()
+            return
+        }
         let shouldResume = wantsConnection && settings.automaticReconnect
         disconnect()
         resumeRequested = shouldResume
@@ -1188,6 +1280,7 @@ final class ClientSession {
     /// is removed from all of them.
     func removeDevice(_ device: TrustedDevice) async throws {
         let key = device.publicKey
+        if listeningName != nil { disconnect() }
         if device.kind == .personal {
             _ = try await Task.detached { try CoreDevice.shared.revoke(key) }.value
         } else {
@@ -1317,6 +1410,15 @@ final class ClientSession {
         return VideoGeometry.remotePoint(location, in: bounds,
             width: stream.width, height: stream.height,
             inputWidth: stream.inputWidth, inputHeight: stream.inputHeight, clamp: clamp)
+    }
+
+    func drawMark(_ kind: UInt8, at location: CGPoint, in bounds: CGSize) {
+        guard !watchOnly, !isPaused, let stream else { return }
+        if kind == 35 { enqueue([.control(35, value: 0)]); return }
+        guard let point = remotePoint(location, in: bounds) else { return }
+        let x = UInt32(point.0) * 65535 / max(1, UInt32(stream.inputWidth))
+        let y = UInt32(point.1) * 65535 / max(1, UInt32(stream.inputHeight))
+        enqueue([.control(kind, value: x << 16 | y)])
     }
 
     func pointerChanged(location: CGPoint, start: CGPoint, bounds: CGSize) {

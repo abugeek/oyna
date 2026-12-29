@@ -15,6 +15,8 @@
 
 pub mod near;
 mod receive;
+mod share;
+pub use share::read_shared;
 pub mod scene;
 mod send;
 pub mod shader;
@@ -39,9 +41,23 @@ pub use receive::{
     ANSWER_TIME, DropApp, DropService, MAX_DECLINES, MAX_TRANSFERS, NEARBY_WINDOW, OfferedItem,
     ReceiveEnd, ReceiveEvent, Receiving,
 };
-pub use send::{DropSource, DropTarget, SendCommand, SendError, SendEvent, meet, send};
+pub use send::{
+    DropSource, DropTarget, SendCommand, SendError, SendEvent, battery, meet, request_action, send,
+};
 
 use wire::PacketReader;
+
+// Exclusive request/ack bit in the authenticated Drop hello. Old receivers ignore it.
+const BATTERY_REQUEST: u8 = 8;
+const ACTION_REQUEST: u8 = 16;
+const ACTION_WINDOW: Duration = Duration::from_secs(45);
+
+/// Battery state (unknown, absent, discharging, charging, full, plugged) and percent.
+/// 255 denotes unknown level. Absence and unknown state carry no level.
+#[must_use]
+pub fn valid_battery(value: u16) -> bool {
+    matches!(value.to_be_bytes(), [0 | 1, 255] | [2..=5, 0..=100 | 255])
+}
 
 /// How long a TLS handshake or a `dropHello` may take.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -128,6 +144,22 @@ impl DropDevice {
             kind: stored.map(|device| device.kind),
             switches: stored.map_or(FeatureSwitches::NONE, |device| device.feature_switches),
         })
+    }
+
+    fn allows_action(&self, key: &Key, code: u8) -> bool {
+        let Ok(store) = self.lock_trust() else {
+            return false;
+        };
+        let required = match code {
+            1..=11 => oyna_core::Permissions::CONTROL,
+            12 => oyna_core::Permissions::FILES,
+            _ => return false,
+        };
+        !store.is_revoked(key)
+            && !store.is_once(key)
+            && store
+                .device(key)
+                .is_some_and(|d| d.is_mine() && d.permissions.contains(required))
     }
 
     fn hello(&self, shows: u8, nearby: bool, name: &str) -> Result<Vec<u8>, DropError> {

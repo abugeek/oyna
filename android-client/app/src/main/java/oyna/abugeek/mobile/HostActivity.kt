@@ -49,6 +49,7 @@ class HostActivity : androidx.activity.ComponentActivity() {
                         Preference(R.string.console_require_code, KEY_REQUIRE_PAIRING, true)
                         Preference(R.string.console_consent, KEY_ASK_CONSENT, true)
                         Preference(R.string.console_view_only, KEY_VIEW_ONLY, false)
+                        Preference(R.string.quick_marks, KEY_MARKS, true)
                         if (sharing) {
                             Section(R.string.console_pairing)
                             Text(if (preferences.getBoolean(KEY_REQUIRE_PAIRING, true))
@@ -67,6 +68,9 @@ class HostActivity : androidx.activity.ComponentActivity() {
                         }
                         Text(accessibility)
                         Action(R.string.console_enable_control) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        if (!sharing && android.os.Build.VERSION.SDK_INT >= 34) {
+                            Action(R.string.sharebox_android) { requestCapture(true) }
+                        }
                         Action(if (sharing) R.string.console_stop else R.string.console_start, true) {
                             if (ScreenHostService.isSharing) {
                                 startService(Intent(this@HostActivity, ScreenHostService::class.java).setAction(ScreenHostService.ACTION_STOP))
@@ -100,22 +104,26 @@ class HostActivity : androidx.activity.ComponentActivity() {
         }
     }
 
-    private fun requestCapture() {
+    private fun requestCapture(scoped: Boolean = false) {
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val prompt = if (!scoped && android.os.Build.VERSION.SDK_INT >= 34) manager.createScreenCaptureIntent(
+            android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay()
+        ) else manager.createScreenCaptureIntent()
         @Suppress("DEPRECATION")
-        startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_CAPTURE)
+        startActivityForResult(prompt, if (scoped) REQUEST_APP else REQUEST_CAPTURE)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_CAPTURE) return
+        if (requestCode != REQUEST_CAPTURE && requestCode != REQUEST_APP) return
         if (resultCode != RESULT_OK || data == null) {
             status = getString(R.string.console_permission_denied)
             return
         }
         startForegroundService(
             Intent(this, ScreenHostService::class.java)
+                .putExtra("systemSelection", requestCode == REQUEST_APP)
                 .putExtra(ScreenHostService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(ScreenHostService.EXTRA_RESULT_DATA, data),
         )
@@ -139,9 +147,11 @@ class HostActivity : androidx.activity.ComponentActivity() {
     }
 
     companion object {
+        private const val REQUEST_APP = 4707
         const val PREFS = "oyna_host"
         const val KEY_REQUIRE_PAIRING = "requirePairing"
         const val KEY_ASK_CONSENT = "askConsent"
+        const val KEY_MARKS = "controllerMarks"
         const val KEY_VIEW_ONLY = "viewOnly"
         private const val REQUEST_CAPTURE = 7
     }

@@ -131,7 +131,7 @@ pub async fn send(
         DropTarget::Trusted(key) => (false, Some(key)),
         DropTarget::Nearby => (true, None),
     };
-    let (mut reader, mut writer, peer) = connect(device, address, nearby, wanted).await?;
+    let (mut reader, mut writer, peer) = connect(device, address, nearby, wanted, 0).await?;
     let mut outgoing = Outgoing {
         nearby,
         early_preview: peer.kind == Some(DeviceKind::Personal)
@@ -159,16 +159,104 @@ pub async fn send(
 ///
 /// A [`DropError`] when it is a stranger, or not receiving.
 pub async fn meet(device: &DropDevice, address: impl ToSocketAddrs) -> Result<DropPeer, DropError> {
-    let (mut reader, mut writer, peer) = connect(device, address, false, None).await?;
+    let (mut reader, mut writer, peer) = connect(device, address, false, None, 0).await?;
     close(&mut reader, &mut writer).await;
     Ok(peer)
 }
 
-async fn connect(
+/// Read one personal device's battery without opening a transfer or screen.
+///
+/// # Errors
+/// Returns an error on timeout, unsupported peer, invalid data or changed trust.
+pub async fn battery(
+    device: &DropDevice,
+    address: impl ToSocketAddrs,
+    key: Key,
+) -> Result<u16, DropError> {
+    if device.standing(&key, false)?.kind != Some(DeviceKind::Personal) {
+        return Err(DropError::NotReceiving);
+    }
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let (mut reader, _writer, peer) =
+            connect(device, address, false, Some(key), crate::BATTERY_REQUEST).await?;
+        if peer.shows & crate::BATTERY_REQUEST == 0 {
+            return Err(DropError::NotReceiving);
+        }
+        let (kind, bytes) = reader.next().await?;
+        let reading = u16::from_be_bytes(
+            bytes[..]
+                .try_into()
+                .map_err(|_| DropError::Violation("battery size"))?,
+        );
+        if kind != oyna_protocol::TYPE_BATTERY || !crate::valid_battery(reading) {
+            return Err(DropError::Violation("battery"));
+        }
+        if device.standing(&key, false)?.kind != Some(DeviceKind::Personal) {
+            return Err(DropError::NotReceiving);
+        }
+        Ok(reading)
+    })
+    .await
+    .map_err(|_| DropError::Timeout)?
+}
+
+/// Make one request on a pinned connection. A positive reply means accepted,
+/// not that a reboot finished or a photo arrived. Never retry automatically.
+///
+/// # Errors
+/// Rejects unknown actions, unsupported receivers and expired connections.
+pub async fn request_action(
+    device: &DropDevice,
+    address: impl ToSocketAddrs,
+    key: Key,
+    code: u8,
+) -> Result<bool, DropError> {
+    use oyna_protocol::{TYPE_DEVICE_ACTION, packet};
+    if !(1..=12).contains(&code) || device.standing(&key, false)?.kind != Some(DeviceKind::Personal)
+    {
+        return Err(DropError::NotReceiving);
+    }
+    let (mut reader, mut writer, peer) = tokio::time::timeout(
+        HANDSHAKE_TIMEOUT,
+        connect(device, address, false, Some(key), crate::ACTION_REQUEST),
+    )
+    .await
+    .map_err(|_| DropError::Timeout)??;
+    if peer.shows != crate::ACTION_REQUEST {
+        return Err(DropError::NotReceiving);
+    }
+    let (kind, challenge) = tokio::time::timeout(HANDSHAKE_TIMEOUT, reader.next())
+        .await
+        .map_err(|_| DropError::Timeout)??;
+    if kind != TYPE_DEVICE_ACTION
+        || challenge.len() != 8
+        || device.standing(&key, false)?.kind != Some(DeviceKind::Personal)
+    {
+        return Err(DropError::NotReceiving);
+    }
+    let mut message = challenge.to_vec();
+    message.push(code);
+    write(&mut writer, &packet(TYPE_DEVICE_ACTION, 0, &message)).await?;
+    let (kind, answer) =
+        tokio::time::timeout(crate::ACTION_WINDOW + Duration::from_secs(2), reader.next())
+            .await
+            .map_err(|_| DropError::Timeout)??;
+    if kind != TYPE_DEVICE_ACTION
+        || answer.len() != 9
+        || answer[..8] != challenge[..]
+        || answer[8] > 1
+    {
+        return Err(DropError::Violation("invalid action response"));
+    }
+    Ok(answer[8] == 1)
+}
+
+pub(crate) async fn connect(
     device: &DropDevice,
     address: impl ToSocketAddrs,
     nearby: bool,
     wanted: Option<Key>,
+    request: u8,
 ) -> Result<(Reader, Writer, DropPeer), DropError> {
     let peers = if nearby {
         PeerVerification::AnyKeyForPairing
@@ -192,7 +280,11 @@ async fn connect(
     device.standing(&key, nearby)?;
     let (reader, mut writer) = tokio::io::split(tls);
     let mut reader = PacketReader::new(reader);
-    let shows = DROP_SHOWS_MOTION | DROP_SHOWS_PREVIEW;
+    let shows = if request != 0 {
+        request
+    } else {
+        DROP_SHOWS_MOTION | DROP_SHOWS_PREVIEW
+    };
     write(&mut writer, &device.hello(shows, nearby, &device.name)?).await?;
     let peer = device.read_hello(&mut reader, key, nearby).await?;
     Ok((reader, writer, peer))

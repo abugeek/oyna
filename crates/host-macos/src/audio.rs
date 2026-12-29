@@ -105,6 +105,13 @@ impl AudioSource for MacAudioSource {
         *self.opus.get_or_init(opus::available)
     }
 
+    fn start_listener(&self, config: AudioConfig) -> Result<Box<dyn AudioHandle>, String> {
+        // Never initialize the shared display timeline from an audio-only connection.
+        Self::new(self.display_index, MediaTimeline::starting_now())
+            .with_pause(self.pause.clone())
+            .start(config)
+    }
+
     fn start(&self, config: AudioConfig) -> Result<Box<dyn AudioHandle>, String> {
         if !ffi_audio::has_output_device() {
             return Err("this Mac has no default audio output device to capture".to_owned());

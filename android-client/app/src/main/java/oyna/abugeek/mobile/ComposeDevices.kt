@@ -90,7 +90,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
-enum class DeviceAction { Open, Wake, SendFiles, ShowHere, Rename, Access, Remove }
+enum class DeviceAction { Open, Listen, Shared, Quick, Wake, SendFiles, ShowHere, Rename, Access, Remove }
 
 data class DevicesUi(
     val cards: List<DeviceCardUi> = emptyList(),
@@ -116,6 +116,9 @@ data class DeviceCardUi(
     val removable: Boolean,
     /** It takes a photo through Drop right now. */
     val takesFiles: Boolean = false,
+    val shared: Boolean = false,
+    val quick: Boolean = false,
+    val batteryKey: List<Byte>? = null,
     /** It can be asked to open this phone's screen right now. */
     val takesScreen: Boolean = false,
     /** Sending files is all it is here for. */
@@ -140,6 +143,8 @@ fun DevicesScreen(
     val savedTitle = stringResource(R.string.saved_devices_title)
     val nearbyTitle = stringResource(R.string.devices_nearby)
     val swiped = remember { mutableStateOf<String?>(null) }
+    val source by ListenService.source
+    val context = LocalContext.current
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 220.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
@@ -147,6 +152,16 @@ fun DevicesScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
+        source?.let { name ->
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, Modifier.weight(1f), maxLines = 1)
+                    TextButton(onClick = {
+                        context.stopService(android.content.Intent(context, ListenService::class.java))
+                    }) { Text(stringResource(R.string.stop_listening)) }
+                }
+            }
+        }
         if (state.showPermissions) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 PermissionsBanner(onDismiss, onReview)
@@ -341,6 +356,9 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.section(
                             )
                         }
                         if (!card.filesOnly) action(R.string.card_open, DeviceAction.Open)
+                        if (card.mine && card.online && !card.filesOnly && !card.loginWindow) action(R.string.listen_here, DeviceAction.Listen)
+                        if (card.shared) action(R.string.sharebox_shared, DeviceAction.Shared)
+                        if (card.quick) action(R.string.quick_quick, DeviceAction.Quick)
                         if (card.canWake) action(R.string.card_wake, DeviceAction.Wake)
                         if (sendsFiles) action(R.string.files_send, DeviceAction.SendFiles)
                         if (card.takesScreen) action(R.string.card_show_here, DeviceAction.ShowHere)
@@ -512,7 +530,31 @@ private fun CardBody(card: DeviceCardUi, featured: Boolean, trailing: @Composabl
     }
     val label: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Text(card.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(card.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                card.batteryKey?.let { key ->
+                    val power by androidx.compose.runtime.produceState<Pair<Int, Long?>?>(null, key, PhoneDrop.ready) {
+                        value = null
+                        while (true) {
+                            val current = PhoneDrop.battery(key)
+                            value = current?.let { it to null } ?: PhoneDrop.previousBattery(key)
+                            val present = PhoneDrop.ready.any { it.mine && it.key == key }
+                            if (!present && value == null) break
+                            kotlinx.coroutines.delay(if (present) 120_000 else 60_000)
+                        }
+                    }
+                    power?.let { (reading, age) ->
+                        val state = reading shr 8
+                        val level = reading and 255
+                        val symbol = when (state) { 1, 5 -> "🔌"; 3 -> "⚡"; else -> "🔋" }
+                        if (state != 0) Text(if (age != null) "$level% · ◷ ${age}m" else symbol + if (level <= 100) "$level%" else "",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (age == null && state == 2 && level <= 20) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             val dot = when {
                 card.loginWindow -> colorResource(R.color.status_caution)
                 !card.known -> MaterialTheme.colorScheme.primary

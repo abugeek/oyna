@@ -1364,4 +1364,220 @@
   <data name="devices.remove_named" xml:space="preserve">
     <value>Quitar {0}</value>
   </data>
+  <data name="session.picture_text" xml:space="preserve"><value>Copiar texto de la imagen</value></data>
+  <data name="session.picture_reading" xml:space="preserve"><value>Leyendo imagen…</value></data>
+  <data name="session.picture_error" xml:space="preserve"><value>No se pudo leer la imagen.</value></data>
+  <data name="session.picture_empty" xml:space="preserve"><value>No se encontró texto.</value></data>
+  <data name="session.listen_here" xml:space="preserve"><value>Escuchar aquí</value></data>
+  <data name="session.stop_listening" xml:space="preserve"><value>Dejar de escuchar</value></data>
+  <data name="session.listening" xml:space="preserve"><value>Escuchando…</value></data>
+  <data name="session.listen_error" xml:space="preserve"><value>Audio no disponible.</value></data>
+  <data name="session.picture_install" xml:space="preserve"><value>Instala Tesseract OCR en Archivos de programa con al menos un idioma.</value></data>
+  <data name="drop.ready" xml:space="preserve">
+    <value>Disponible para Drop</value>
+  </data>
+  <data name="drop.send" xml:space="preserve">
+    <value>Enviar con Drop…</value>
+  </data>
+  <data name="drop.receive" xml:space="preserve">
+    <value>Recibir con Drop de mis dispositivos y los guardados</value>
+  </data>
+  <data name="drop.choose" xml:space="preserve">
+    <value>Elegir carpeta de Drop…</value>
+  </data>
+  <data name="drop.unavailable" xml:space="preserve">
+    <value>Drop no está disponible. Revisa la red y los ajustes de recepción.</value>
+  </data>
+  <data name="drop.offer" xml:space="preserve">
+    <value>¿Aceptar archivos de {0}?</value>
+  </data>
+  <data name="drop.accept" xml:space="preserve">
+    <value>Aceptar</value>
+  </data>
+  <data name="drop.risk" xml:space="preserve">
+    <value>Algunos archivos pueden ejecutar programas. Acepta solo archivos de confianza.</value>
+  </data>
+  <data name="drop.saved" xml:space="preserve">
+    <value>Guardado en {0}</value>
+  </data>
+  <data name="drop.sent" xml:space="preserve">
+    <value>Archivos enviados</value>
+  </data>
+  <data name="drop.failed" xml:space="preserve">
+    <value>Transferencia detenida. Comprueba que el dispositivo acepte archivos.</value>
+  </data>
+  <data name="drop.low" xml:space="preserve">
+    <value>Batería baja en {0}</value>
+  </data>
+  <data name="quick.quick" xml:space="preserve">
+    <value>Acciones rápidas</value>
+  </data>
+  <data name="quick.a1" xml:space="preserve">
+    <value>Bloquear pantalla</value>
+  </data>
+  <data name="quick.a2" xml:space="preserve">
+    <value>Silenciar</value>
+  </data>
+  <data name="quick.a3" xml:space="preserve">
+    <value>Activar sonido</value>
+  </data>
+  <data name="quick.a4" xml:space="preserve">
+    <value>Volumen 25%</value>
+  </data>
+  <data name="quick.a5" xml:space="preserve">
+    <value>Volumen 50%</value>
+  </data>
+  <data name="quick.a6" xml:space="preserve">
+    <value>Volumen 75%</value>
+  </data>
+  <data name="quick.a7" xml:space="preserve">
+    <value>Reproducir</value>
+  </data>
+  <data name="quick.a8" xml:space="preserve">
+    <value>Pausar</value>
+  </data>
+  <data name="quick.a9" xml:space="preserve">
+    <value>Suspender dispositivo</value>
+  </data>
+  <data name="quick.a10" xml:space="preserve">
+    <value>Reiniciar dispositivo</value>
+  </data>
+  <data name="quick.a11" xml:space="preserve">
+    <value>Apagar dispositivo</value>
+  </data>
+  <data name="quick.a12" xml:space="preserve">
+    <value>Pedir una foto</value>
+  </data>
+  <data name="quick.from" xml:space="preserve">
+    <value>Solicitud de {0}</value>
+  </data>
+  <data name="quick.target" xml:space="preserve">
+    <value>¿Pedir a {0}?</value>
+  </data>
+  <data name="quick.risk" xml:space="preserve">
+    <value>Guarda tu trabajo primero.</value>
+  </data>
+  <data name="quick.accept" xml:space="preserve">
+    <value>Permitir una vez</value>
+  </data>
+  <data name="quick.request" xml:space="preserve">
+    <value>Enviar solicitud</value>
+  </data>
+  <data name="quick.ok" xml:space="preserve">
+    <value>Solicitud aceptada</value>
+  </data>
+  <data name="quick.no" xml:space="preserve">
+    <value>Solicitud rechazada o no disponible</value>
+  </data>
+  <data name="quick.camera" xml:space="preserve">
+    <value>Tomar una foto para {0}</value>
+  </data>
+  <data name="quick.send" xml:space="preserve">
+    <value>Enviar foto a {0}</value>
+  </data>
+  <data name="quick.again" xml:space="preserve">
+    <value>Repetir foto</value>
+  </data>
+  <data name="quick.draw" xml:space="preserve">
+    <value>Señalar y dibujar</value>
+  </data>
+  <data name="quick.done" xml:space="preserve">
+    <value>Dejar de dibujar</value>
+  </data>
+  <data name="quick.marks" xml:space="preserve">
+    <value>Mostrar trazos de quien controla</value>
+  </data>
+  <data name="quick.cancel" xml:space="preserve">
+    <value>Cancelar</value>
+  </data>
+  <data name="quick.still" xml:space="preserve">
+    <value>Marcar una captura</value>
+  </data>
+  <data name="quick.share" xml:space="preserve">
+    <value>Compartir</value>
+  </data>
+  <data name="quick.clear" xml:space="preserve">
+    <value>Borrar</value>
+  </data>
+  <data name="quick.save" xml:space="preserve">
+    <value>Guardar PNG</value>
+  </data>
+  <data name="sharebox.shared" xml:space="preserve">
+    <value>Archivos y ventanas compartidos</value>
+  </data>
+  <data name="sharebox.add" xml:space="preserve">
+    <value>Compartir archivos…</value>
+  </data>
+  <data name="sharebox.stop" xml:space="preserve">
+    <value>Dejar de compartir</value>
+  </data>
+  <data name="sharebox.empty" xml:space="preserve">
+    <value>No hay archivos compartidos</value>
+  </data>
+  <data name="sharebox.offline" xml:space="preserve">
+    <value>Dispositivo no disponible</value>
+  </data>
+  <data name="sharebox.view" xml:space="preserve">
+    <value>Ver ventana compartida</value>
+  </data>
+  <data name="sharebox.hide" xml:space="preserve">
+    <value>Ocultar ventana</value>
+  </data>
+  <data name="sharebox.choose" xml:space="preserve">
+    <value>Compartir una ventana</value>
+  </data>
+  <data name="sharebox.change" xml:space="preserve">
+    <value>Avisar si el área cambia</value>
+  </data>
+  <data name="sharebox.idle" xml:space="preserve">
+    <value>Avisar cuando el área deje de cambiar</value>
+  </data>
+  <data name="sharebox.changed" xml:space="preserve">
+    <value>El área supervisada cambió.</value>
+  </data>
+  <data name="sharebox.still" xml:space="preserve">
+    <value>El área supervisada dejó de cambiar.</value>
+  </data>
+  <data name="sharebox.active" xml:space="preserve">
+    <value>Compartiendo con este dispositivo</value>
+  </data>
+  <data name="sharebox.limit" xml:space="preserve">
+    <value>Hasta 8 MiB por archivo, 16 MiB en total. Se comparte hasta 15 minutos mientras esté abierto.</value>
+  </data>
+  <data name="sharebox.error" xml:space="preserve">
+    <value>No se pudo completar la acción. Revisa los permisos y límites.</value>
+  </data>
+  <data name="sharebox.android" xml:space="preserve">
+    <value>Elige una aplicación en el selector del sistema (solo lectura)</value>
+  </data>
+  <data name="sharebox.close" xml:space="preserve">
+    <value>Listo</value>
+  </data>
+  <data name="sharebox.window" xml:space="preserve">
+    <value>Ventana</value>
+  </data>
+  <data name="sharebox.all" xml:space="preserve">
+    <value>Ventana completa</value>
+  </data>
+  <data name="sharebox.center" xml:space="preserve">
+    <value>Centro</value>
+  </data>
+  <data name="sharebox.top" xml:space="preserve">
+    <value>Tercio superior</value>
+  </data>
+  <data name="sharebox.bottom" xml:space="preserve">
+    <value>Tercio inferior</value>
+  </data>
+  <data name="sharebox.watch" xml:space="preserve">
+    <value>Supervisión local</value>
+  </data>
+  <data name="sharebox.folder" xml:space="preserve">
+    <value>Compartir contenido de una carpeta…</value>
+  </data>
+  <data name="sharebox.folderHint" xml:space="preserve">
+    <value>Solo archivos visibles del primer nivel. Hasta 32 archivos.</value>
+  </data>
+  <data name="watch.browser" xml:space="preserve">
+    <value>Ver en el navegador</value>
+  </data>
 </root>

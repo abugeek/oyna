@@ -55,6 +55,12 @@ pub(crate) async fn read_packet<R: AsyncRead + Unpin>(
     let length = header
         .payload_len_usize()
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    if header.raw_type == protocol::TYPE_LISTEN && (length != 1 || header.flags != 0) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "invalid listen greeting",
+        ));
+    }
     let mut payload = vec![0u8; length];
     reader.read_exact(&mut payload).await?;
     Ok((header.raw_type, payload))

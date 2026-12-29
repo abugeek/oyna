@@ -16,6 +16,15 @@ on:
       - "crates/**"
       - "Cargo.lock"
       - "docs/onboarding/**"
+      - "scripts/resolve-apple-signing.py"
+      - "scripts/check-macos-store-bundle.py"
+      - "scripts/check-ios-testflight-archive.py"
+      - "scripts/check-macos-archive-floor.py"
+      - "scripts/make-macos-installer.sh"
+      - "scripts/oyna-testflight-export-options.plist"
+      - "tests/test_apple_signing.py"
+      - "tests/test_macos_store_bundle.py"
+      - "tests/test_macos_archive_floor.py"
       - ".github/workflows/apple-apps.yml"
   # No branch filter, so stacked pull requests get this build too.
   pull_request:
@@ -26,6 +35,15 @@ on:
       - "crates/**"
       - "Cargo.lock"
       - "docs/onboarding/**"
+      - "scripts/resolve-apple-signing.py"
+      - "scripts/check-macos-store-bundle.py"
+      - "scripts/check-ios-testflight-archive.py"
+      - "scripts/check-macos-archive-floor.py"
+      - "scripts/make-macos-installer.sh"
+      - "scripts/oyna-testflight-export-options.plist"
+      - "tests/test_apple_signing.py"
+      - "tests/test_macos_store_bundle.py"
+      - "tests/test_macos_archive_floor.py"
       - ".github/workflows/apple-apps.yml"
 
 jobs:
@@ -37,9 +55,16 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.99.1
       - name: Install XcodeGen
         run: brew install xcodegen
+      - name: Signing and packaging policy tests (no credentials)
+        run: |
+          python3 tests/test_apple_signing.py
+          python3 tests/test_macos_store_bundle.py
+          python3 tests/test_macos_archive_floor.py
+          for script in macos-host/build.sh macos-host/App/build.sh scripts/make-macos-installer.sh; do bash -n "$script"; done
+          plutil -lint scripts/oyna-testflight-export-options.plist
       - name: Build Oyna.app
         env:
           OYNA_CODESIGN_IDENTITY: ""
@@ -68,7 +93,7 @@ jobs:
             sudo xcode-select -s "$xcode"
             echo "found=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.99.1
         if: steps.xcode.outputs.found == 'true'
         with:
           targets: aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios

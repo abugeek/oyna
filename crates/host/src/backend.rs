@@ -576,6 +576,14 @@ pub trait AudioSource: Send + Sync {
     /// A message describing why audio is unavailable; the session continues
     /// without audio and advertises PCM/Opus off.
     fn start(&self, config: AudioConfig) -> Result<Box<dyn AudioHandle>, String>;
+
+    /// Capture without waiting for video to establish a presentation clock.
+    ///
+    /// # Errors
+    /// Fails when capture cannot start.
+    fn start_listener(&self, config: AudioConfig) -> Result<Box<dyn AudioHandle>, String> {
+        self.start(config)
+    }
 }
 
 /// A guard holding an active mute on the default output device.

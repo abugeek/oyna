@@ -69,6 +69,14 @@ class ThisDevicePage(
                 RowSwitch(string(R.string.this_device_share), sharing, string(status)) {
                     if (it) startSharing() else stopSharing()
                 }
+                if (!sharing && Build.VERSION.SDK_INT >= 34) {
+                    RowItem(string(R.string.sharebox_choose), string(R.string.sharebox_android)) {
+                        PhoneDrop.screenFor = null
+                        val manager = activity.getSystemService(MediaProjectionManager::class.java)
+                        PhoneDrop.picking = true
+                        activity.appCaptureLauncher.launch(manager.createScreenCaptureIntent())
+                    }
+                }
                 if (!control) RowItem(string(R.string.this_device_control_turn_on), string(R.string.this_device_control_off)) {
                     explainTouchControl()
                 }
@@ -251,10 +259,13 @@ class ThisDevicePage(
     private fun requestCapture() {
         val manager = activity.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         PhoneDrop.picking = true
-        activity.captureLauncher.launch(manager.createScreenCaptureIntent())
+        val intent = if (Build.VERSION.SDK_INT >= 34) manager.createScreenCaptureIntent(
+            android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay()
+        ) else manager.createScreenCaptureIntent()
+        activity.captureLauncher.launch(intent)
     }
 
-    fun onCaptureResult(resultCode: Int, data: Intent?) {
+    fun onCaptureResult(resultCode: Int, data: Intent?, systemSelection: Boolean = false) {
         PhoneDrop.picking = false
         val device = PhoneDrop.screenFor
         PhoneDrop.screenFor = null
@@ -266,6 +277,7 @@ class ThisDevicePage(
         }
         activity.startForegroundService(
             Intent(activity, ScreenHostService::class.java)
+                .putExtra("systemSelection", systemSelection)
                 .putExtra(ScreenHostService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(ScreenHostService.EXTRA_RESULT_DATA, data),
         )

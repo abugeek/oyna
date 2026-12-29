@@ -750,7 +750,7 @@
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Oyna;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Tell which of your devices is nearest when you send a photo.";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Scan the code another Oyna device shows to add it.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Scan pairing codes or take a photo you choose to send to your computer.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your Oyna host to stream its display and send touch and keyboard input.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save photos your other devices send you.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -867,7 +867,7 @@
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Oyna;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Tell which of your devices is nearest when you send a photo.";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Scan the code another Oyna device shows to add it.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Scan pairing codes or take a photo you choose to send to your computer.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your Oyna host to stream its display and send touch and keyboard input.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save photos your other devices send you.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

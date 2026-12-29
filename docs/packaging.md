@@ -131,12 +131,9 @@ Notes:
 - To sign the host locally for testing, set `OYNA_CODESIGN_IDENTITY` before
   `macos-host/build.sh`.
 
-## Windows release (config only, not yet run)
+## Windows release
 
-`windows-app/` holds the release configuration and the script; the WinUI project
-it publishes (`windows-app/Oyna.WinUI/Oyna.WinUI.csproj`) is not in the repository
-yet, so **none of this has been executed**. It was written on macOS and is
-unverified until someone runs it on Windows.
+`windows-app/` contains the native WinUI project (`windows-app/Oyna.WinUI/Oyna.WinUI.csproj`), solution, release configuration, and packaging script. The project exists; validate a fresh Windows artifact and its actual signing/installation on Windows before claiming a release is qualified. This documentation change does not certify a new Windows build.
 
 Files:
 

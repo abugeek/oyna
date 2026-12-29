@@ -9,6 +9,17 @@ namespace Oyna.WinUI;
 /// </summary>
 internal static class DeviceNameHelper
 {
+    internal static ushort Battery() => GetSystemPowerStatus(out var p)
+        ? Battery(p.ACLineStatus, p.BatteryFlag, p.BatteryLifePercent) : (ushort)255;
+
+    internal static ushort Battery(byte ac, byte flags, byte level)
+    {
+        if (flags == 255) return 255;
+        if ((flags & 128) != 0) return 0x1ff;
+        int state = (flags & 8) != 0 ? 3 : ac == 1 ? (level == 100 ? 4 : 5) : 2;
+        return (ushort)((state << 8) | (level <= 100 ? level : 255));
+    }
+
     private const int NameDisplay = 3;
     private const int SystemMetricsTabletPc = 86;
 

@@ -1,6 +1,5 @@
 import AVFoundation
 import Foundation
-import OynaHostKit
 
 /// Plays the PCM the Rust viewer hands over.
 ///
@@ -8,6 +7,7 @@ import OynaHostKit
 /// class only schedules interleaved 16-bit PCM. Keeping decode in the FFI
 /// means the Mac viewer and the Windows viewer share one Opus implementation.
 final class ViewerAudioPlayer: @unchecked Sendable {
+    private let diagnose: @Sendable (String) -> Void
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     private let queue = DispatchQueue(label: "dev.oyna.viewer.audio")
@@ -16,7 +16,8 @@ final class ViewerAudioPlayer: @unchecked Sendable {
     private var packets: UInt64 = 0
     private var lastLog = Date.distantPast
 
-    init() {
+    init(diagnose: @escaping @Sendable (String) -> Void) {
+        self.diagnose = diagnose
         engine.attach(player)
     }
 
@@ -54,9 +55,9 @@ final class ViewerAudioPlayer: @unchecked Sendable {
                 try engine.start()
                 player.play()
                 started = true
-                log("viewer: audio started \(sampleRate) Hz \(channels) ch")
+                diagnose("viewer: audio started \(sampleRate) Hz \(channels) ch")
             } catch {
-                log("viewer: audio engine failed: \(error)")
+                diagnose("viewer: audio engine failed: \(error)")
                 return
             }
         }
@@ -83,7 +84,7 @@ final class ViewerAudioPlayer: @unchecked Sendable {
         let now = Date()
         if now.timeIntervalSince(lastLog) >= 2 {
             lastLog = now
-            log("viewer: audio packets=\(packets) \(sampleRate) Hz \(channels) ch")
+            diagnose("viewer: audio packets=\(packets) \(sampleRate) Hz \(channels) ch")
         }
     }
 }

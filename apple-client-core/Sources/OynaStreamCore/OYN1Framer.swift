@@ -5,7 +5,10 @@ public struct OYN1Framer: Sendable {
     public static let maximumPayload = 16 * 1024 * 1024
     private var buffer = Data()
 
-    public init() {}
+    private let limit: Int
+    public init(maximumPayload: Int = Self.maximumPayload) {
+        limit = min(Self.maximumPayload, max(0, maximumPayload))
+    }
 
     public mutating func append(_ data: Data) throws -> [OYN1Packet] {
         buffer.append(data)
@@ -16,7 +19,7 @@ public struct OYN1Framer: Sendable {
             guard buffer[base..<(base + 4)].elementsEqual("OYN1".utf8),
                   buffer[base + 6] == 0, buffer[base + 7] == 0,
                   let length: UInt32 = buffer.unsignedBE(offset + 12),
-                  length <= Self.maximumPayload,
+                  length <= limit,
                   let sequence: UInt32 = buffer.unsignedBE(offset + 8) else {
                 throw WireError.malformed("header or payload length")
             }

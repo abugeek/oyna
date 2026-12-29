@@ -3,7 +3,7 @@
 The macOS host and the Oyna client speak a compact binary protocol over
 a single TCP connection. All integers are **big-endian**.
 
-The client connects to the host's TCP port (default `5901`) and immediately
+The client connects to the host's TCP port (default `5901`) and normally
 sends a `hello`. The host answers with `helloAck` and then pushes `video`
 packets. The same connection carries mouse and keyboard packets back to the
 host.
@@ -39,8 +39,85 @@ Packet types:
 | 9 | nack | client → host |
 | 10 | feedback | client → host |
 | 11 | timing | host → client |
+| 13 | audio | host → client |
+| 51 | listen | request and acknowledgement |
+| 52 | battery | personal Drop receiver → requester |
+| 53 | device action | personal Drop, both directions |
+| 54 | read shared item | personal Drop, both directions |
 
 A TCP frame is exactly `16 + payload length` bytes.
+
+## Listen here (type 51)
+
+On a separate authenticated device TLS connection to the same port, the
+listener verifies the selected host key and sends type 51 as its first
+packet in place of hello. The payload is one byte, `0x01` (version 1).
+Only a personal pairing with both VIEW and CONTROL grants qualifies.
+The host acknowledges with type 51 and the same byte. Rejection or an
+unsupported version closes the connection. Never retry in plaintext.
+
+After acknowledgement the host sends only type 13 packets with the
+existing audio header and stereo Opus at 48 kHz, 960 samples per channel
+per packet. The listener caps each payload at 8192 bytes. There is no
+video negotiation, input path or microphone return. Close the connection
+to stop. Additional client data ends the stream.
+
+## Personal battery reading (type 52)
+
+Use the advertised `_oyna-drop._tcp` port and the trusted Drop TLS name.
+Pin the expected key. A request uses the exclusive bit `0x08` in the
+`dropHello` shows field. Both devices require personal trust. The receiver
+echoes the bit in its authenticated hello, sends one type 52 packet, then
+closes. A missing echo means unsupported. There is no fallback to a nearby
+or screen connection. No percentage goes in Bonjour.
+
+The payload is exactly two bytes. The first is state (0 unknown, 1 no
+battery, 2 discharging, 3 charging, 4 full, 5 plugged in without charging).
+The second is percent from 0 to 100 or 255 for unavailable. States 0 and 1
+require 255. Samples aged 120 seconds or more become unknown on the source.
+Viewers measure elapsed time from local receipt.
+
+## Personal device action (type 53)
+
+Use a fresh personal Drop TLS connection pinned to the selected key. Both
+hellos must select only bit 0x10. The receiver sends eight random challenge
+bytes. The requester echoes them followed by one action byte. The reply
+echoes the challenge followed by 0 (declined) or 1 (accepted). Reject any
+other lengths or codes. Disconnects are ambiguous. Never retry automatically.
+
+Actions 1 through 11 require control permission. In order they are lock,
+mute, unmute, volume 25/50/75 percent, play, pause, sleep, restart and
+shutdown. Action 12 requests a camera photo and requires file permission.
+The receiver allows one pending prompt, verifies current authorization on
+a single local claim within 45 seconds, and can decline any action. The
+photo itself travels in a separately approved Drop transfer.
+
+## Read shared item (type 54)
+
+One request per pinned personal Drop TLS connection. Both hellos select
+only 0x20. Require the Drop switch on both peers. The request is exactly
+the ASCII word `index`, the word `frame` or a 32-digit hexadecimal file ID.
+Each response packet contains at most 32768 bytes. An empty type 54 packet
+terminates a successful response, including a zero-byte file. Do not save a
+partial response. Reject any other packet type or oversized result.
+
+The index is UTF-8 JSON up to 32768 bytes. It carries `files` (at most
+32 records of `id`, validated basename `name` and byte count `size`),
+`window` (boolean), `event` (empty or 32 hex digits) and `idle` (boolean).
+File snapshots are at most 8 MiB each, 16 MiB aggregate, and require FILES
+and CONTROL. A window frame requires VIEW and is exactly 640 × 360 × 4
+bytes, BGRA in row order with letterboxing. Frames expire in three seconds.
+Watch rules require VIEW and Notifications. Only the latest event identifier
+and rule kind are sent. No watch sample, local window ID or path is sent.
+Local grants expire after 15 minutes or earlier on stop.
+
+## Live marks (session control)
+
+Command 33 begins a stroke and 34 adds a point. The upper 16 bits of the
+argument carry normalized x and the lower 16 carry normalized y, each
+0–65535. Command 35 clears marks. Silence lets them fade. Only eligible
+authenticated controllers can reach an enabled overlay on the main stream.
+Never pass these commands to a pointer input sink.
 
 ## hello (type 1, payload 14, 15, 16, 21, or 22)
 

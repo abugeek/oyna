@@ -1,4 +1,5 @@
 import AppKit
+import OynaDrop
 import OynaHostFfi
 import OynaHostKit
 import OynaStreamCore
@@ -77,6 +78,16 @@ struct DevicesView: View {
                 model.answerPairing(choice)
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if let name = model.listeningName {
+                HStack {
+                    Label(name, systemImage: "headphones")
+                    Spacer()
+                    Button("Stop listening") { model.stopListening() }
+                }
+                .padding().background(.regularMaterial)
+            }
+        }
         .sheet(isPresented: $model.adding) {
             AddDeviceSheet(model: model, host: host)
         }
@@ -153,6 +164,7 @@ struct DevicesGrid: View {
     var onFixPermissions: () -> Void
     var onAdd: () -> Void
 
+    @State private var sharedPeer: DropDevice?
     @State private var managingDevice: TrustedDevice?
     @State private var renamingDevice: TrustedDevice?
     @State private var pendingRemove: TrustedDevice?
@@ -220,6 +232,9 @@ struct DevicesGrid: View {
             Button(L("stored.ok", "OK"), role: .cancel) {}
         } message: {
             Text(showing.failure?.detail ?? "")
+        }
+        .sheet(item: $sharedPeer) { peer in
+            if let center = MacDrop.center { SharedItems(center: center, device: peer) }
         }
         .sheet(item: $managingDevice) { device in
             DeviceManageSheet(
@@ -404,6 +419,13 @@ struct DevicesGrid: View {
             Button(card.isKnown ? L("card.menu_open", "Open") : L("card.menu_add", "Add")) {
                 model.activate(card)
             }
+        }
+        if card.isMine && card.isNearby && !card.isFilesOnly && !card.opensThisMacOnly && !card.isLoginWindow {
+            Button("Listen here") { model.listen(card) }.disabled(model.openCardID != nil)
+        }
+        if let center = MacDrop.center, let device = MacDrop.device(for: card) {
+            if card.isMine { Button("sharebox.shared") { sharedPeer = device } }
+            DeviceActions(center: center, device: device)
         }
         if card.stored?.canWake == true && !card.isNearby && card.phase != .waking {
             Button(L("card.menu_wake", "Wake")) { model.wake(card) }
@@ -592,6 +614,7 @@ extension DeviceCard {
 
 /// One device: picture area, name and one status line. Click opens it.
 struct DeviceCardView: View {
+    @State private var spokenBattery = ""
     let card: DeviceCard
     var compact = false
     /// The last still picture of this device's screen, for the person's own devices.
@@ -645,7 +668,7 @@ struct DeviceCardView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityAction { onOpen() }
         .accessibilityLabel(card.displayName)
-        .accessibilityValue(statusText)
+        .accessibilityValue(statusText + spokenBattery)
         .accessibilityHint(card.isKnown
                            ? L("card.hint_open", "Opens this device in a window")
                            : L("card.hint_add", "Adds this device after you compare a code"))
@@ -687,7 +710,12 @@ struct DeviceCardView: View {
                 thumbnail.frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 12))
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(card.displayName).font(.headline).lineLimit(2)
+                HStack {
+                    Text(card.displayName).font(.headline).lineLimit(2)
+                    if card.isMine, let key = card.stored?.publicKey, let center = MacDrop.center {
+                        DeviceBattery(center: center, key: key, spoken: $spokenBattery).id(key)
+                    }
+                }
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Circle().fill(statusDotColor).frame(width: 7, height: 7)
                     Text(statusText).font(.callout).foregroundStyle(statusColor).lineLimit(2)
@@ -837,6 +865,15 @@ struct ThisMacView: View {
                 .tint(.oynaAccent)
             }
             if let center = MacDrop.center { ReceivingRow(center: center) }
+            // Controlled-LAN prototype. Never launch an origin supplied by a peer.
+            if let value = ProcessInfo.processInfo.environment["OYNA_WATCH_HOST_PORT"],
+               let port = UInt16(value), port >= 1024,
+               let controls = URL(string: "http://127.0.0.1:\(port)/") {
+                Link(destination: controls) {
+                    Label(L("watch.browser", "Watch in a browser"), systemImage: "safari")
+                }
+            }
+            Toggle(L("quick.marks", "Show marks from controllers"), isOn: $host.showMarks)
             if !host.screenRecordingGranted || !host.accessibilityGranted {
                 Section(L("this_mac.permissions", "Needed to share")) {
                     if !host.screenRecordingGranted {

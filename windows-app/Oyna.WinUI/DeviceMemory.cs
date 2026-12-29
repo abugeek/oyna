@@ -28,6 +28,26 @@ internal sealed class DeviceMemory
 
     internal IReadOnlyList<RememberedDevice> Devices => _stored.Devices;
 
+    internal bool MarksEnabled
+    {
+        get => _stored.MarksEnabled;
+        set { _stored.MarksEnabled = value; Save(); }
+    }
+
+    internal bool DropEnabled
+    {
+        get => _stored.DropEnabled;
+        set { _stored.DropEnabled = value; Save(); }
+    }
+
+    internal string DropFolder
+    {
+        get => string.IsNullOrWhiteSpace(_stored.DropFolder)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Oyna")
+            : _stored.DropFolder;
+        set { _stored.DropFolder = value; Save(); }
+    }
+
     internal bool ShowDetails
     {
         get => _stored.ShowDetails;
@@ -199,6 +219,10 @@ internal sealed class DeviceMemory
     {
         [JsonPropertyName("devices")]
         public List<RememberedDevice> Devices { get; set; } = [];
+
+        public bool MarksEnabled { get; set; } = true;
+        public bool DropEnabled { get; set; } = true;
+        public string? DropFolder { get; set; }
 
         [JsonPropertyName("showDetails")]
         public bool ShowDetails { get; set; }

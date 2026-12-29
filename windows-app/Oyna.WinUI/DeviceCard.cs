@@ -51,6 +51,8 @@ public sealed class DeviceCard
     public bool IsLoginScreen => Role == "loginwindow";
 
     /// <summary>One line under the name, in the §3 words.</summary>
+    public bool TakesDrop { get; set; }
+    public string Battery { get; set; } = string.Empty;
     public string StatusLine
     {
         get
@@ -63,9 +65,10 @@ public sealed class DeviceCard
             {
                 return Strings.Get("card.new_nearby");
             }
-            var state = !IsNearby
+            var state = TakesDrop && !IsNearby ? Strings.Get("drop.ready") : !IsNearby
                 ? Strings.Get("card.not_seen")
                 : IsLoginScreen ? Strings.Get("card.login_screen") : Strings.Get("card.ready");
+            if (Battery.Length > 0) return $"{Battery} · {state}";
             var lastUsed = LastUsedText(LastUsedUnix, DateTimeOffset.UtcNow);
             return lastUsed.Length == 0 ? state : $"{state} · {lastUsed}";
         }
@@ -175,6 +178,7 @@ public sealed class DeviceCard
         : Strings.Get("card.adds_hint");
 
     internal bool SameAs(DeviceCard other) =>
+        Battery == other.Battery && TakesDrop == other.TakesDrop &&
         Name == other.Name && CanonicalName == other.CanonicalName &&
         PublicKeyHex == other.PublicKeyHex && Kind == other.Kind &&
         Host == other.Host && Port == other.Port &&

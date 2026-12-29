@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "docs/design/drop-prototype.html"
+        ],
+        "createdAt": "2026-12-22T22:52:27.348Z",
+        "reason": "Claude decided: false positive on .to segmented control; its buttons are 44px tall with 12-15px side padding and the selected one fills the track by design"
+      }
+    ]
+  }
+}

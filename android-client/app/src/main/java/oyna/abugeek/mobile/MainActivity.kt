@@ -103,6 +103,23 @@ class MainActivity : ComponentActivity() {
             showControls(false)
         }
     }
+    private var ink: InkView? = null
+    private var lastMark = 0L
+    private fun toggleDrawing() {
+        ink?.let {
+            it.clear()
+            videoContainer.removeView(it)
+            ink = null
+            client?.drawMark(35, 0)
+            bumpControlsAutoHide()
+            return
+        }
+        releasePointerCapture("drawing")
+        hideKeyboard()
+        ink = InkView(this).also { videoContainer.addView(it, FrameLayout.LayoutParams(-1, -1)) }
+        showControls(true)
+    }
+
     private lateinit var videoContainer: FrameLayout
     private lateinit var surfaceView: View
     private var linkColor by mutableIntStateOf(0xFFFF9F0A.toInt())
@@ -671,7 +688,7 @@ class MainActivity : ComponentActivity() {
         // The bar may have hidden while the mode list was open.
         if (trackpadShowing()) controlsVisible = true
         root.removeCallbacks(autoHideControls)
-        if (controlsVisible &&
+        if (controlsVisible && ink == null &&
             getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled != true &&
             !editingPad &&
             !menuOpen &&
@@ -839,6 +856,9 @@ class MainActivity : ComponentActivity() {
         if (stream?.filesLimits?.value != null && !files.isBusy) {
             add(R.string.files_send) { pickFiles.launch(arrayOf("*/*")) }
         }
+        add(if (ink == null) R.string.quick_draw else R.string.quick_done) { toggleDrawing() }
+        add(R.string.quick_still) { markPicture(surfaceView) }
+        add(R.string.picture_text) { readPicture(surfaceView, ::rememberSynced) }
         if (features?.clipboard == true && !watchOnly) add(R.string.clipboard_title) { showClipboard() }
         if (features != null && features.displays.size > 1 && !watchOnly) {
             add(R.string.more_display, features.displays.size.toString()) { showDisplays() }
@@ -1520,6 +1540,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopSession() {
+        if (ink != null) toggleDrawing()
         sessionStarted = false
         vsyncAligner?.stop()
         vsyncAligner = null
@@ -1736,6 +1757,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestPointerCapture() {
+        if (ink != null) return
         if (!pointerCapture.request()) return
         // The window answers through the listener below; a refusal arrives as a
         // release with no capture in between.
@@ -2479,6 +2501,20 @@ class MainActivity : ComponentActivity() {
         }
 
     private fun handleTouch(view: View, event: MotionEvent): Boolean {
+        ink?.let { drawing ->
+            val begin = event.actionMasked == MotionEvent.ACTION_DOWN
+            if (begin || event.actionMasked == MotionEvent.ACTION_MOVE) {
+                drawing.mark(begin, event.x, event.y)
+                if (!watchOnly && !intent.getBooleanExtra("oneOff", false) && (begin || event.eventTime - lastMark >= 10)) {
+                    lastMark = event.eventTime
+                    val (x, y) = mapTouch(view, event.x, event.y)
+                    val nx = x.toLong() * 65535 / max(1, inputWidth)
+                    val ny = y.toLong() * 65535 / max(1, inputHeight)
+                    client?.drawMark(if (begin) 33 else 34, (nx.toInt() shl 16) or ny.toInt())
+                }
+            }
+            return true
+        }
         val active = client ?: return true
         if (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
             return handleMouseTouch(active, event)
@@ -2901,6 +2937,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (ink != null) return true
         val active = client
         if (active != null && event.source and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE) {
             if (handleMouse(active, event)) {

@@ -59,6 +59,7 @@ class ConnectActivity : ComponentActivity() {
         super.attachBaseContext(AppLanguage.wrap(newBase))
     }
 
+    private val sharedItems = SharedItems(this)
     private val scanQrLauncher = registerForActivityResult(ScanContract()) { result ->
         val raw = result.contents?.trim() ?: return@registerForActivityResult
         if (raw.startsWith("oyna://")) {
@@ -110,8 +111,73 @@ class ConnectActivity : ComponentActivity() {
     val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         thisDevice.onPermissionsResult(result.values.all { it })
     }
+    val appCaptureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        thisDevice.onCaptureResult(result.resultCode, result.data, systemSelection = true)
+    }
     val captureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         thisDevice.onCaptureResult(result.resultCode, result.data)
+    }
+
+    private var cameraTarget: DropDevice? = null
+    private var cameraFile: java.io.File? = null
+    private var cameraDeadline = 0L
+    private val takePhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        PhoneDrop.picking = false
+        val target = cameraTarget
+        val file = cameraFile
+        if (!ok || file == null || target == null || android.os.SystemClock.elapsedRealtime() > cameraDeadline) {
+            clearCamera()
+            return@registerForActivityResult
+        }
+        lifecycleScope.launch {
+            val image = withContext(Dispatchers.IO) { runCatching { DropPicture.load(file, 1000) }.getOrNull() }
+            if (image == null || isFinishing) { clearCamera(); return@launch }
+            android.app.AlertDialog.Builder(this@ConnectActivity)
+                .setTitle(getString(R.string.quick_send, target.name))
+                .setView(android.widget.ImageView(this@ConnectActivity).apply { setImageBitmap(image); adjustViewBounds = true })
+                .setNegativeButton(android.R.string.cancel) { _, _ -> clearCamera() }
+                .setOnCancelListener { clearCamera() }
+                .setNeutralButton(R.string.quick_again) { _, _ -> launchCamera() }
+                .setPositiveButton(R.string.quick_accept) { _, _ ->
+                    if (target in PhoneDrop.nearby && android.os.SystemClock.elapsedRealtime() < cameraDeadline) {
+                        PhoneDrop.send(cameraUri(file), target)
+                        cameraFile = null
+                    }
+                    clearCamera()
+                }.show()
+        }
+    }
+    private val allowPhoto = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) launchCamera() else clearCamera()
+    }
+
+    private fun clearCamera() {
+        cameraTarget = null
+        cameraFile?.delete()
+        cameraFile = null
+        PhoneDrop.picking = false
+    }
+
+    private fun cameraUri(file: java.io.File) = androidx.core.content.FileProvider.getUriForFile(this, packageName + ".camera", file)
+
+    private fun launchCamera() {
+        if (cameraTarget == null || android.os.SystemClock.elapsedRealtime() >= cameraDeadline) { clearCamera(); return }
+        runCatching {
+            cameraFile?.delete()
+            val folder = java.io.File(cacheDir, "requested-photo").apply { mkdirs() }
+            val file = java.io.File.createTempFile("photo-", ".jpg", folder)
+            cameraFile = file
+            PhoneDrop.picking = true
+            takePhoto.launch(cameraUri(file))
+        }.onFailure { clearCamera(); Toast.makeText(this, R.string.quick_no, Toast.LENGTH_SHORT).show() }
+    }
+
+    internal fun requestPhoto(target: DropDevice): Boolean {
+        if (cameraTarget != null) return false
+        cameraTarget = target
+        cameraDeadline = android.os.SystemClock.elapsedRealtime() + 120_000
+        allowPhoto.launch(android.Manifest.permission.CAMERA)
+        return true
     }
 
     private var dropTarget: DropDevice? = null
@@ -551,6 +617,10 @@ class ConnectActivity : ComponentActivity() {
                     handheld = card.isHandheld,
                     busy = openingId == card.id || wakingId == card.id,
                     online = card.nearby != null || card.filesOnly,
+                    batteryKey = card.device?.takeIf { card.isMine }?.publicKey?.toList(),
+                    shared = card.isMine && card.drop != null,
+                    quick = card.isMine && card.drop != null && card.device?.platform in
+                        listOf(Platform.WINDOWS, Platform.MAC_OS, Platform.ANDROID),
                     takesFiles = card.drop != null,
                     takesScreen = card.screen != null,
                     filesOnly = card.filesOnly,
@@ -642,6 +712,14 @@ class ConnectActivity : ComponentActivity() {
                 content.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 open(card)
             }
+            DeviceAction.Shared -> card.drop?.let { sharedItems.show(it) }
+            DeviceAction.Quick -> card.drop?.let { QuickActions.choose(this, it, card.device?.platform) }
+            DeviceAction.Listen -> {
+                if (!card.isMine) return
+                startForegroundService(Intent(this, ListenService::class.java)
+                    .putExtra("host", card.host ?: return).putExtra("port", card.port)
+                    .putExtra("key", card.device?.publicKey ?: return).putExtra("name", card.name))
+            }
             DeviceAction.Wake -> wake(card)
             DeviceAction.SendFiles -> card.drop?.let(::pickPhoto) ?: launchSession(card, "sendFiles")
             DeviceAction.ShowHere -> card.screen?.let(thisDevice::showOn)
@@ -730,6 +808,7 @@ class ConnectActivity : ComponentActivity() {
 
     /** [purpose] is a yes/no extra of [MainActivity]: "oneOff" to help someone once, "sendFiles" to pick files first. */
     private fun launchSession(card: Card, purpose: String? = null) {
+        if (ListenService.source.value != null) stopService(Intent(this, ListenService::class.java))
         val host = card.host ?: return
         val serviceName = card.nearby?.serviceName ?: card.remembered?.serviceName
         openingId = card.id

@@ -1,0 +1,34 @@
+name: OynaStoreBuildProbe
+options:
+  deploymentTarget:
+    macOS: '27.2'
+packages:
+  OynaStreamCore:
+    path: ../apple-client-core
+settings:
+  base:
+    MACOSX_DEPLOYMENT_TARGET: '27.2'
+    SWIFT_VERSION: '6.0'
+    CODE_SIGNING_ALLOWED: NO
+    GENERATE_INFOPLIST_FILE: YES
+    PRODUCT_BUNDLE_IDENTIFIER: oyna.abugeek.store-build-probe
+    MARKETING_VERSION: '1.0'
+    CURRENT_PROJECT_VERSION: '1'
+targets:
+  OynaStoreBuildProbe:
+    type: application
+    platform: macOS
+    sources: [Sources]
+    dependencies:
+      - package: OynaStreamCore
+        product: OynaRender
+    settings:
+      base:
+        PRODUCT_NAME: OynaStoreBuildProbe
+        ENABLE_APP_SANDBOX: YES
+        ENABLE_HARDENED_RUNTIME: YES
+schemes:
+  OynaStoreBuildProbe:
+    build:
+      targets:
+        OynaStoreBuildProbe: all

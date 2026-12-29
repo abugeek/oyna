@@ -29,7 +29,49 @@ class RemoteInputService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = Unit
 
+    private val overlayHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var overlay: InkView? = null
+    private var owner: Any? = null
+
+    fun mark(session: Any, kind: Int, value: Int) {
+        val sent = android.os.SystemClock.elapsedRealtime()
+        overlayHandler.post {
+            if (instance !== this || android.os.SystemClock.elapsedRealtime() - sent > 500) return@post
+            if (kind == 35) {
+                if (owner === session) removeOverlay()
+                return@post
+            }
+            if (kind != 33 && owner !== session) return@post
+            val wm = getSystemService(WindowManager::class.java)
+            val bounds = wm.maximumWindowMetrics.bounds
+            val layer = overlay ?: InkView(this).also { view ->
+                val p = WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, android.graphics.PixelFormat.TRANSLUCENT)
+                p.setFitInsetsTypes(0)
+                p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                if (runCatching { wm.addView(view, p) }.isFailure) return@post
+                view.expired = { removeOverlay() }
+                overlay = view
+            }
+            owner = session
+            layer.mark(kind == 33, (value ushr 16) / 65535f * bounds.width(), (value and 65535) / 65535f * bounds.height())
+        }
+    }
+
+    private fun removeOverlay() {
+        overlay?.let { view ->
+            view.expired = null
+            view.clear()
+            runCatching { getSystemService(WindowManager::class.java).removeViewImmediate(view) }
+        }
+        overlay = null
+        owner = null
+    }
+
     override fun onDestroy() {
+        overlayHandler.removeCallbacksAndMessages(null)
+        removeOverlay()
         if (instance === this) instance = null
         super.onDestroy()
     }

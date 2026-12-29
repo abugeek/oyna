@@ -114,6 +114,14 @@ pub enum PacketType {
     DropShow = 49,
     /// Drop receiver: the person's answer to `dropShow` (type 50).
     DropShowReply = 50,
+    /// First packet on a trusted connection. Version 1 requests Opus only.
+    Listen = 51,
+    /// Personal device battery reply.
+    Battery = 52,
+    /// Personal device request, challenge and reply.
+    DeviceAction = 53,
+    /// Read a locally published personal share.
+    SharedItem = 54,
 }
 
 impl PacketType {
@@ -176,6 +184,10 @@ impl PacketType {
             Self::DropPreview => "dropPreview",
             Self::DropShow => "dropShow",
             Self::DropShowReply => "dropShowReply",
+            Self::Listen => "listen",
+            Self::Battery => "battery",
+            Self::DeviceAction => "deviceAction",
+            Self::SharedItem => "sharedItem",
         }
     }
 
@@ -232,6 +244,10 @@ impl PacketType {
             48 => Some(Self::DropPreview),
             49 => Some(Self::DropShow),
             50 => Some(Self::DropShowReply),
+            51 => Some(Self::Listen),
+            52 => Some(Self::Battery),
+            53 => Some(Self::DeviceAction),
+            54 => Some(Self::SharedItem),
             _ => None,
         }
     }
@@ -323,6 +339,14 @@ pub const TYPE_DROP_PREVIEW: u8 = PacketType::DropPreview.wire_id();
 pub const TYPE_DROP_SHOW: u8 = PacketType::DropShow.wire_id();
 /// Drop receiver: the person's answer to `dropShow` (Task 29).
 pub const TYPE_DROP_SHOW_REPLY: u8 = PacketType::DropShowReply.wire_id();
+/// Personal device battery reply.
+pub const TYPE_BATTERY: u8 = PacketType::Battery.wire_id();
+/// Read-only personal share.
+pub const TYPE_SHARED_ITEM: u8 = PacketType::SharedItem.wire_id();
+/// Challenged personal-device action.
+pub const TYPE_DEVICE_ACTION: u8 = PacketType::DeviceAction.wire_id();
+/// Request and acceptance both carry exactly the byte 1. Only audio follows.
+pub const TYPE_LISTEN: u8 = PacketType::Listen.wire_id();
 
 /// Decoded OYN1 header.
 ///
@@ -784,6 +808,10 @@ mod tests {
             (TYPE_DROP_PREVIEW, PacketType::DropPreview),
             (TYPE_DROP_SHOW, PacketType::DropShow),
             (TYPE_DROP_SHOW_REPLY, PacketType::DropShowReply),
+            (TYPE_LISTEN, PacketType::Listen),
+            (TYPE_BATTERY, PacketType::Battery),
+            (TYPE_DEVICE_ACTION, PacketType::DeviceAction),
+            (TYPE_SHARED_ITEM, PacketType::SharedItem),
         ];
         for (value, kind) in constants {
             assert_eq!(value, kind.wire_id(), "{kind:?}");

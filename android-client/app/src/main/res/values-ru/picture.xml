@@ -1,0 +1,11 @@
+<resources>
+    <string name="picture_text">Скопировать текст с изображения</string>
+    <string name="picture_reading">Распознавание…</string>
+    <string name="picture_error">Не удалось прочитать изображение.</string>
+    <string name="picture_empty">Текст не найден.</string>
+    <string name="listen_here">Слушать здесь</string>
+    <string name="stop_listening">Перестать слушать</string>
+    <string name="listening">Прослушивание…</string>
+    <string name="listen_error">Аудио недоступно.</string>
+    <string name="device_low_power">Низкий заряд устройства %1$s</string>
+</resources>

@@ -1364,4 +1364,220 @@
   <data name="devices.remove_named" xml:space="preserve">
     <value>Удалить {0}</value>
   </data>
+  <data name="session.picture_text" xml:space="preserve"><value>Скопировать текст с изображения</value></data>
+  <data name="session.picture_reading" xml:space="preserve"><value>Распознавание…</value></data>
+  <data name="session.picture_error" xml:space="preserve"><value>Не удалось прочитать изображение.</value></data>
+  <data name="session.picture_empty" xml:space="preserve"><value>Текст не найден.</value></data>
+  <data name="session.listen_here" xml:space="preserve"><value>Слушать здесь</value></data>
+  <data name="session.stop_listening" xml:space="preserve"><value>Перестать слушать</value></data>
+  <data name="session.listening" xml:space="preserve"><value>Прослушивание…</value></data>
+  <data name="session.listen_error" xml:space="preserve"><value>Аудио недоступно.</value></data>
+  <data name="session.picture_install" xml:space="preserve"><value>Установите Tesseract OCR в Program Files хотя бы с одним языковым пакетом.</value></data>
+  <data name="drop.ready" xml:space="preserve">
+    <value>Готово к Drop</value>
+  </data>
+  <data name="drop.send" xml:space="preserve">
+    <value>Отправить через Drop…</value>
+  </data>
+  <data name="drop.receive" xml:space="preserve">
+    <value>Принимать через Drop от моих и сохранённых устройств</value>
+  </data>
+  <data name="drop.choose" xml:space="preserve">
+    <value>Выбрать папку Drop…</value>
+  </data>
+  <data name="drop.unavailable" xml:space="preserve">
+    <value>Drop недоступен. Проверьте сеть и настройки приёма.</value>
+  </data>
+  <data name="drop.offer" xml:space="preserve">
+    <value>Принять файлы от {0}?</value>
+  </data>
+  <data name="drop.accept" xml:space="preserve">
+    <value>Принять</value>
+  </data>
+  <data name="drop.risk" xml:space="preserve">
+    <value>Некоторые файлы могут запускать программы. Принимайте только проверенные файлы.</value>
+  </data>
+  <data name="drop.saved" xml:space="preserve">
+    <value>Сохранено в {0}</value>
+  </data>
+  <data name="drop.sent" xml:space="preserve">
+    <value>Файлы отправлены</value>
+  </data>
+  <data name="drop.failed" xml:space="preserve">
+    <value>Передача остановлена. Проверьте, принимает ли устройство файлы.</value>
+  </data>
+  <data name="drop.low" xml:space="preserve">
+    <value>Низкий заряд устройства {0}</value>
+  </data>
+  <data name="quick.quick" xml:space="preserve">
+    <value>Быстрые действия</value>
+  </data>
+  <data name="quick.a1" xml:space="preserve">
+    <value>Заблокировать экран</value>
+  </data>
+  <data name="quick.a2" xml:space="preserve">
+    <value>Выключить звук</value>
+  </data>
+  <data name="quick.a3" xml:space="preserve">
+    <value>Включить звук</value>
+  </data>
+  <data name="quick.a4" xml:space="preserve">
+    <value>Громкость 25%</value>
+  </data>
+  <data name="quick.a5" xml:space="preserve">
+    <value>Громкость 50%</value>
+  </data>
+  <data name="quick.a6" xml:space="preserve">
+    <value>Громкость 75%</value>
+  </data>
+  <data name="quick.a7" xml:space="preserve">
+    <value>Продолжить воспроизведение</value>
+  </data>
+  <data name="quick.a8" xml:space="preserve">
+    <value>Приостановить</value>
+  </data>
+  <data name="quick.a9" xml:space="preserve">
+    <value>Перевести в спящий режим</value>
+  </data>
+  <data name="quick.a10" xml:space="preserve">
+    <value>Перезагрузить устройство</value>
+  </data>
+  <data name="quick.a11" xml:space="preserve">
+    <value>Выключить устройство</value>
+  </data>
+  <data name="quick.a12" xml:space="preserve">
+    <value>Запросить фото</value>
+  </data>
+  <data name="quick.from" xml:space="preserve">
+    <value>Запрос от {0}</value>
+  </data>
+  <data name="quick.target" xml:space="preserve">
+    <value>Отправить запрос на {0}?</value>
+  </data>
+  <data name="quick.risk" xml:space="preserve">
+    <value>Сначала сохраните свою работу.</value>
+  </data>
+  <data name="quick.accept" xml:space="preserve">
+    <value>Разрешить один раз</value>
+  </data>
+  <data name="quick.request" xml:space="preserve">
+    <value>Отправить запрос</value>
+  </data>
+  <data name="quick.ok" xml:space="preserve">
+    <value>Запрос принят</value>
+  </data>
+  <data name="quick.no" xml:space="preserve">
+    <value>Запрос отклонён или недоступен</value>
+  </data>
+  <data name="quick.camera" xml:space="preserve">
+    <value>Сделать фото для {0}</value>
+  </data>
+  <data name="quick.send" xml:space="preserve">
+    <value>Отправить фото на {0}</value>
+  </data>
+  <data name="quick.again" xml:space="preserve">
+    <value>Переснять</value>
+  </data>
+  <data name="quick.draw" xml:space="preserve">
+    <value>Указать и нарисовать</value>
+  </data>
+  <data name="quick.done" xml:space="preserve">
+    <value>Завершить рисование</value>
+  </data>
+  <data name="quick.marks" xml:space="preserve">
+    <value>Показывать пометки управляющих</value>
+  </data>
+  <data name="quick.cancel" xml:space="preserve">
+    <value>Отмена</value>
+  </data>
+  <data name="quick.still" xml:space="preserve">
+    <value>Рисовать на снимке</value>
+  </data>
+  <data name="quick.share" xml:space="preserve">
+    <value>Поделиться</value>
+  </data>
+  <data name="quick.clear" xml:space="preserve">
+    <value>Очистить</value>
+  </data>
+  <data name="quick.save" xml:space="preserve">
+    <value>Сохранить PNG</value>
+  </data>
+  <data name="sharebox.shared" xml:space="preserve">
+    <value>Общие файлы и окна</value>
+  </data>
+  <data name="sharebox.add" xml:space="preserve">
+    <value>Поделиться файлами…</value>
+  </data>
+  <data name="sharebox.stop" xml:space="preserve">
+    <value>Остановить передачу</value>
+  </data>
+  <data name="sharebox.empty" xml:space="preserve">
+    <value>Нет общих файлов</value>
+  </data>
+  <data name="sharebox.offline" xml:space="preserve">
+    <value>Устройство недоступно</value>
+  </data>
+  <data name="sharebox.view" xml:space="preserve">
+    <value>Смотреть окно</value>
+  </data>
+  <data name="sharebox.hide" xml:space="preserve">
+    <value>Скрыть окно</value>
+  </data>
+  <data name="sharebox.choose" xml:space="preserve">
+    <value>Показать одно окно</value>
+  </data>
+  <data name="sharebox.change" xml:space="preserve">
+    <value>Сообщить об изменении области</value>
+  </data>
+  <data name="sharebox.idle" xml:space="preserve">
+    <value>Сообщить, когда изменения прекратятся</value>
+  </data>
+  <data name="sharebox.changed" xml:space="preserve">
+    <value>Область изменилась.</value>
+  </data>
+  <data name="sharebox.still" xml:space="preserve">
+    <value>Изменения в области прекратились.</value>
+  </data>
+  <data name="sharebox.active" xml:space="preserve">
+    <value>Открыт доступ для этого устройства</value>
+  </data>
+  <data name="sharebox.limit" xml:space="preserve">
+    <value>До 8 МиБ на файл, всего 16 МиБ. Доступ открыт до 15 минут, пока открыто окно.</value>
+  </data>
+  <data name="sharebox.error" xml:space="preserve">
+    <value>Не удалось выполнить действие. Проверьте разрешения и ограничения.</value>
+  </data>
+  <data name="sharebox.android" xml:space="preserve">
+    <value>Выберите одно приложение в системном меню (только просмотр)</value>
+  </data>
+  <data name="sharebox.close" xml:space="preserve">
+    <value>Готово</value>
+  </data>
+  <data name="sharebox.window" xml:space="preserve">
+    <value>Окно</value>
+  </data>
+  <data name="sharebox.all" xml:space="preserve">
+    <value>Всё окно</value>
+  </data>
+  <data name="sharebox.center" xml:space="preserve">
+    <value>Середина</value>
+  </data>
+  <data name="sharebox.top" xml:space="preserve">
+    <value>Верхняя треть</value>
+  </data>
+  <data name="sharebox.bottom" xml:space="preserve">
+    <value>Нижняя треть</value>
+  </data>
+  <data name="sharebox.watch" xml:space="preserve">
+    <value>Локальное наблюдение</value>
+  </data>
+  <data name="sharebox.folder" xml:space="preserve">
+    <value>Поделиться содержимым папки…</value>
+  </data>
+  <data name="sharebox.folderHint" xml:space="preserve">
+    <value>Только видимые файлы верхнего уровня. До 32 файлов.</value>
+  </data>
+  <data name="watch.browser" xml:space="preserve">
+    <value>Смотреть в браузере</value>
+  </data>
 </root>

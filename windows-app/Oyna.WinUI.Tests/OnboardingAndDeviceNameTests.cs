@@ -4,6 +4,18 @@ namespace Oyna.WinUI.Tests;
 
 public sealed class OnboardingAndDeviceNameTests
 {
+    [Theory]
+    [InlineData(1, 255, 255, 255)]
+    [InlineData(1, 128, 255, 0x1ff)]
+    [InlineData(0, 1, 33, 0x221)]
+    [InlineData(1, 8, 50, 0x332)]
+    [InlineData(1, 1, 100, 0x464)]
+    [InlineData(1, 1, 85, 0x555)]
+    public void Battery_keeps_unknown_absent_and_plugged_distinct(byte ac, byte flags, byte level, int expected)
+    {
+        Assert.Equal(expected, (int)DeviceNameHelper.Battery(ac, flags, level));
+    }
+
     [Fact]
     public void Friendly_guess_uses_first_name_and_chassis_never_raw_desktop_id()
     {

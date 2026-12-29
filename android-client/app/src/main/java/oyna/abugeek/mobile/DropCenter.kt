@@ -86,6 +86,61 @@ internal object PhoneDrop : Application.ActivityLifecycleCallbacks {
     private var radio: DropRadio? = null
     private var noticing: Job? = null
     private var receiver: DropReceiver? = null
+    private var powerUpdates: Job? = null
+    private val lowPower = mutableSetOf<List<Byte>>()
+    private val readings = mutableMapOf<List<Byte>, Pair<Long, Int>>()
+
+    fun previousBattery(key: List<Byte>): Pair<Int, Long>? {
+        val (whenRead, reading) = readings[key] ?: return null
+        val minutes = (android.os.SystemClock.elapsedRealtime() - whenRead) / 60_000
+        return if (minutes < 1440 && (reading and 255) <= 100) reading to minutes else null
+    }
+
+    fun publish(target: DropDevice, mode: Int, name: String = "", data: ByteArray = byteArrayOf()): Boolean =
+        runCatching { receiver?.publishShared(target.key.toByteArray(), mode.toUByte(), name, data) != null }.getOrDefault(false)
+
+    suspend fun shared(target: DropDevice, item: String): ByteArray? {
+        val source = nearby.firstOrNull { it.key == target.key } ?: return null
+        val current = core ?: return null
+        return withContext(Dispatchers.IO) {
+            runCatching { current.readShared(source.host, source.port.toUShort(), source.key.toByteArray(), item) }.getOrNull()
+        }
+    }
+
+    suspend fun battery(key: List<Byte>): Int? {
+        val device = ready.firstOrNull { it.mine && it.key == key } ?: return null
+        val core = core ?: return null
+        val now = android.os.SystemClock.elapsedRealtime()
+        readings[key]?.let { if (now - it.first < 60_000) return it.second }
+        val value = withContext(Dispatchers.IO) {
+            runCatching { core.readBattery(device.host, device.port.toUShort(), key.toByteArray()).toInt() }.getOrNull()
+        } ?: return null
+        if (device !in ready) return null
+        val last = readings[key]
+        val level = value and 255
+        if (last == null || now - last.first > 180_000 || level >= 25) lowPower.remove(key)
+        if (level <= 20 && lowPower.add(key) && last != null && now - last.first <= 180_000 &&
+            (last.second and 255) in 21..100 && (value shr 8) == 2) {
+            front?.let { Toast.makeText(it, it.getString(R.string.device_low_power, device.name), Toast.LENGTH_LONG).show() }
+        }
+        readings[key] = now to value
+        return value
+    }
+
+    private fun localBattery(): UShort {
+        val intent = app?.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ?: return 255u
+        if (!intent.getBooleanExtra("present", true)) return 0x1ffu
+        val level = intent.getIntExtra("level", -1)
+        val scale = intent.getIntExtra("scale", 0)
+        val percent = if (scale > 0 && level in 0..scale) (level * 100L / scale).toInt() else 255
+        val state = when (intent.getIntExtra("status", 0)) {
+            android.os.BatteryManager.BATTERY_STATUS_CHARGING -> 3
+            android.os.BatteryManager.BATTERY_STATUS_FULL -> 4
+            else -> if (intent.getIntExtra("plugged", 0) != 0) 5 else 2
+        }
+        return ((state shl 8) or percent).toUShort()
+    }
     private var running: Job? = null
     private var spots = emptyList<DropSpot>()
     private var resolving: Job? = null
@@ -187,6 +242,9 @@ internal object PhoneDrop : Application.ActivityLifecycleCallbacks {
         noticing?.cancel()
         noticing = null
         radio?.broadcast(null)
+        powerUpdates?.cancel()
+        readings.clear()
+        lowPower.clear()
         receiver?.stop()
         receiver = null
         leave()
@@ -223,6 +281,13 @@ internal object PhoneDrop : Application.ActivityLifecycleCallbacks {
 
     private fun advertise() {
         val receiver = receiver ?: return
+        powerUpdates?.cancel()
+        if (receives) powerUpdates = scope.launch {
+            while (true) {
+                receiver.setBattery(localBattery())
+                delay(60_000)
+            }
+        }
         receiver.setReceiving(if (receives) DropReceiving.KNOWN else DropReceiving.OFF)
         val tablet = (app?.resources?.configuration?.smallestScreenWidthDp ?: 0) >= 600
         val advertisement = receiver.advertisement(if (tablet) "Tablet" else "Phone")
@@ -260,6 +325,11 @@ internal object PhoneDrop : Application.ActivityLifecycleCallbacks {
             devices[key] = DropDevice(key, device.nickname?.takeIf { it.isNotBlank() } ?: device.name,
                 spot.host, spot.port, device.kind == DeviceKind.PERSONAL)
         }
+        val personal = withContext(Dispatchers.IO) {
+            runCatching { core.myDevices().map { it.publicKey.toList() }.toSet() }.getOrDefault(emptySet())
+        }
+        readings.keys.retainAll(personal)
+        lowPower.retainAll(devices.filterValues { it.mine }.keys)
         ready = devices.values.sortedBy { it.name.lowercase() }
         onNearby()
         if (outgoing?.connected == false) connect()
@@ -334,6 +404,16 @@ internal object PhoneDrop : Application.ActivityLifecycleCallbacks {
 
     /** The photo as the file it is, in its own format: Rust reads it from a path. */
     private fun keep(context: Context, photo: Uri): File {
+        if (photo.authority == context.packageName + ".camera") {
+            val input = File(context.cacheDir, "requested-photo").resolve(photo.lastPathSegment ?: throw IOException())
+            val folder = File(context.cacheDir, "drop").apply { mkdirs() }
+            val file = File.createTempFile("Oyna-", ".jpg", folder)
+            try {
+                val bitmap = DropPicture.load(input, 4096)
+                file.outputStream().use { if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it)) throw IOException() }
+                return file
+            } finally { input.delete() }
+        }
         val name = context.contentResolver.query(photo, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         }
@@ -554,9 +634,30 @@ internal object PhoneDrop : Application.ActivityLifecycleCallbacks {
 
     // MARK: Receiving
 
+    private var requesting = false
+
+    fun request(device: DropDevice, code: Int) {
+        val core = core ?: return
+        if (requesting || !device.mine || device !in nearby) return
+        requesting = true
+        scope.launch {
+            val accepted = withContext(Dispatchers.IO) {
+                runCatching { core.requestAction(device.host, device.port.toUShort(), device.key.toByteArray(), code.toUByte()) }.getOrDefault(false)
+            }
+            requesting = false
+            front?.let { Toast.makeText(it, if (accepted) R.string.quick_ok else R.string.quick_no, Toast.LENGTH_LONG).show() }
+        }
+    }
+
     private fun heard(id: ULong, event: DropEvent) {
         when (event) {
             // Also for one that came while something else was on the screen.
+            is DropEvent.Action -> {
+                val current = receiver ?: return
+                QuickActions.receive(front, event.code.toInt(), event.peer.name,
+                    nearby.firstOrNull { it.key == event.peer.publicKey.toList() },
+                    { receiver === current && current.claimAction(id) }, { current.answer(id, it) })
+            }
             is DropEvent.Saved -> saved(event.names, moment.takeIf { incoming == id })
             is DropEvent.Near -> if (show(id, event.peer)) {
                 event.grid?.let(DropPicture::fromGrid)?.let { moment?.show(it) }
@@ -754,6 +855,7 @@ internal object PhoneDrop : Application.ActivityLifecycleCallbacks {
         closing = null
         stopSeeking()
         disconnect()
+        outgoing?.file?.delete()
         outgoing = null
         incoming = null
         asksScreen = false

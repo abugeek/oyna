@@ -180,6 +180,10 @@ impl From<od::ReceiveEnd> for DropEnd {
 /// exactly one `Saved`, `Open` or `Ended`.
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum DropEvent {
+    Action {
+        peer: DropPeer,
+        code: u8,
+    },
     /// The sender started the gesture.
     Near {
         peer: DropPeer,
@@ -230,6 +234,10 @@ pub enum DropEvent {
 impl From<od::ReceiveEvent> for DropEvent {
     fn from(event: od::ReceiveEvent) -> Self {
         match event {
+            od::ReceiveEvent::Action { peer, code } => Self::Action {
+                peer: peer.into(),
+                code,
+            },
             od::ReceiveEvent::Near {
                 near: od::DropNear::Gone,
                 ..
@@ -360,6 +368,28 @@ impl DropReceiver {
     #[must_use]
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    pub fn publish_shared(
+        &self,
+        public_key: Vec<u8>,
+        mode: u8,
+        name: String,
+        data: Vec<u8>,
+    ) -> Result<u8, CoreError> {
+        self.service
+            .publish_shared(key32(&public_key)?, mode, &name, data)
+            .map_err(|error| CoreError::Session(error.to_string()))
+    }
+
+    #[must_use]
+    pub fn claim_action(&self, id: u64) -> bool {
+        self.service.claim_action(id)
+    }
+
+    /// Update the local state and percentage for personal devices.
+    pub fn set_battery(&self, value: u16) {
+        self.service.set_battery(value);
     }
 
     /// Starts as `Off`. Advertise again after a change.
@@ -563,6 +593,63 @@ impl Core {
 
 #[uniffi::export]
 impl Core {
+    /// One personal-device request. Run on a background worker.
+    ///
+    /// # Errors
+    /// A refusal, unsupported device or network failure.
+    pub fn read_shared(
+        &self,
+        host: String,
+        port: u16,
+        public_key: Vec<u8>,
+        item: String,
+    ) -> Result<Vec<u8>, CoreError> {
+        runtime()?
+            .block_on(od::read_shared(
+                &self.drop_device(),
+                (host.as_str(), port),
+                key32(&public_key)?,
+                &item,
+            ))
+            .map_err(|error| CoreError::Session(error.to_string()))
+    }
+
+    pub fn request_action(
+        &self,
+        host: String,
+        port: u16,
+        public_key: Vec<u8>,
+        code: u8,
+    ) -> Result<bool, CoreError> {
+        runtime()?
+            .block_on(od::request_action(
+                &self.drop_device(),
+                (host.as_str(), port),
+                key32(&public_key)?,
+                code,
+            ))
+            .map_err(|error| CoreError::Session(error.to_string()))
+    }
+
+    /// Synchronous call for a background worker.
+    ///
+    /// # Errors
+    /// Reports an unavailable or untrusted personal device.
+    pub fn read_battery(
+        &self,
+        host: String,
+        port: u16,
+        public_key: Vec<u8>,
+    ) -> Result<u16, CoreError> {
+        runtime()?
+            .block_on(od::battery(
+                &self.drop_device(),
+                (host.as_str(), port),
+                key32(&public_key)?,
+            ))
+            .map_err(|error| CoreError::Session(error.to_string()))
+    }
+
     /// Gets ready to receive into `folder`, which is created when missing. It
     /// is `Off` until [`DropReceiver::set_receiving`].
     ///

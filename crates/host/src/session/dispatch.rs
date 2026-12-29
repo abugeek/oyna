@@ -304,6 +304,20 @@ pub(super) async fn handle_packet(
             if let Some(event) = ControlEvent::parse(&payload) {
                 let now = Instant::now();
                 match event.command {
+                    33..=35
+                        if payload.len() == 5
+                            && trust.is_some()
+                            && !access.one_off()
+                            && access.allows(HostAction::PointerInput, now)
+                            && !paused.load(Ordering::Relaxed) =>
+                    {
+                        extras.stroke.point(
+                            viewer_id,
+                            display_streams.mark_display(),
+                            event.command,
+                            event.value,
+                        );
+                    }
                     CONTROL_REQUEST_CAPABILITIES
                         if access.allows(HostAction::ReadCapabilities, now) =>
                     {

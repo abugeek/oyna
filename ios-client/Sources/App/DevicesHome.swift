@@ -255,6 +255,7 @@ struct DevicesPage: View {
     @State private var renaming: DeviceCardModel?
     @State private var nickname = ""
     @State private var accessCard: DeviceCardModel?
+    @State private var sharedPeer: DropDevice?
     @State private var removing: DeviceCardModel?
     @State private var openingID: String?
     @State private var bloomID: String?
@@ -318,7 +319,14 @@ struct DevicesPage: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if session.isConnecting {
+            if let name = session.listeningName {
+                HStack {
+                    Label(name, systemImage: "headphones").lineLimit(1)
+                    Spacer()
+                    Button("Stop listening") { session.disconnect() }
+                }
+                .padding().background(.regularMaterial)
+            } else if session.isConnecting {
                 HStack(spacing: 12) {
                     ProgressView()
                     VStack(alignment: .leading, spacing: 2) {
@@ -349,6 +357,7 @@ struct DevicesPage: View {
         .sheet(isPresented: $adds) {
             AddDeviceSheet(session: session, nearby: nearbyCards, add: open)
         }
+        .sheet(item: $sharedPeer) { SharedItems(center: drop, device: $0) }
         .sheet(item: $accessCard) { card in
             NavigationStack {
                 if let key = card.device?.publicKey {
@@ -551,6 +560,16 @@ struct DevicesPage: View {
         if !card.isFilesOnly {
             Button(card.isKnown ? "Open" : "Add", systemImage: card.isKnown ? "play.rectangle" : "plus") { open(card) }
         }
+        if card.isMine, !card.isFilesOnly, !card.isLoginWindow, let key = card.device?.publicKey {
+            Button("Listen here", systemImage: "headphones") {
+                switch card.kind {
+                case .saved(let host, _): session.selectHost(host)
+                case .trustedNearby(let host): session.selectDiscovered(host)
+                default: return
+                }
+                session.listen(to: card.name, key: key)
+            }
+        }
         if card.canWake {
             Button("Wake", systemImage: "power") { wake(card) }
         }
@@ -568,6 +587,8 @@ struct DevicesPage: View {
     @ViewBuilder
     private func sendActions(_ card: DeviceCardModel) -> some View {
         if let ready = dropDevice(card) {
+            if drop.nearby.contains(ready) { Button("sharebox.shared") { sharedPeer = ready } }
+            DeviceActions(center: drop, device: ready)
             Button("Send files", systemImage: "square.and.arrow.up") { pickPhoto(for: ready) }
         } else if card.isNearby || card.canOpenDirectly {
             Button("Send files", systemImage: "square.and.arrow.up") {
@@ -810,6 +831,7 @@ private struct StaleDevicesBanner: View {
 
 /// A device: picture area with a glass label plate. Tap opens it.
 struct DeviceCardView: View {
+    @State private var spokenBattery = ""
     /// The device symbol grows with the person's text size, within reason.
     @ScaledMetric(relativeTo: .largeTitle) private var symbolSize: CGFloat = 40
     let card: DeviceCardModel
@@ -861,7 +883,12 @@ struct DeviceCardView: View {
                         .background(Color.oynaAccent.opacity(0.1), in: .rect(cornerRadius: 13))
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(card.name).font(.headline).lineLimit(2)
+                        HStack {
+                            Text(card.name).font(.headline).lineLimit(2)
+                            if card.isMine, let key = card.device?.publicKey {
+                                DeviceBattery(center: PhoneDrop.center, key: key, spoken: $spokenBattery).id(key)
+                            }
+                        }
                         HStack(spacing: 6) {
                             Circle().fill(statusDotColor).frame(width: 7, height: 7)
                             statusText.font(.subheadline).foregroundStyle(.secondary)
@@ -899,7 +926,7 @@ struct DeviceCardView: View {
         .buttonStyle(CardPressStyle(reduceMotion: reduceMotion))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(card.isKnown ? Text(card.name) : Text("\(card.name), Nearby"))
-        .accessibilityValue(statusText)
+        .accessibilityValue(Text("\(statusText)\(spokenBattery)"))
         .accessibilityHint(card.isKnown ? Text("Opens this device") : Text("Adds this device after you compare a code"))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier(card.isKnown ? "connectButton" : "nearbyDevice")

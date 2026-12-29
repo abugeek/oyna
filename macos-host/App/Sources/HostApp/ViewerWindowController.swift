@@ -1,6 +1,8 @@
 import AppKit
 import OynaHostFfi
 import OynaHostKit
+import OynaRender
+import OynaDrop
 import OynaStreamCore
 import SwiftUI
 
@@ -14,6 +16,8 @@ final class SessionChrome: ObservableObject {
     @Published var transientIsError = false
     /// The capsule is on screen.
     @Published var controlsVisible = true
+    @Published var drawing = false
+    @Published var readingPicture = false
     @Published var fullScreen = false
     /// Shown over the last frame: reconnecting, unreachable, ended.
     @Published var veil: String?
@@ -52,10 +56,12 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     /// The renderer attached to the video view. The bridge must push here,
     /// not to a second renderer with no window.
     var renderer: ViewerRenderer { video.renderer }
-    let audio = ViewerAudioPlayer()
+    let audio = ViewerAudioPlayer(diagnose: { log($0) })
     var onSendFiles: (() -> Void)?
     /// Called when the session window becomes or stops being the key window.
     var onKeyChange: ((Bool) -> Void)?
+    var onPictureCopy: ((Int) -> Void)?
+    private var picturePasteboardCount = 0
 
     private let window: NSWindow
     private let video: ViewerVideoView
@@ -69,6 +75,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     private var transientWork: DispatchWorkItem?
     private var reconnectWork: [DispatchWorkItem] = []
     private var monitors: [Any] = []
+    private var ink: NSHostingView<MarkCanvas>?
     private var boundSession: RemoteSession?
 
     init(deviceName: String, onClose: @escaping (ViewerWindowController) -> Void) {
@@ -92,6 +99,17 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
             onFullScreen: { [weak self] in self?.window.toggleFullScreen(nil) },
             onEnd: { [weak self] in self?.window.performClose(nil) },
             onDisplay: { [weak self] id in self?.selectDisplay(id) },
+            onPictureText: { [weak self] in
+                self?.picturePasteboardCount = NSPasteboard.general.changeCount
+                return self?.renderer.pictureForText()
+            },
+            onPictureClosed: { [weak self] in
+                guard let self else { return }
+                let count = NSPasteboard.general.changeCount
+                if count != self.picturePasteboardCount { self.onPictureCopy?(count) }
+                self.showControls()
+            },
+            onDraw: { [weak self] in self?.toggleDrawing() },
             onSound: { [weak self] in self?.setSound($0) },
             onClipboard: { [weak self] in self?.moveClipboard(send: $0) }
         )
@@ -176,7 +194,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         hideWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.chrome.transient == nil, self.chrome.veil == nil,
-                  self.chrome.quality == .sharp else { return }
+                  !self.chrome.drawing, !self.chrome.readingPicture, self.chrome.quality == .sharp else { return }
             withAnimation(OynaMotion.glide) { self.chrome.controlsVisible = false }
             // A hidden capsule must not keep the clicks at the top of the picture.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
@@ -197,6 +215,33 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         renderer.layout(in: video)
         window.makeFirstResponder(video)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func toggleDrawing() {
+        chrome.drawing.toggle()
+        video.releaseButtons()
+        if let ink {
+            ink.removeFromSuperview()
+            self.ink = nil
+            boundSession?.drawMark(kind: 35, point: 0)
+            return
+        }
+        let overlay = NSHostingView(rootView: MarkCanvas { [weak self] kind, location, size in
+            guard let self, let session = boundSession else { return }
+            if kind == 35 { session.drawMark(kind: kind, point: 0); return }
+            let w = max(1, video.inputWidth), h = max(1, video.inputHeight)
+            let scale = min(size.width / w, size.height / h)
+            let x = (location.x - (size.width - w * scale) / 2) / (w * scale)
+            let y = (location.y - (size.height - h * scale) / 2) / (h * scale)
+            guard (0...1).contains(x), (0...1).contains(y) else { return }
+            let packed = UInt32(x * 65535) << 16 | UInt32(y * 65535)
+            session.drawMark(kind: kind, point: packed)
+        })
+        overlay.frame = video.frame
+        overlay.autoresizingMask = [.width, .height]
+        window.contentView?.addSubview(overlay, positioned: .above, relativeTo: video)
+        ink = overlay
+        showControls(autoHide: false)
     }
 
     func bind(session: RemoteSession) {
@@ -389,11 +434,11 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     // MARK: - NSWindowDelegate
 
     func windowDidBecomeKey(_ notification: Notification) {
-        onKeyChange?(true)
+        if !chrome.readingPicture { onKeyChange?(true) }
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        onKeyChange?(false)
+        if !chrome.readingPicture { onKeyChange?(false) }
     }
 
     func windowDidResize(_ notification: Notification) {
@@ -446,6 +491,11 @@ struct SessionCapsule: View {
     let onFullScreen: () -> Void
     let onEnd: () -> Void
     var onDisplay: (UInt32) -> Void = { _ in }
+    var onPictureText: () -> CGImage? = { nil }
+    @State private var markingStill = false
+    @State private var frozenPicture: CGImage?
+    var onPictureClosed: () -> Void = {}
+    var onDraw: () -> Void = {}
     var onSound: (Bool) -> Void = { _ in }
     var onClipboard: (Bool) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -499,6 +549,17 @@ struct SessionCapsule: View {
                     .pickerStyle(.inline)
                 }
                 Divider()
+                Button(chrome.drawing ? L("quick.done", "Stop drawing") : L("quick.draw", "Point and draw"), action: onDraw)
+                Button("quick.still") {
+                    markingStill = true
+                    frozenPicture = onPictureText()
+                    chrome.readingPicture = true
+                }
+                Button("Copy text from picture") {
+                    markingStill = false
+                    frozenPicture = onPictureText()
+                    chrome.readingPicture = true
+                }
                 Toggle(L("session.sound", "Sound"), isOn: Binding(get: { chrome.sound }, set: onSound))
                 if DeveloperMode.showsDetails, !chrome.details.isEmpty {
                     Divider()
@@ -507,6 +568,14 @@ struct SessionCapsule: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .frame(width: 28, height: 28)
+            }
+            .sheet(isPresented: $chrome.readingPicture, onDismiss: { frozenPicture = nil; onPictureClosed() }) {
+                VStack {
+                    if markingStill { MarkedStill(image: frozenPicture) }
+                    else { PictureText(image: frozenPicture) }
+                    Button("Done") { chrome.readingPicture = false }.keyboardShortcut(.defaultAction)
+                }
+                .padding().frame(width: 580, height: 540)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -645,5 +714,93 @@ extension SessionCapsule {
             : display.name
         guard display.width > 0, display.height > 0 else { return name }
         return "\(name) (\(display.width)×\(display.height))"
+    }
+}
+
+/// Non-activating, click-through ink above the display the session is sharing.
+@MainActor
+final class HostMarks {
+    private var task: Task<Void, Never>?
+    private var panel: NSPanel?
+    private var layer: CAShapeLayer?
+    private var path = CGMutablePath()
+    private var count = 0
+    private var owner: UInt64?
+    private var last = ContinuousClock.now
+
+    func enable(_ on: Bool) {
+        enableMarks(on: on)
+        task?.cancel()
+        clear()
+        guard on else { return }
+        task = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.tick()
+                do { try await Task.sleep(for: .milliseconds(self?.panel == nil ? 80 : 24)) } catch { return }
+            }
+        }
+    }
+
+    private func clear() {
+        panel?.orderOut(nil)
+        panel = nil
+        layer = nil
+        owner = nil
+        path = CGMutablePath()
+        count = 0
+    }
+
+    private func tick() {
+        for _ in 0..<64 {
+            let event = takeMark()
+            guard event != 0 else { break }
+            let tag = event >> 40
+            let command = event >> 32 & 255
+            if command == 35 { if tag == owner { clear() }; continue }
+            let index = Int(tag & 255)
+            guard NSScreen.screens.indices.contains(index) else { continue }
+            let frame = NSScreen.screens[index].frame
+            if owner != tag || panel?.frame != frame {
+                guard command == 33 else { continue }
+                clear()
+                owner = tag
+                let overlay = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                overlay.isOpaque = false
+                overlay.backgroundColor = .clear
+                overlay.ignoresMouseEvents = true
+                overlay.hasShadow = false
+                overlay.level = .floating
+                overlay.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+                let line = CAShapeLayer()
+                line.frame = CGRect(origin: .zero, size: frame.size)
+                line.strokeColor = NSColor.systemOrange.cgColor
+                line.fillColor = nil
+                line.lineWidth = 5
+                line.lineCap = .round
+                line.lineJoin = .round
+                overlay.contentView?.wantsLayer = true
+                overlay.contentView?.layer?.addSublayer(line)
+                panel = overlay
+                layer = line
+                overlay.orderFrontRegardless()
+            }
+            if count >= 512 {
+                guard command == 33 else { continue }
+                path = CGMutablePath()
+                count = 0
+            }
+            let point = CGPoint(x: CGFloat(event >> 16 & 65535) * frame.width / 65535,
+                                y: (1 - CGFloat(event & 65535) / 65535) * frame.height)
+            if command == 33 { path.move(to: CGPoint(x: point.x - 0.2, y: point.y)) }
+            path.addLine(to: point)
+            count += 1
+            layer?.path = path
+            last = .now
+        }
+        if let panel {
+            let age = last.duration(to: .now)
+            if age > .milliseconds(2400) { clear() }
+            else { panel.alphaValue = min(1, max(0, (Duration.milliseconds(2400) - age) / .milliseconds(600))) }
+        }
     }
 }

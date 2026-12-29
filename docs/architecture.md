@@ -1,7 +1,6 @@
 # Architecture
 
-Status: agreed direction, 2026-10-31. This describes where the code is going.
-The "Today" notes say where it is now.
+Status: this is the 2026-10-31 architecture direction, with the native UI migration and distribution decision updated on 2026-12-27. Some older transport and platform plans below are historical proposals, not current release claims. See [native build and distribution](macos-client.md), [signing](apple-signing.md), and the [Mac host dependency audit](mac-host-dependency-audit.md) for verified current packaging boundaries.
 
 ## Shape
 
@@ -52,9 +51,7 @@ The "Today" notes say where it is now.
   the moment it is decoded. The binding rules, the per-platform and per-GPU
   matrix, the exception register and the counters are in
   [design/gpu-media-path.md](design/gpu-media-path.md).
-- Crates under `crates/*` never depend on Tauri. The Tauri/React desktop app
-  stays until the WinUI 3 and SwiftUI desktop apps can do everything it does,
-  then it is retired.
+- The old Tauri/React UI was removed in `7105e741`. The current application shells are native SwiftUI/AppKit, WinUI 3 and Kotlin/Compose. Keep one Oyna product and a shared portable core; do not reintroduce a universal desktop UI framework. The full native Mac direct edition and any limited Mac Store build are distribution variants in the same repository, not separate product architectures.
 
 Bindings: UniFFI generates Swift and Kotlin; C# comes from the community
 `uniffi-bindgen-cs`. Platform key storage (Keychain/Secure Enclave, Android

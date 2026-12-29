@@ -1146,3 +1146,260 @@ async fn an_unanswered_screen_is_a_no() {
         ReceiveEvent::Ended(ReceiveEnd::NoAnswer)
     );
 }
+
+#[tokio::test]
+async fn battery_is_personal_pinned_and_never_opens_a_transfer() {
+    let mut receiver = Receiver::start(Receiving::Known).await;
+    let sender = Dev::new("Laptop");
+    sender.trusts(&receiver.dev, DeviceKind::Personal);
+    receiver.dev.trusts(&sender, DeviceKind::Personal);
+    let key = receiver.dev.key();
+    receiver.service.set_battery(0x032a);
+    assert_eq!(
+        battery(&sender.device, receiver.address, key)
+            .await
+            .unwrap(),
+        0x032a
+    );
+    receiver.service.set_battery(0x0365);
+    assert_eq!(
+        battery(&sender.device, receiver.address, key)
+            .await
+            .unwrap(),
+        255
+    );
+    let other = Dev::new("Other");
+    sender.trusts(&other, DeviceKind::Personal);
+    assert!(
+        battery(&sender.device, receiver.address, other.key())
+            .await
+            .is_err()
+    );
+    let saved = Dev::new("Visitor");
+    saved.trusts(&receiver.dev, DeviceKind::Personal);
+    receiver.dev.trusts(&saved, DeviceKind::Saved);
+    assert!(battery(&saved.device, receiver.address, key).await.is_err());
+    receiver.service.set_receiving(Receiving::Off);
+    assert!(
+        battery(&sender.device, receiver.address, key)
+            .await
+            .is_err()
+    );
+    assert!(receiver.events.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn personal_action_requires_fresh_local_claim() {
+    let (sender, mut receiver) = pair(DeviceKind::Personal).await;
+    let key = receiver.dev.key();
+    let address = receiver.address;
+    let device = sender.device.clone();
+    let task = tokio::spawn(async move { request_action(&device, address, key, 1).await });
+    let (id, event) = receiver.event().await;
+    assert!(matches!(event, ReceiveEvent::Action { code: 1, .. }));
+    assert!(!receiver.service.claim_action(id + 1));
+    assert!(receiver.service.claim_action(id));
+    assert!(!receiver.service.claim_action(id));
+    receiver.service.answer(id, true);
+    assert!(task.await.unwrap().unwrap());
+    assert!(
+        request_action(&sender.device, address, key, 99)
+            .await
+            .is_err()
+    );
+    let device = sender.device;
+    let task = tokio::spawn(async move { request_action(&device, address, key, 1).await });
+    let (id, _) = receiver.event().await;
+    receiver.service.answer(id, true);
+    assert!(!task.await.unwrap().unwrap());
+    assert!(!receiver.service.claim_action(id));
+}
+
+#[tokio::test]
+async fn action_refuses_guests_and_revocation_during_approval() {
+    let (saved, mut r) = pair(DeviceKind::Saved).await;
+    assert!(
+        request_action(&saved.device, r.address, r.dev.key(), 12)
+            .await
+            .is_err()
+    );
+    assert!(r.events.try_recv().is_err());
+    let (a, mut b) = pair(DeviceKind::Personal).await;
+    let key = b.dev.key();
+    let address = b.address;
+    let sender = a.device.clone();
+    let task = tokio::spawn(async move { request_action(&sender, address, key, 12).await });
+    let (id, event) = b.event().await;
+    assert!(matches!(event, ReceiveEvent::Action { code: 12, .. }));
+    b.dev
+        .trust()
+        .revoke(&a.key(), &b.dev.device.identity, 2)
+        .unwrap();
+    assert!(!b.service.claim_action(id));
+    b.service.answer(id, false);
+    assert!(!task.await.unwrap().unwrap());
+}
+
+#[tokio::test]
+async fn action_rejects_overlapping_requests_and_stale_camera_approval() {
+    let (sender, mut receiver) = pair(DeviceKind::Personal).await;
+    let key = receiver.dev.key();
+    let address = receiver.address;
+    let device = sender.device.clone();
+    let first = tokio::spawn(async move { request_action(&device, address, key, 12).await });
+    let (id, event) = receiver.event().await;
+    assert!(matches!(event, ReceiveEvent::Action { code: 12, .. }));
+    assert!(
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            request_action(&sender.device, address, key, 9),
+        )
+        .await
+        .unwrap()
+        .is_err()
+    );
+    assert!(receiver.events.try_recv().is_err());
+    let mode = receiver.service.receiving();
+    receiver.service.set_receiving(Receiving::Off);
+    receiver.service.set_receiving(mode);
+    assert!(!receiver.service.claim_action(id));
+    receiver.service.answer(id, false);
+    assert!(!first.await.unwrap().unwrap());
+}
+
+#[tokio::test]
+async fn personal_share_only_returns_picked_snapshots_to_one_peer() {
+    let (sender, receiver) = pair(DeviceKind::Personal).await;
+    let target = receiver.dev.key();
+    let addr = receiver.address;
+    let service = &receiver.service;
+    let key = sender.key();
+    let data = vec![4; 75_000];
+    assert!(
+        service
+            .publish_shared(key, 1, "../folder", vec![1])
+            .is_err()
+    );
+    service
+        .publish_shared(key, 1, "report.pdf", data.clone())
+        .unwrap();
+    let list = read_shared(&sender.device, addr, target, "index")
+        .await
+        .unwrap();
+    let index: serde_json::Value = serde_json::from_slice(&list).unwrap();
+    let id = index["files"][0]["id"].as_str().unwrap();
+    assert_eq!(
+        read_shared(&sender.device, addr, target, id).await.unwrap(),
+        data
+    );
+    assert!(
+        read_shared(&sender.device, addr, target, "report.pdf")
+            .await
+            .is_err()
+    );
+    let guest = Dev::new("Other");
+    guest.trusts(&receiver.dev, DeviceKind::Personal);
+    receiver.dev.trusts(&guest, DeviceKind::Personal);
+    assert!(read_shared(&guest.device, addr, target, id).await.is_err());
+    service.set_receiving(Receiving::Off);
+    service.set_receiving(Receiving::Known);
+    assert!(read_shared(&sender.device, addr, target, id).await.is_err());
+}
+
+#[tokio::test]
+async fn watch_does_not_publish_pixels_and_idle_requires_activity() {
+    let (sender, receiver) = pair(DeviceKind::Personal).await;
+    let service = &receiver.service;
+    let key = sender.key();
+    let target = receiver.dev.key();
+    let addr = receiver.address;
+    let frame = vec![8; 640 * 360 * 4];
+    service.publish_shared(key, 6, "", vec![]).unwrap();
+    service.publish_shared(key, 2, "", frame.clone()).unwrap();
+    assert_eq!(
+        read_shared(&sender.device, addr, target, "frame")
+            .await
+            .unwrap(),
+        frame
+    );
+    for _ in 0..10 {
+        assert_eq!(
+            service.publish_shared(key, 4, "", vec![0; 1024]).unwrap(),
+            1
+        );
+    }
+    assert!(
+        read_shared(&sender.device, addr, target, "frame")
+            .await
+            .is_err()
+    );
+    for _ in 0..6 {
+        assert_eq!(
+            service.publish_shared(key, 4, "", vec![255; 1024]).unwrap(),
+            1
+        );
+    }
+    assert_eq!(
+        service.publish_shared(key, 4, "", vec![255; 1024]).unwrap(),
+        2
+    );
+    let list = read_shared(&sender.device, addr, target, "index")
+        .await
+        .unwrap();
+    let index: serde_json::Value = serde_json::from_slice(&list).unwrap();
+    assert_eq!(index["event"].as_str().unwrap().len(), 32);
+    assert_eq!(index["window"], false);
+}
+
+#[tokio::test]
+async fn sharing_rechecks_permissions_and_drops_transient_changes() {
+    let (sender, receiver) = pair(DeviceKind::Personal).await;
+    let key = sender.key();
+    let target = receiver.dev.key();
+    let addr = receiver.address;
+    let service = &receiver.service;
+    service
+        .publish_shared(key, 1, "private.txt", vec![1])
+        .unwrap();
+    receiver
+        .dev
+        .trust()
+        .set_permissions(&key, oyna_core::Permissions::VIEW)
+        .unwrap();
+    assert!(service.publish_shared(key, 1, "new.txt", vec![2]).is_err());
+    let list = read_shared(&sender.device, addr, target, "index")
+        .await
+        .unwrap();
+    let index: serde_json::Value = serde_json::from_slice(&list).unwrap();
+    assert_eq!(index["files"], serde_json::json!([]));
+    assert!(
+        service
+            .publish_shared(key, 2, "", vec![0; 640 * 360 * 4])
+            .is_err()
+    );
+    service.publish_shared(key, 6, "", vec![]).unwrap();
+    for v in [0, 255, 0, 255, 255] {
+        assert_eq!(
+            service.publish_shared(key, 3, "", vec![v; 1024]).unwrap(),
+            1
+        );
+    }
+    assert_eq!(
+        service.publish_shared(key, 3, "", vec![255; 1024]).unwrap(),
+        2
+    );
+    service.publish_shared(key, 7, "", vec![]).unwrap();
+    let mut switches = FeatureSwitches::default_for(DeviceKind::Personal);
+    switches.set(FeatureSwitches::NOTIFICATIONS, false);
+    receiver
+        .dev
+        .trust()
+        .set_feature_switches(&key, switches)
+        .unwrap();
+    assert!(service.publish_shared(key, 3, "", vec![255; 1024]).is_err());
+    let list = read_shared(&sender.device, addr, target, "index")
+        .await
+        .unwrap();
+    let index: serde_json::Value = serde_json::from_slice(&list).unwrap();
+    assert_eq!(index["event"], "");
+}

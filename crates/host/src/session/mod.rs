@@ -64,6 +64,7 @@ mod dispatch;
 mod extras;
 mod handshake;
 mod helpers;
+mod listen;
 mod media;
 
 pub(crate) use helpers::{
@@ -125,6 +126,44 @@ where
     backends
         .observer
         .session_identified(peer, &helpers::viewer_label(trust, access));
+    let (_registration, mut takeover_rx, mut messages_rx) =
+        match (coordinator, session_info.clone()) {
+            (Some(coord), Some(info)) => {
+                let (reg, rx, n_rx) = coord.register(info);
+                (Some(reg), Some(rx), Some(n_rx))
+            }
+            _ => (None, None, None),
+        };
+
+    let mut stream = stream;
+    let greeting = if initial_hello.is_none() {
+        let (kind, payload) = read_packet(&mut stream)
+            .await
+            .map_err(|e| format!("read hello or resume: {e}"))?;
+        if kind == protocol::TYPE_LISTEN {
+            if payload != [1]
+                || !access.allows(HostAction::AudioControl, Instant::now())
+                || access.one_off()
+            {
+                return Err("listening denied".into());
+            }
+            let trusted = trust
+                .filter(|t| t.is_mine)
+                .ok_or("listening requires My Devices")?;
+            drop(messages_rx);
+            let serve = listen::serve(stream, config, backends, trusted);
+            if let Some(rx) = takeover_rx {
+                return tokio::select! {
+                    result = serve => result,
+                    _ = rx => Ok(()),
+                };
+            }
+            return serve.await;
+        }
+        Some((kind, payload))
+    } else {
+        None
+    };
     let (mut read_half, mut write_half) = tokio::io::split(stream);
     let (packet_tx, mut packet_rx) = mpsc::channel::<Vec<u8>>(64);
     // Audio has its own queue and the writer polls it first. A video or
@@ -149,22 +188,13 @@ where
         }
     });
 
-    let (_registration, mut takeover_rx, mut messages_rx) =
-        match (coordinator, session_info.clone()) {
-            (Some(coord), Some(info)) => {
-                let (reg, rx, n_rx) = coord.register(info);
-                (Some(reg), Some(rx), Some(n_rx))
-            }
-            _ => (None, None, None),
-        };
-
     let handshake::NegotiatedSession {
         hello,
         is_resumed,
         codec,
         _power,
     } = handshake::negotiate_session(
-        &mut read_half,
+        greeting,
         &packet_tx,
         peer,
         backends,

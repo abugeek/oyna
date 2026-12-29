@@ -83,6 +83,8 @@ Moments 1–5 are in Phase 3 scope; 6–10 are in scope with a go/no-go gate.
 
 ### 4. Friends join by scanning
 
+**G-S9 update.** The [browser security review](../browser-watch-security.md) rejects the plain HTTP web tier proposed below. Browser control remains disabled. The view-only prototype uses a separate trusted origin and offers no data channel.
+
 - **Sees:** a friend on the sofa scans a QR on the TV/panel/iPad screen with
   their phone camera. Their phone becomes a controller (player 2). No account,
   no permanent trust, it expires when the session ends.

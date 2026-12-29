@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en" data-role="ROLE">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0c141d" />
+  <title>Watch in a browser · Oyna</title>
+  <link rel="stylesheet" href="/watch.css" />
+  <script type="module" src="/watch.js"></script>
+  <header><img src="/oyna.svg" width="100" height="30" alt="Oyna" /><span>View only</span></header>
+  <main>
+    <section>
+      <div id="time"></div>
+      <h1 id="title" aria-live="polite">Watch in a browser</h1>
+      <p id="detail" role="status">Checking this browser…</p>
+      <div id="invitation" hidden>
+        <img id="qr" alt="One-time guest invitation" />
+        <button id="copy" class="secondary">Copy guest link</button>
+      </div>
+      <output id="digits" hidden></output>
+      <form id="verify" hidden>
+        <label for="code">Guest’s six-digit code</label>
+        <input
+          id="code"
+          required
+          inputmode="numeric"
+          autocomplete="off"
+          maxlength="6"
+          pattern="[0-9]{6}"
+          placeholder="000000"
+        />
+        <button>Approve guest</button>
+      </form>
+      <div class="actions">
+        <button id="start" hidden>Create invitation</button>
+        <button id="pick" hidden>Choose what to share</button>
+        <button id="full" hidden>Full screen</button>
+        <button id="leave" class="stop" hidden>Stop</button>
+      </div>
+    </section>
+    <video hidden muted autoplay playsinline disablepictureinpicture></video>
+  </main>
+  <footer>One guest · Video only · No pairing</footer>
+</html>

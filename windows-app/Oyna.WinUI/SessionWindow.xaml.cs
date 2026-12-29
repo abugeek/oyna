@@ -294,7 +294,18 @@ public sealed partial class SessionWindow : Window
                 OnCursorCaptured = (delegate* unmanaged[Cdecl]<void*, int, void>)&OnCursorCaptured,
                 UserData = (void*)GCHandle.ToIntPtr(_self),
             };
-            _session = Native.oyna_session_connect(&request, App.Identity, &callbacks, out var error);
+            int error;
+            if (_options.ListenKey is { Length: 32 } listenKey)
+            {
+                fixed (byte* key = listenKey)
+                {
+                    _session = Native.oyna_session_listen(&request, App.Identity, &callbacks, out error, key);
+                }
+            }
+            else
+            {
+                _session = Native.oyna_session_connect(&request, App.Identity, &callbacks, out error);
+            }
             if (_session == IntPtr.Zero)
             {
                 var message = Native.LastError();
@@ -308,6 +319,19 @@ public sealed partial class SessionWindow : Window
                 return;
             }
             _ = _audio.StartAsync();
+            if (_options.ListenKey != null)
+            {
+                var stop = new Button { Content = Strings.Get("session.stop_listening"), HorizontalAlignment = HorizontalAlignment.Center };
+                stop.Click += (_, _) => Close();
+                Content = new StackPanel
+                {
+                    VerticalAlignment = VerticalAlignment.Center, Spacing = 16,
+                    Children = { new TextBlock { Text = _options.DisplayName, HorizontalAlignment = HorizontalAlignment.Center },
+                        new TextBlock { Text = Strings.Get("session.listening"), HorizontalAlignment = HorizontalAlignment.Center }, stop }
+                };
+                AppWindow.Resize(new SizeInt32(480, 300));
+                return;
+            }
             _controllers = new ControllerInput(() => _session, message => Log.Write("controller", message));
             _controllers.Start();
             _rawMouseInput = new RawMouseInput(
@@ -509,6 +533,15 @@ public sealed partial class SessionWindow : Window
         var pauseItem = new MenuFlyoutItem { Text = PauseButton.Content?.ToString() ?? "Pause picture" };
         pauseItem.Click += (_, _) => Pause_Click(PauseButton, new RoutedEventArgs());
         menu.Items.Add(pauseItem);
+        var picture = new MenuFlyoutItem { Text = Strings.Get("session.picture_text"), IsEnabled = !_isPaused && !_readingPicture };
+        picture.Click += async (_, _) => await ReadPictureAsync();
+        menu.Items.Add(picture);
+        var still = new MenuFlyoutItem { Text = Strings.Get("quick.still"), IsEnabled = picture.IsEnabled };
+        still.Click += async (_, _) => await MarkStillAsync();
+        menu.Items.Add(still);
+        var draw = new MenuFlyoutItem { Text = Strings.Get(_drawing ? "quick.done" : "quick.draw") };
+        draw.Click += (_, _) => ToggleDrawing();
+        menu.Items.Add(draw);
         if (_developerExtras)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
@@ -813,13 +846,13 @@ public sealed partial class SessionWindow : Window
             }
             // Leaving the session is when a person pastes what they copied over
             // there; ask for it now so it is waiting here.
-            if (_options.IsMine && _isStreaming && _session != IntPtr.Zero)
+            if (!_readingPicture && _options.IsMine && _isStreaming && _session != IntPtr.Zero)
             {
                 Native.oyna_session_request_clipboard(_session);
             }
             return;
         }
-        if (_options.IsMine)
+        if (!_readingPicture && _options.IsMine)
         {
             _ = PushLocalClipboardAsync();
         }
@@ -971,6 +1004,16 @@ public sealed partial class SessionWindow : Window
 
     private void HandleState(int state, string detail)
     {
+        if (_options.ListenKey != null)
+        {
+            if (state is Native.StateFailed or Native.StateClosed)
+            {
+                _audio.Dispose();
+                if (Content is StackPanel panel && panel.Children[1] is TextBlock status)
+                    status.Text = Strings.Get("session.listen_error");
+            }
+            return;
+        }
         switch (state)
         {
             case Native.StateStreaming:
@@ -1275,6 +1318,7 @@ public sealed partial class SessionWindow : Window
 
     private void VideoPanel_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        if (_drawing) ClearInk();
         lock (_presenterGate)
         {
             UpdateCompositionSize();
@@ -1315,6 +1359,7 @@ public sealed partial class SessionWindow : Window
 
     private void InputLayer_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        if (_drawing) { DrawAt(e, false); e.Handled = true; return; }
         if (_session == IntPtr.Zero || !_hasInfo)
         {
             return;
@@ -1332,6 +1377,7 @@ public sealed partial class SessionWindow : Window
 
     private void InputLayer_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
+        if (_drawing) { DrawAt(e, true); e.Handled = true; return; }
         _ = KeySink.Focus(FocusState.Pointer);
         if (!_mouseLocked && ShouldCaptureOnClick())
         {
@@ -1349,6 +1395,7 @@ public sealed partial class SessionWindow : Window
 
     private void InputLayer_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (_drawing) { _stroke = null; InputLayer.ReleasePointerCapture(e.Pointer); e.Handled = true; return; }
         var properties = e.GetCurrentPoint(VideoPanel).Properties;
         var bit = ButtonBit(properties.PointerUpdateKind);
         _pointerButtons = bit == 0
@@ -1361,12 +1408,14 @@ public sealed partial class SessionWindow : Window
 
     private void InputLayer_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
+        if (_drawing) {  e.Handled = true; return; }
         SendPointer(e, 3);
         e.Handled = true;
     }
 
     private void InputLayer_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
+        if (_drawing) { _stroke = null; e.Handled = true; return; }
         _pointerButtons = 0;
     }
 
@@ -1576,6 +1625,7 @@ public sealed partial class SessionWindow : Window
 
     private void SendKey(KeyRoutedEventArgs e, bool down)
     {
+        if (_readingPicture) return;
         if (_session == IntPtr.Zero)
         {
             return;
@@ -1897,6 +1947,7 @@ public sealed partial class SessionWindow : Window
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        if (_drawing) ToggleDrawing();
         Interlocked.Exchange(ref _windowClosed, 1);
         Interlocked.Exchange(ref _stopped, 1);
         _metricsTimer.Stop();
@@ -2397,6 +2448,7 @@ public sealed partial class SessionWindow : Window
 
     private bool LockMouse()
     {
+        if (_drawing) return false;
         if (_mouseLocked)
         {
             return true;

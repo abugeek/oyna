@@ -802,6 +802,45 @@ pub unsafe extern "C" fn oyna_session_connect(
     callbacks: *const OynaSessionCallbacks,
     out_error: *mut i32,
 ) -> *mut OynaSession {
+    // SAFETY: pointers satisfy the public function contract.
+    unsafe { start_viewer(request, identity, callbacks, out_error, None) }
+}
+
+/// Opens an audio-only connection pinned to a personal device.
+///
+/// # Safety
+/// As for [`oyna_session_connect`]. `key` must point to 32 readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_listen(
+    request: *const OynaConnectRequest,
+    identity: *const OynaIdentity,
+    callbacks: *const OynaSessionCallbacks,
+    out_error: *mut i32,
+    key: *const [u8; 32],
+) -> *mut OynaSession {
+    // SAFETY: a non-null key is readable for the call.
+    let Some(key) = (unsafe { key.as_ref() }) else {
+        // SAFETY: the error pointer is writable or null.
+        unsafe {
+            fail(
+                OYNA_ERROR_INVALID_ARGUMENT,
+                "missing listener key",
+                out_error,
+            )
+        };
+        return ptr::null_mut();
+    };
+    // SAFETY: all pointers satisfy the same contract as connect.
+    unsafe { start_viewer(request, identity, callbacks, out_error, Some(*key)) }
+}
+
+unsafe fn start_viewer(
+    request: *const OynaConnectRequest,
+    identity: *const OynaIdentity,
+    callbacks: *const OynaSessionCallbacks,
+    out_error: *mut i32,
+    listen: Option<[u8; 32]>,
+) -> *mut OynaSession {
     if callbacks.is_null() {
         // SAFETY: `out_error` is null or writable, per this function's contract.
         unsafe {
@@ -876,8 +915,47 @@ pub unsafe extern "C" fn oyna_session_connect(
             user_data: callbacks.user_data.addr(),
         },
     });
-    runtime.spawn(run_connect(Arc::clone(&inner), viewer, parsed.request));
+    if let Some(key) = listen {
+        runtime.spawn(run_listener(
+            Arc::clone(&inner),
+            viewer,
+            parsed.request,
+            key,
+        ));
+    } else {
+        runtime.spawn(run_connect(Arc::clone(&inner), viewer, parsed.request));
+    }
     Box::into_raw(Box::new(OynaSession { inner }))
+}
+
+async fn run_listener(
+    inner: Arc<SessionInner>,
+    viewer: ViewerRuntime,
+    request: ConnectRequest,
+    key: [u8; 32],
+) {
+    if request.auth != Auth::Device {
+        inner.emit_state(OYNA_STATE_FAILED, Some("device identity required"));
+        return;
+    }
+    let sink = FfiSink {
+        inner: Arc::clone(&inner),
+    };
+    let mut started = false;
+    let receive = viewer.listen(&request.host, request.port, key, |packet| {
+        if !started {
+            started = true;
+            inner.emit_state(OYNA_STATE_STREAMING, None);
+        }
+        sink.on_audio(packet);
+    });
+    tokio::select! {
+        result = receive => match result {
+            Ok(()) => inner.emit_state(OYNA_STATE_CLOSED, None),
+            Err(error) => inner.emit_state(OYNA_STATE_FAILED, Some(&error)),
+        },
+        () = async { while !inner.is_cancelled() { tokio::time::sleep(Duration::from_millis(100)).await; } } => inner.emit_state(OYNA_STATE_CLOSED, None),
+    }
 }
 
 async fn run_connect(inner: Arc<SessionInner>, viewer: ViewerRuntime, request: ConnectRequest) {
@@ -2314,6 +2392,41 @@ pub unsafe extern "C" fn oyna_session_display_at(
     }
     crate::identity::write_utf8_cstr(&display.name, name_buf, name_cap);
     OYNA_OK
+}
+
+/// Send a transient mark in normalized video coordinates.
+/// # Safety
+/// The session is null or a live session for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_mark(session: *mut OynaSession, kind: u8, point: u32) {
+    // SAFETY: pointer lifetime is guaranteed by the caller.
+    if let Some(session) = unsafe { session.as_ref() }
+        && let Some(handle) = session.inner.lock_handle().as_ref()
+    {
+        handle.draw_mark(kind, point);
+    }
+}
+
+/// Host-side switch for the non-interactive overlay.
+#[unsafe(no_mangle)]
+pub extern "C" fn oyna_enable_marks(on: u8) {
+    #[cfg(windows)]
+    oyna_host_engine::marks::enable_marks(on != 0);
+    #[cfg(not(windows))]
+    let _ = on;
+}
+
+/// Pop a bounded overlay event or zero.
+#[unsafe(no_mangle)]
+pub extern "C" fn oyna_take_mark() -> u64 {
+    #[cfg(windows)]
+    {
+        oyna_host_engine::marks::take_mark()
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
 }
 
 /// Ask the host to switch to another display.

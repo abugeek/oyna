@@ -147,6 +147,43 @@ final class ViewerModel: ObservableObject {
     @Published var pairingNotice: String?
     /// Shown when a device management operation fails.
     @Published var deviceActionError: String?
+    @Published private(set) var listeningName: String?
+    private var listener: RemoteListener?
+    private var listeningEvents: ListeningBridge?
+
+    func listen(_ card: DeviceCard) {
+        guard card.isMine, let key = card.stored?.publicKey, window == nil else { return }
+        stopListening()
+        let directory = deviceDirectory
+        let name = TrustedDeviceStore.deviceName(at: deviceDirectoryURL)
+        let bridge = ListeningBridge()
+        bridge.ended = { [weak self, weak bridge] in
+            guard let self, let bridge, self.listeningEvents === bridge else { return }
+            self.stopListening()
+            self.deviceActionError = String(localized: "Audio unavailable.")
+        }
+        listeningEvents = bridge
+        listeningName = card.displayName
+        let host = card.host, port = card.port
+        Task { [weak self] in
+            do {
+                let link = try await Task.detached {
+                    try RemoteListener.start(host: host, port: port, deviceDir: directory, name: name,
+                                             key: key, events: bridge)
+                }.value
+                guard let self, self.listeningEvents === bridge else { link.stop(); return }
+                self.listener = link
+            } catch { bridge.ended() }
+        }
+    }
+
+    func stopListening() {
+        listener?.stop()
+        listener = nil
+        listeningEvents?.stop()
+        listeningEvents = nil
+        listeningName = nil
+    }
     /// A short line under the grid for things that are not about one card.
     @Published var status = ""
     @Published private(set) var hasScannedOnce = false
@@ -164,6 +201,7 @@ final class ViewerModel: ObservableObject {
     private var window: ViewerWindowController?
     private var remembered: [RememberedDevice] = []
     /// The text both sides last agreed on, so a clipboard sync never echoes.
+    private var localPictureCopy: Int?
     private var lastClipboardText: String?
     private var lastFound: [DiscoveredHost] = []
     private var dropDevices: AnyCancellable?
@@ -825,7 +863,8 @@ final class ViewerModel: ObservableObject {
     func syncClipboard(windowIsKey: Bool) {
         guard let session else { return }
         if windowIsKey {
-            guard let text = NSPasteboard.general.string(forType: .string),
+            guard localPictureCopy != NSPasteboard.general.changeCount,
+                  let text = NSPasteboard.general.string(forType: .string),
                   !text.isEmpty, text != lastClipboardText else { return }
             lastClipboardText = text
             do {
@@ -848,6 +887,7 @@ final class ViewerModel: ObservableObject {
     /// `oneOff` asks for a single visit without pairing: the other person
     /// answers there, it starts view only, and nothing is saved.
     func connect(_ card: DeviceCard, pinnedCode: String? = nil, oneOff: Bool = false) {
+        stopListening()
         // One person watches one screen. A second click brings the open
         // session forward rather than opening a second one.
         if window != nil {
@@ -870,6 +910,7 @@ final class ViewerModel: ObservableObject {
         }
         controller.onSendFiles = { [weak self] in self?.chooseAndSendFiles() }
         let mine = card.isMine
+        controller.onPictureCopy = { [weak self] in self?.localPictureCopy = $0 }
         controller.onKeyChange = { [weak self] isKey in
             guard mine else { return }
             self?.syncClipboard(windowIsKey: isKey)
@@ -1033,6 +1074,7 @@ final class ViewerModel: ObservableObject {
     }
 
     func disconnect() {
+        stopListening()
         session?.close()
         window?.closeFromModel()
         sessionEnded()
@@ -1190,5 +1232,27 @@ final class PairingEventsBridge: PairingEvents, @unchecked Sendable {
 
     func onResult(outcome: OynaHostFfi.PairingOutcome) {
         onResult?(outcome)
+    }
+}
+
+private final class ListeningBridge: ListenEvents, @unchecked Sendable {
+    @MainActor var ended: () -> Void = {}
+    private let player = ViewerAudioPlayer(diagnose: { log($0) })
+    private let lock = NSLock()
+    private var stopped = false
+
+    func onPcm(data: Data) {
+        lock.withLock {
+            if !stopped { player.play(data, sampleRate: 48_000, channels: 2) }
+        }
+    }
+
+    func onEnd() { Task { @MainActor in ended() } }
+
+    func stop() {
+        lock.withLock {
+            stopped = true
+            player.stop()
+        }
     }
 }

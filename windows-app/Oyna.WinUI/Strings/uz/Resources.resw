@@ -1364,4 +1364,220 @@
   <data name="devices.remove_named" xml:space="preserve">
     <value>{0} ni olib tashlash</value>
   </data>
+  <data name="session.picture_text" xml:space="preserve"><value>Rasmdagi matnni nusxalash</value></data>
+  <data name="session.picture_reading" xml:space="preserve"><value>Rasm oʻqilmoqda…</value></data>
+  <data name="session.picture_error" xml:space="preserve"><value>Rasmni oʻqib boʻlmadi.</value></data>
+  <data name="session.picture_empty" xml:space="preserve"><value>Matn topilmadi.</value></data>
+  <data name="session.listen_here" xml:space="preserve"><value>Shu yerda tinglash</value></data>
+  <data name="session.stop_listening" xml:space="preserve"><value>Tinglashni toʻxtatish</value></data>
+  <data name="session.listening" xml:space="preserve"><value>Tinglanmoqda…</value></data>
+  <data name="session.listen_error" xml:space="preserve"><value>Audio mavjud emas.</value></data>
+  <data name="session.picture_install" xml:space="preserve"><value>Tesseract OCR dasturini kamida bitta til paketi bilan Program Files papkasiga oʻrnating.</value></data>
+  <data name="drop.ready" xml:space="preserve">
+    <value>Drop uchun tayyor</value>
+  </data>
+  <data name="drop.send" xml:space="preserve">
+    <value>Drop orqali yuborish…</value>
+  </data>
+  <data name="drop.receive" xml:space="preserve">
+    <value>Qurilmalarim va saqlangan qurilmalardan Drop orqali fayl olish</value>
+  </data>
+  <data name="drop.choose" xml:space="preserve">
+    <value>Drop jildini tanlash…</value>
+  </data>
+  <data name="drop.unavailable" xml:space="preserve">
+    <value>Drop ishlamayapti. Tarmoq va qabul qilish sozlamalarini tekshiring.</value>
+  </data>
+  <data name="drop.offer" xml:space="preserve">
+    <value>{0} yuborgan fayllar qabul qilinsinmi?</value>
+  </data>
+  <data name="drop.accept" xml:space="preserve">
+    <value>Qabul qilish</value>
+  </data>
+  <data name="drop.risk" xml:space="preserve">
+    <value>Baʼzi fayllar dasturlarni ishga tushirishi mumkin. Faqat ishonchli fayllarni qabul qiling.</value>
+  </data>
+  <data name="drop.saved" xml:space="preserve">
+    <value>{0} jildiga saqlandi</value>
+  </data>
+  <data name="drop.sent" xml:space="preserve">
+    <value>Fayllar yuborildi</value>
+  </data>
+  <data name="drop.failed" xml:space="preserve">
+    <value>Uzatish toʻxtadi. Qurilma fayllarni qabul qilayotganini tekshiring.</value>
+  </data>
+  <data name="drop.low" xml:space="preserve">
+    <value>{0} batareyasi kam qoldi</value>
+  </data>
+  <data name="quick.quick" xml:space="preserve">
+    <value>Tezkor amallar</value>
+  </data>
+  <data name="quick.a1" xml:space="preserve">
+    <value>Ekranni qulflash</value>
+  </data>
+  <data name="quick.a2" xml:space="preserve">
+    <value>Ovozni oʻchirish</value>
+  </data>
+  <data name="quick.a3" xml:space="preserve">
+    <value>Ovozni yoqish</value>
+  </data>
+  <data name="quick.a4" xml:space="preserve">
+    <value>Ovoz 25%</value>
+  </data>
+  <data name="quick.a5" xml:space="preserve">
+    <value>Ovoz 50%</value>
+  </data>
+  <data name="quick.a6" xml:space="preserve">
+    <value>Ovoz 75%</value>
+  </data>
+  <data name="quick.a7" xml:space="preserve">
+    <value>Ijro etish</value>
+  </data>
+  <data name="quick.a8" xml:space="preserve">
+    <value>Pauza</value>
+  </data>
+  <data name="quick.a9" xml:space="preserve">
+    <value>Uyqu rejimiga oʻtkazish</value>
+  </data>
+  <data name="quick.a10" xml:space="preserve">
+    <value>Qayta ishga tushirish</value>
+  </data>
+  <data name="quick.a11" xml:space="preserve">
+    <value>Qurilmani oʻchirish</value>
+  </data>
+  <data name="quick.a12" xml:space="preserve">
+    <value>Surat soʻrash</value>
+  </data>
+  <data name="quick.from" xml:space="preserve">
+    <value>{0} qurilmasidan soʻrov</value>
+  </data>
+  <data name="quick.target" xml:space="preserve">
+    <value>{0} qurilmasidan soʻralsinmi?</value>
+  </data>
+  <data name="quick.risk" xml:space="preserve">
+    <value>Avval ishingizni saqlang.</value>
+  </data>
+  <data name="quick.accept" xml:space="preserve">
+    <value>Bir marta ruxsat berish</value>
+  </data>
+  <data name="quick.request" xml:space="preserve">
+    <value>Soʻrov yuborish</value>
+  </data>
+  <data name="quick.ok" xml:space="preserve">
+    <value>Soʻrov qabul qilindi</value>
+  </data>
+  <data name="quick.no" xml:space="preserve">
+    <value>Soʻrov rad etildi yoki mavjud emas</value>
+  </data>
+  <data name="quick.camera" xml:space="preserve">
+    <value>{0} uchun suratga olish</value>
+  </data>
+  <data name="quick.send" xml:space="preserve">
+    <value>Suratni {0} qurilmasiga yuborish</value>
+  </data>
+  <data name="quick.again" xml:space="preserve">
+    <value>Qayta olish</value>
+  </data>
+  <data name="quick.draw" xml:space="preserve">
+    <value>Koʻrsatish va chizish</value>
+  </data>
+  <data name="quick.done" xml:space="preserve">
+    <value>Chizishni tugatish</value>
+  </data>
+  <data name="quick.marks" xml:space="preserve">
+    <value>Boshqaruvchilar chizmalarini koʻrsatish</value>
+  </data>
+  <data name="quick.cancel" xml:space="preserve">
+    <value>Bekor qilish</value>
+  </data>
+  <data name="quick.still" xml:space="preserve">
+    <value>Suratga chizish</value>
+  </data>
+  <data name="quick.share" xml:space="preserve">
+    <value>Ulashish</value>
+  </data>
+  <data name="quick.clear" xml:space="preserve">
+    <value>Tozalash</value>
+  </data>
+  <data name="quick.save" xml:space="preserve">
+    <value>PNG saqlash</value>
+  </data>
+  <data name="sharebox.shared" xml:space="preserve">
+    <value>Ulashilgan fayllar va oynalar</value>
+  </data>
+  <data name="sharebox.add" xml:space="preserve">
+    <value>Fayllarni ulashish…</value>
+  </data>
+  <data name="sharebox.stop" xml:space="preserve">
+    <value>Ulashishni toʻxtatish</value>
+  </data>
+  <data name="sharebox.empty" xml:space="preserve">
+    <value>Ulashilgan fayl yoʻq</value>
+  </data>
+  <data name="sharebox.offline" xml:space="preserve">
+    <value>Qurilma mavjud emas</value>
+  </data>
+  <data name="sharebox.view" xml:space="preserve">
+    <value>Ulashilgan oynani koʻrish</value>
+  </data>
+  <data name="sharebox.hide" xml:space="preserve">
+    <value>Oynani yashirish</value>
+  </data>
+  <data name="sharebox.choose" xml:space="preserve">
+    <value>Bitta oynani ulashish</value>
+  </data>
+  <data name="sharebox.change" xml:space="preserve">
+    <value>Soha oʻzgarganda xabar berish</value>
+  </data>
+  <data name="sharebox.idle" xml:space="preserve">
+    <value>Soha oʻzgarishdan toʻxtaganda xabar berish</value>
+  </data>
+  <data name="sharebox.changed" xml:space="preserve">
+    <value>Kuzatilayotgan soha oʻzgardi.</value>
+  </data>
+  <data name="sharebox.still" xml:space="preserve">
+    <value>Kuzatilayotgan soha oʻzgarishdan toʻxtadi.</value>
+  </data>
+  <data name="sharebox.active" xml:space="preserve">
+    <value>Bu qurilma bilan ulashilmoqda</value>
+  </data>
+  <data name="sharebox.limit" xml:space="preserve">
+    <value>Har bir fayl 8 MiB gacha, jami 16 MiB. Ochiq turganda 15 daqiqagacha ulashiladi.</value>
+  </data>
+  <data name="sharebox.error" xml:space="preserve">
+    <value>Amal bajarilmadi. Ruxsat va cheklovlarni tekshiring.</value>
+  </data>
+  <data name="sharebox.android" xml:space="preserve">
+    <value>Tizim menyusida bitta ilovani tanlang (faqat koʻrish)</value>
+  </data>
+  <data name="sharebox.close" xml:space="preserve">
+    <value>Tayyor</value>
+  </data>
+  <data name="sharebox.window" xml:space="preserve">
+    <value>Oyna</value>
+  </data>
+  <data name="sharebox.all" xml:space="preserve">
+    <value>Butun oyna</value>
+  </data>
+  <data name="sharebox.center" xml:space="preserve">
+    <value>Oʻrta</value>
+  </data>
+  <data name="sharebox.top" xml:space="preserve">
+    <value>Yuqori uchdan biri</value>
+  </data>
+  <data name="sharebox.bottom" xml:space="preserve">
+    <value>Pastki uchdan biri</value>
+  </data>
+  <data name="sharebox.watch" xml:space="preserve">
+    <value>Mahalliy kuzatuv</value>
+  </data>
+  <data name="sharebox.folder" xml:space="preserve">
+    <value>Jild tarkibini ulashish…</value>
+  </data>
+  <data name="sharebox.folderHint" xml:space="preserve">
+    <value>Faqat yuqori darajadagi koʻrinadigan fayllar. 32 tagacha.</value>
+  </data>
+  <data name="watch.browser" xml:space="preserve">
+    <value>Brauzerda koʻrish</value>
+  </data>
 </root>

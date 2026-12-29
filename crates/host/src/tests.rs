@@ -4947,6 +4947,91 @@ mod drops {
         public_key
     }
 
+    struct TestAudio(Arc<AtomicBool>);
+    impl crate::backend::AudioSource for TestAudio {
+        fn opus_available(&self) -> bool {
+            true
+        }
+        fn start(
+            &self,
+            config: crate::backend::AudioConfig,
+        ) -> Result<Box<dyn crate::backend::AudioHandle>, String> {
+            assert_eq!(config.mode.load(Ordering::Relaxed), 2);
+            assert!(config.output.sender.is_none());
+            let frame = oyna_protocol::opus_audio_packet(0, 48000, 2, 960, &[&[1, 2, 3]]);
+            config.output.packet_tx.try_send(frame).unwrap();
+            Ok(Box::new(TestCapture(Arc::clone(&self.0), config)))
+        }
+    }
+
+    struct TestCapture(Arc<AtomicBool>, crate::backend::AudioConfig);
+    impl crate::backend::AudioHandle for TestCapture {
+        fn stop(self: Box<Self>) {
+            assert!(self.1.stop.load(Ordering::Acquire));
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    #[tokio::test]
+    async fn listen_is_personal_audio_only_and_rejects_followup_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = runtime(&dir.path().join("host"), "host");
+        let phone = runtime(&dir.path().join("phone"), "phone");
+        let key = trust(&host, &phone);
+        for (mine, view_only, version) in [
+            (true, false, 1),
+            (false, false, 1),
+            (true, true, 1),
+            (true, false, 2),
+        ] {
+            let state = Arc::new(FakeState::default());
+            let stopped = Arc::new(AtomicBool::new(false));
+            let mut backends = test_backends(&state, FakePrompter::control());
+            backends.audio = Some(Arc::new(TestAudio(Arc::clone(&stopped))));
+            let trust = crate::session::TrustSync {
+                runtime: Arc::clone(&host),
+                peer_key: key,
+                approvals: None,
+                is_mine: mine,
+                ask_each_time: false,
+            };
+            let (mut client, stream) = tokio::io::duplex(4096);
+            let server = tokio::spawn(async move {
+                crate::session::serve_client(
+                    stream,
+                    peer(),
+                    &test_config(),
+                    &backends,
+                    ViewerAccess::new(view_only, Instant::now()),
+                    MediaKeys::default(),
+                    Some(&trust),
+                )
+                .await
+            });
+            let kind = oyna_protocol::TYPE_LISTEN;
+            client
+                .write_all(&oyna_protocol::packet(kind, 0, &[version]))
+                .await
+                .unwrap();
+            let allowed = mine && !view_only && version == 1;
+            if allowed {
+                assert_eq!(next_packet(&mut client).await, (kind, vec![1]));
+                assert_eq!(next_packet(&mut client).await.0, oyna_protocol::TYPE_AUDIO);
+                client.write_all(&hello_packet()).await.unwrap();
+            }
+            assert!(
+                tokio::time::timeout(Duration::from_secs(2), server)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .is_err()
+            );
+            assert_eq!(state.opened.load(Ordering::Relaxed), 0);
+            assert_eq!(state.codec_probes.load(Ordering::Relaxed), 0);
+            assert_eq!(stopped.load(Ordering::Acquire), allowed);
+        }
+    }
+
     async fn drop_on_a_host(receives: bool) -> (Result<u16, SendError>, Option<Vec<u8>>) {
         let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
         let host = runtime(dirs[0].path(), "Mac");

@@ -200,6 +200,10 @@ struct Handle {
     bool cursor_hidden = false;
     POINT relative_last = {0, 0};
     std::atomic<uint64_t> last_presented_pts{0};
+    // OCR uses an in-memory one-shot readback, separate from diagnostic dumps.
+    std::atomic<bool> picture_requested{false};
+    std::mutex picture_mutex;
+    std::vector<uint8_t> picture;
     bool dump_requested = false;
     /// `OYNA_NATIVE_WIN_DUMP=series`: dump every second presented frame after
     /// the sentinel file appears, while the sharpness harness runs.
@@ -970,6 +974,36 @@ bool EnsureDecoder(Handle *handle) {
     return true;
 }
 
+// Called only on the render thread under picture_mutex.
+void CapturePicture(Handle *handle, ID3D11Texture2D *buffer) {
+    D3D11_TEXTURE2D_DESC desc = {};
+    buffer->GetDesc(&desc);
+    if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.Width > 8192 || desc.Height > 8192 ||
+        desc.Width * desc.Height > 16777216) return;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = desc.MiscFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    if (FAILED(handle->device->CreateTexture2D(&desc, nullptr, &staging))) return;
+    handle->context->CopyResource(staging.Get(), buffer);
+    const auto header = std::string("P5\n") + std::to_string(desc.Width) + " " +
+                        std::to_string(desc.Height) + "\n255\n";
+    std::vector<uint8_t> result(header.begin(), header.end());
+    result.resize(header.size() + desc.Width * desc.Height);
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (FAILED(handle->context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return;
+    for (UINT y = 0; y < desc.Height; ++y) {
+        auto *row = static_cast<const uint8_t *>(mapped.pData) + y * mapped.RowPitch;
+        for (UINT x = 0; x < desc.Width; ++x) {
+            const auto *p = row + x * 4;
+            result[header.size() + y * desc.Width + x] =
+                static_cast<uint8_t>((29 * p[0] + 150 * p[1] + 77 * p[2]) >> 8);
+        }
+    }
+    handle->context->Unmap(staging.Get(), 0);
+    handle->picture.swap(result);
+}
+
 void SaveBackbuffer(Handle *handle, ID3D11Texture2D *backbuffer, uint64_t pts_us) {
     // The sharpness harness creates %TEMP%\\oyna-dump-start; that file alone
     // enables the series, so the measurement does not depend on the app
@@ -1309,6 +1343,12 @@ bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource,
     if (FAILED(hr)) {
         Log("VideoProcessorBlt failed: 0x%08lx", static_cast<unsigned long>(hr));
         return false;
+    }
+    if (handle->picture_requested.load()) {
+        std::lock_guard<std::mutex> lock(handle->picture_mutex);
+        if (handle->picture_requested.exchange(false)) {
+            CapturePicture(handle, backbuffer.Get());
+        }
     }
     SaveBackbuffer(handle, backbuffer.Get(), pts_us);
     // Composition: the waitable object is the pacing gate. If the panel has
@@ -1679,6 +1719,24 @@ void *oyna_native_video_win_create_composition(void *capture_window,
     Log("composition surface %dx%d (codec=%d %dx%d@%d)", width, height, handle->codec,
         handle->stream_width, handle->stream_height, handle->fps);
     return handle;
+}
+
+// Start with null/0, cancel with null/1, otherwise poll for a grayscale PGM.
+int oyna_native_video_win_picture(void *pointer, uint8_t *out, int capacity) {
+    auto *handle = static_cast<Handle *>(pointer);
+    if (!handle) return -1;
+    std::lock_guard<std::mutex> lock(handle->picture_mutex);
+    if (!out) {
+        handle->picture_requested.store(capacity == 0);
+        std::vector<uint8_t>().swap(handle->picture);
+        return 0;
+    }
+    if (handle->picture_requested.load()) return 0;
+    const int size = static_cast<int>(handle->picture.size());
+    if (size <= 0 || capacity < size) return -1;
+    std::memcpy(out, handle->picture.data(), size);
+    std::vector<uint8_t>().swap(handle->picture);
+    return size;
 }
 
 /// Borrowed `IDXGISwapChain1*` for `ISwapChainPanelNative::SetSwapChain`.

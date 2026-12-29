@@ -34,13 +34,25 @@ use oyna_host_macos::prompter::PromptSwitches;
 
 uniffi::setup_scaffolding!();
 
+#[uniffi::export]
+pub fn enable_marks(on: bool) {
+    oyna_host_engine::marks::enable_marks(on);
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn take_mark() -> u64 {
+    oyna_host_engine::marks::take_mark()
+}
+
 mod viewer;
 
 pub use viewer::{
-    DiscoveredHost, NearbyService, PairingChoice, PairingConfig, PairingEvents, PairingOutcome,
-    RemoteSession, ViewerAuth, ViewerConfig, ViewerEvents, ViewerFailure, ViewerMetrics,
-    ViewerPairing, ViewerStreamInfo, ViewerThumbnail, cancel_pre_connect, fetch_thumbnail,
-    pre_connect_host, probe_broadcast_services, resolve_nearby_hosts,
+    DiscoveredHost, ListenEvents, NearbyService, PairingChoice, PairingConfig, PairingEvents,
+    PairingOutcome, RemoteListener, RemoteSession, ViewerAuth, ViewerConfig, ViewerEvents,
+    ViewerFailure, ViewerMetrics, ViewerPairing, ViewerStreamInfo, ViewerThumbnail,
+    cancel_pre_connect, fetch_thumbnail, pre_connect_host, probe_broadcast_services,
+    resolve_nearby_hosts,
 };
 
 /// Keeps the non-blocking log writer alive for the process.

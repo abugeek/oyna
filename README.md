@@ -41,6 +41,10 @@
 
 ---
 
+### Watch in a browser (controlled-LAN prototype)
+
+Share one desktop window with an approved guest using the [browser helper](tools/browser-watch/README.md). The guest needs a browser and a single-use link. Network use requires an already trusted HTTPS certificate. See the [security review and release gates](docs/plans/browser-watch-security.md).
+
 ## 🛠️ Getting Started
 
 ### Prerequisites

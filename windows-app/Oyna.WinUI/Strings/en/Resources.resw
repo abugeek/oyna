@@ -1364,4 +1364,220 @@
   <data name="devices.remove_named" xml:space="preserve">
     <value>Remove {0}</value>
   </data>
+  <data name="session.picture_text" xml:space="preserve"><value>Copy text from picture</value></data>
+  <data name="session.picture_reading" xml:space="preserve"><value>Reading picture…</value></data>
+  <data name="session.picture_error" xml:space="preserve"><value>Couldn’t read this picture.</value></data>
+  <data name="session.picture_empty" xml:space="preserve"><value>No text found.</value></data>
+  <data name="session.listen_here" xml:space="preserve"><value>Listen here</value></data>
+  <data name="session.stop_listening" xml:space="preserve"><value>Stop listening</value></data>
+  <data name="session.listening" xml:space="preserve"><value>Listening…</value></data>
+  <data name="session.listen_error" xml:space="preserve"><value>Audio unavailable.</value></data>
+  <data name="session.picture_install" xml:space="preserve"><value>Install Tesseract OCR in Program Files with at least one language pack.</value></data>
+  <data name="drop.ready" xml:space="preserve">
+    <value>Ready for Drop</value>
+  </data>
+  <data name="drop.send" xml:space="preserve">
+    <value>Send with Drop…</value>
+  </data>
+  <data name="drop.receive" xml:space="preserve">
+    <value>Receive files with Drop from My Devices and Saved</value>
+  </data>
+  <data name="drop.choose" xml:space="preserve">
+    <value>Choose Drop folder…</value>
+  </data>
+  <data name="drop.unavailable" xml:space="preserve">
+    <value>Drop is unavailable. Check the network and receiving settings.</value>
+  </data>
+  <data name="drop.offer" xml:space="preserve">
+    <value>Accept files from {0}?</value>
+  </data>
+  <data name="drop.accept" xml:space="preserve">
+    <value>Accept</value>
+  </data>
+  <data name="drop.risk" xml:space="preserve">
+    <value>Some files can run programs. Only accept files you trust.</value>
+  </data>
+  <data name="drop.saved" xml:space="preserve">
+    <value>Saved to {0}</value>
+  </data>
+  <data name="drop.sent" xml:space="preserve">
+    <value>Files sent</value>
+  </data>
+  <data name="drop.failed" xml:space="preserve">
+    <value>Transfer stopped. Check that the device is receiving files.</value>
+  </data>
+  <data name="drop.low" xml:space="preserve">
+    <value>Low battery on {0}</value>
+  </data>
+  <data name="quick.quick" xml:space="preserve">
+    <value>Quick actions</value>
+  </data>
+  <data name="quick.a1" xml:space="preserve">
+    <value>Lock screen</value>
+  </data>
+  <data name="quick.a2" xml:space="preserve">
+    <value>Mute sound</value>
+  </data>
+  <data name="quick.a3" xml:space="preserve">
+    <value>Unmute sound</value>
+  </data>
+  <data name="quick.a4" xml:space="preserve">
+    <value>Volume 25%</value>
+  </data>
+  <data name="quick.a5" xml:space="preserve">
+    <value>Volume 50%</value>
+  </data>
+  <data name="quick.a6" xml:space="preserve">
+    <value>Volume 75%</value>
+  </data>
+  <data name="quick.a7" xml:space="preserve">
+    <value>Play media</value>
+  </data>
+  <data name="quick.a8" xml:space="preserve">
+    <value>Pause media</value>
+  </data>
+  <data name="quick.a9" xml:space="preserve">
+    <value>Sleep device</value>
+  </data>
+  <data name="quick.a10" xml:space="preserve">
+    <value>Restart device</value>
+  </data>
+  <data name="quick.a11" xml:space="preserve">
+    <value>Shut down device</value>
+  </data>
+  <data name="quick.a12" xml:space="preserve">
+    <value>Request a photo</value>
+  </data>
+  <data name="quick.from" xml:space="preserve">
+    <value>Request from {0}</value>
+  </data>
+  <data name="quick.target" xml:space="preserve">
+    <value>Ask {0}?</value>
+  </data>
+  <data name="quick.risk" xml:space="preserve">
+    <value>Save your work first.</value>
+  </data>
+  <data name="quick.accept" xml:space="preserve">
+    <value>Allow once</value>
+  </data>
+  <data name="quick.request" xml:space="preserve">
+    <value>Send request</value>
+  </data>
+  <data name="quick.ok" xml:space="preserve">
+    <value>Request accepted</value>
+  </data>
+  <data name="quick.no" xml:space="preserve">
+    <value>Request declined or unavailable</value>
+  </data>
+  <data name="quick.camera" xml:space="preserve">
+    <value>Take a photo for {0}</value>
+  </data>
+  <data name="quick.send" xml:space="preserve">
+    <value>Send photo to {0}</value>
+  </data>
+  <data name="quick.again" xml:space="preserve">
+    <value>Retake photo</value>
+  </data>
+  <data name="quick.draw" xml:space="preserve">
+    <value>Point and draw</value>
+  </data>
+  <data name="quick.done" xml:space="preserve">
+    <value>Stop drawing</value>
+  </data>
+  <data name="quick.marks" xml:space="preserve">
+    <value>Show marks from controllers</value>
+  </data>
+  <data name="quick.cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="quick.still" xml:space="preserve">
+    <value>Mark up a still</value>
+  </data>
+  <data name="quick.share" xml:space="preserve">
+    <value>Share</value>
+  </data>
+  <data name="quick.clear" xml:space="preserve">
+    <value>Clear</value>
+  </data>
+  <data name="quick.save" xml:space="preserve">
+    <value>Save PNG</value>
+  </data>
+  <data name="sharebox.shared" xml:space="preserve">
+    <value>Shared files and windows</value>
+  </data>
+  <data name="sharebox.add" xml:space="preserve">
+    <value>Share files…</value>
+  </data>
+  <data name="sharebox.stop" xml:space="preserve">
+    <value>Stop sharing</value>
+  </data>
+  <data name="sharebox.empty" xml:space="preserve">
+    <value>No shared files</value>
+  </data>
+  <data name="sharebox.offline" xml:space="preserve">
+    <value>Device unavailable</value>
+  </data>
+  <data name="sharebox.view" xml:space="preserve">
+    <value>View shared window</value>
+  </data>
+  <data name="sharebox.hide" xml:space="preserve">
+    <value>Hide window</value>
+  </data>
+  <data name="sharebox.choose" xml:space="preserve">
+    <value>Share one window</value>
+  </data>
+  <data name="sharebox.change" xml:space="preserve">
+    <value>Alert when area changes</value>
+  </data>
+  <data name="sharebox.idle" xml:space="preserve">
+    <value>Alert when area stops changing</value>
+  </data>
+  <data name="sharebox.changed" xml:space="preserve">
+    <value>The watched area changed.</value>
+  </data>
+  <data name="sharebox.still" xml:space="preserve">
+    <value>The watched area stopped changing.</value>
+  </data>
+  <data name="sharebox.active" xml:space="preserve">
+    <value>Sharing with this device</value>
+  </data>
+  <data name="sharebox.limit" xml:space="preserve">
+    <value>Up to 8 MiB per file, 16 MiB total. Shared for up to 15 minutes while open.</value>
+  </data>
+  <data name="sharebox.error" xml:space="preserve">
+    <value>Could not complete this action. Check permissions and limits.</value>
+  </data>
+  <data name="sharebox.android" xml:space="preserve">
+    <value>Choose one app in the system picker (view only)</value>
+  </data>
+  <data name="sharebox.close" xml:space="preserve">
+    <value>Done</value>
+  </data>
+  <data name="sharebox.window" xml:space="preserve">
+    <value>Window</value>
+  </data>
+  <data name="sharebox.all" xml:space="preserve">
+    <value>Whole window</value>
+  </data>
+  <data name="sharebox.center" xml:space="preserve">
+    <value>Middle</value>
+  </data>
+  <data name="sharebox.top" xml:space="preserve">
+    <value>Top third</value>
+  </data>
+  <data name="sharebox.bottom" xml:space="preserve">
+    <value>Bottom third</value>
+  </data>
+  <data name="sharebox.watch" xml:space="preserve">
+    <value>Watching locally</value>
+  </data>
+  <data name="sharebox.folder" xml:space="preserve">
+    <value>Share folder contents…</value>
+  </data>
+  <data name="sharebox.folderHint" xml:space="preserve">
+    <value>Only visible files at the top level. Up to 32 files.</value>
+  </data>
+  <data name="watch.browser" xml:space="preserve">
+    <value>Watch in a browser</value>
+  </data>
 </root>

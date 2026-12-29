@@ -588,3 +588,55 @@ async fn session_fast_resume_with_token_restores_session() {
     handle2.close();
     host.stop().await;
 }
+
+#[tokio::test]
+async fn listen_delivers_only_from_the_selected_personal_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = runtime(&dir.path().join("source"), "source");
+    let listener = runtime(&dir.path().join("listener"), "listener");
+    let other = runtime(&dir.path().join("other"), "other");
+    let expected = peer_of(&source, "source");
+    let wrong = peer_of(&other, "other");
+    for (device, peer) in [
+        (&source, &peer_of(&listener, "listener")),
+        (&listener, &expected),
+        (&listener, &wrong),
+    ] {
+        device
+            .trust()
+            .lock()
+            .unwrap()
+            .add_paired(peer, Platform::Unknown, oyna_core::DeviceKind::Personal, 1)
+            .unwrap();
+    }
+    let host = support::start_host(support::HostOptions {
+        device: Some(Arc::new(HostAcceptor::new(
+            source,
+            None,
+            Arc::new(AcceptCodes),
+        ))),
+        audio: true,
+        ..Default::default()
+    })
+    .await;
+    let viewer = ViewerRuntime::with_device(listener);
+    let mismatch = viewer
+        .listen("127.0.0.1", host.port, wrong.public_key, |_| {
+            panic!("wrong device")
+        })
+        .await;
+    assert_eq!(mismatch.unwrap_err(), "unexpected audio source");
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    {
+        let listening = viewer.listen("127.0.0.1", host.port, expected.public_key, |packet| {
+            let _ = tx.try_send(packet.data.to_vec());
+        });
+        tokio::select! {
+            packet = rx.recv() => assert_eq!(packet.unwrap(), support::OPUS_FRAMES[0]),
+            result = listening => panic!("listener ended early: {result:?}"),
+            () = tokio::time::sleep(Duration::from_secs(5)) => panic!("no audio"),
+        }
+    }
+    assert_eq!(host.input_events(), Vec::<String>::new());
+    host.stop().await;
+}

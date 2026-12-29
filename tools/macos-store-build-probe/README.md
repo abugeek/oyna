@@ -1,0 +1,7 @@
+# Build-only sandbox probe
+
+This is an inert native macOS packaging test harness, not the Oyna app, not a functional remote viewer, and not a TestFlight submission. The unregistered probe identity is deliberate. It never needs network, capture, accessibility, login services, or an Apple signing identity.
+
+Reproduce only in an isolated scratch directory beside a copy of `apple-client-core` and a `target/release/liboyna_apple.a` prepared from the existing core/viewer archives with `scripts/prepare-macos-viewer-link.py`. Do not build the probe against the host's combined archive in the working repository. Generate with XcodeGen, build the probe in Release on macOS 27.2 or newer, and apply the included sandbox entitlement with ad-hoc signing for bundle checks only. Do not install, launch or upload this probe. The future functional Mac viewer will use its own real App Store target, correct Apple distribution and provisioning, and the existing registered multiplatform identity.
+
+The Dec 27 isolated run built an 8.9 MB native app, had zero host target dependencies or privileged components, zero newer-minimum linker warnings, and verified the explicit App Sandbox entitlement. It was correctly rejected by the real Store preflight because the probe identity and distribution credentials are not the Store app's. This establishes packaging isolation only, not the full viewer application or a real remote session.

@@ -289,6 +289,13 @@ final class HostModel: ObservableObject {
     var onViewersChanged: (() -> Void)?
 
     /// The one engine behind the menu bar (plan 09-M6).
+    private let marks = HostMarks()
+    @Published var showMarks = !UserDefaults.standard.bool(forKey: "hideControllerMarks") {
+        didSet {
+            UserDefaults.standard.set(!showMarks, forKey: "hideControllerMarks")
+            marks.enable(showMarks)
+        }
+    }
     private let engine: HostEngine = RustEngine()
     private var configuration = EngineConfiguration(deviceDirectory: HostIdentity.defaultDeviceDirectory())
     private let storeLock: DeviceStoreLock
@@ -300,6 +307,7 @@ final class HostModel: ObservableObject {
         self.deviceName = resolvedName
         self.configuration.serviceName = resolvedName
         configureEngine()
+        marks.enable(showMarks)
         // Every Remove in the app goes through the running engine, or the
         // removed device kept connecting until the host restarted.
         TrustedDeviceStore.runningHostForget = { [engine] key in

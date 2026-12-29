@@ -929,6 +929,10 @@ class StreamClient(
         Log.i(TAG, "session mode ${mode.name.lowercase()} from ${source.name.lowercase()}")
     }
 
+    fun drawMark(kind: Int, point: Int) {
+        if (kind in 33..35) sendControl(kind, point)
+    }
+
     private fun sendControl(command: Int, value: Int? = null) {
         if (!connected) {
             return

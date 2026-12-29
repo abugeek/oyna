@@ -31,6 +31,7 @@ struct Outgoing {
 /// What the session knows about clipboard sync and files to the viewer.
 #[derive(Debug)]
 pub(crate) struct SessionExtras {
+    pub(crate) stroke: crate::marks::Stroke,
     clipboard_sync: ClipboardSync,
     clipboard_sync_offered: bool,
     send_files_offered: bool,
@@ -43,6 +44,7 @@ impl SessionExtras {
     pub(crate) fn new(access: ViewerAccess, paired: bool) -> Self {
         let paired_device = paired && !access.one_off();
         Self {
+            stroke: crate::marks::Stroke::default(),
             clipboard_sync: ClipboardSync::new(),
             clipboard_sync_offered: paired_device
                 && access.may_eventually_allow(HostAction::ClipboardRead)

@@ -131,6 +131,8 @@ class ScreenHostService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private var systemSelection = false
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
@@ -149,6 +151,7 @@ class ScreenHostService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        systemSelection = intent?.getBooleanExtra("systemSelection", false) == true
         startInForeground()
         try {
             start(resultCode, data)
@@ -239,6 +242,10 @@ class ScreenHostService : Service() {
         synchronized(clientLock) {
             client?.let { live ->
                 live.viewOnly = option || live.mayOnlyWatch
+                if (live.listenQueue != null && live.viewOnly) {
+                    live.audioOn = false
+                    runCatching { live.socket.close() }
+                }
                 Log.i(TAG, "watch only ${if (live.viewOnly) "on" else "off"} for the connected viewer")
                 if (viewerName != null) viewerControls = !live.viewOnly
             }
@@ -281,9 +288,13 @@ class ScreenHostService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null,
         )
         getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
-        audio = PlaybackAudioCapture(this, projection, streamStartUs) { opus, ptsUs ->
+        if (!systemSelection) audio = PlaybackAudioCapture(this, projection, streamStartUs) { opus, ptsUs ->
             val session = synchronized(clientLock) { client }
-            if (session != null && session.ready && !session.preconnectPaused && session.audioOn && !isPaused) {
+            if (session?.listenQueue != null && session.audioOn && !isPaused) {
+                if (opus.size in 1..OpusWire.MAX_PACKET_BYTES) {
+                    session.listenQueue?.offer(packet(13, ListenWire.audio(opus, ptsUs)))
+                }
+            } else if (session != null && session.ready && !session.preconnectPaused && session.audioOn && !isPaused) {
                 session.sender?.sendAudio(opus, ptsUs, PlaybackAudioCapture.SAMPLE_RATE, 2, PlaybackAudioCapture.FRAME_US)
             }
         }
@@ -636,7 +647,7 @@ class ScreenHostService : Service() {
             if (oneOff) {
                 Log.i(TAG, "one-off access request from an unknown device at $peer")
                 val consent = settings().getBoolean(HostActivity.KEY_ASK_CONSENT, true)
-                val globalViewOnly = settings().getBoolean(HostActivity.KEY_VIEW_ONLY, false)
+                val globalViewOnly = systemSelection || settings().getBoolean(HostActivity.KEY_VIEW_ONLY, false)
                 // A viewer reconnects when its quality settles; one answer covers
                 // the visit, so the person is asked once.
                 val approvalKey = key?.joinToString("") { "%02x".format(it) }?.let { "once:$it" }
@@ -728,7 +739,7 @@ class ScreenHostService : Service() {
             this.mediaSecret = mediaSecret
             this.mediaNonce = mediaNonce
             val globalViewOnly = settings().getBoolean(HostActivity.KEY_VIEW_ONLY, false)
-            mayOnlyWatch = trustedViewOnly || (oneOff && !oneOffControl)
+            mayOnlyWatch = systemSelection || trustedViewOnly || (oneOff && !oneOffControl)
             viewOnly = globalViewOnly || mayOnlyWatch
             mayFetchThumbnail = ownDevice && !oneOff
             if (oneOffControl) {
@@ -758,6 +769,46 @@ class ScreenHostService : Service() {
             }
             val (kind, hello) = readPacket(input)
             Log.i(TAG, "first packet kind=$kind from $peer")
+            if (kind == 51) {
+                if (!ownDevice || oneOff || session.viewOnly || !hello.contentEquals(byteArrayOf(1))) return
+                val key = tls?.peerPublicKey() ?: return
+                val queue = java.util.concurrent.ArrayBlockingQueue<ByteArray>(8)
+                session.listenQueue = queue
+                // Keep ready false so no picture or timing packet can enter this stream.
+                synchronized(clientLock) {
+                    if (client != null) return
+                    client = session
+                }
+                if (!audioExecutor.submit<Boolean> { audio?.start() == true }.get()) return
+                val shown = historyName ?: getString(R.string.host_history_guest)
+                historyId = HostSessionHistory.start(this, shown, historyKind, false)
+                viewerName = shown
+                viewerControls = false
+                refreshNotification()
+                session.send(packet(51, byteArrayOf(1)))
+                session.audioOn = true
+                thread(name = "oyna-listen-send", isDaemon = true) {
+                    try {
+                        var checkAt = 0L
+                        while (running.get() && session.audioOn && !socket.isClosed) {
+                            if (SystemClock.elapsedRealtime() >= checkAt) {
+                                if (settings().getBoolean(HostActivity.KEY_VIEW_ONLY, false) ||
+                                    deviceCore?.trustedDevices()?.none {
+                                        it.publicKey.contentEquals(key) && it.kind == DeviceKind.PERSONAL &&
+                                            it.permissions.view && it.permissions.control
+                                    } != false) break
+                                checkAt = SystemClock.elapsedRealtime() + 1000
+                            }
+                            val next = queue.poll(1, java.util.concurrent.TimeUnit.SECONDS) ?: continue
+                            if (!isPaused) session.send(next)
+                        }
+                    } catch (e: Exception) {
+                        Log.i(TAG, "Listener disconnected", e)
+                    } finally { runCatching { socket.close() } }
+                }
+                input.read() // EOF or any client data ends this one-way session.
+                return
+            }
             if (kind != TYPE_HELLO) {
                 Log.w(TAG, "expected hello, got $kind")
                 socket.close()
@@ -769,6 +820,7 @@ class ScreenHostService : Service() {
                 socket.close()
                 return
             }
+            session.mayMark = !oneOff && session.tls != null && trustedName != null && (hello[3].toInt() and 128) == 0
             val address = socket.inetAddress.hostAddress ?: "a device"
             if (!claimSlot(session, address, takeOver = false)) {
                 session.send(packet(TYPE_ACK, helloAck(STATUS_BUSY, session)))
@@ -962,6 +1014,7 @@ class ScreenHostService : Service() {
             if (onceHeld) {
                 onceKey?.let { key -> runCatching { deviceCore?.endOnce(key) } }
             }
+            RemoteInputService.instance?.mark(session, 35, 0)
             synchronized(clientLock) { if (client === session) client = null }
             session.audioOn = false
             if (synchronized(clientLock) { client } == null) {
@@ -1110,6 +1163,18 @@ class ScreenHostService : Service() {
         if (payload.isEmpty()) return
         val value = if (payload.size >= 5) ByteBuffer.wrap(payload).getInt(1) else 0
         when (payload[0].toInt()) {
+            in 33..35 -> {
+                val kind = payload[0].toInt()
+                if (payload.size != 5 || !session.ready || !session.mayMark || session.preconnectPaused ||
+                    !session.canControl() || !settings().getBoolean(HostActivity.KEY_MARKS, true)) return
+                val now = SystemClock.elapsedRealtime()
+                if (kind == 34 && (now - session.markStart > 10_000 || session.markStart == 0L)) return
+                if (now - session.lastMark < 8 && kind != 35) return
+                session.lastMark = now
+                if (kind == 33) session.markStart = now
+                if (kind == 35) session.markStart = 0L
+                RemoteInputService.instance?.mark(session, kind, value)
+            }
             CONTROL_KEYFRAME -> requestKeyframe()
             CONTROL_CAPABILITIES -> session.send(capabilitiesPacket(session))
             CONTROL_AUDIO -> {
@@ -1565,6 +1630,7 @@ class ScreenHostService : Service() {
         val socket: Socket,
         private val out: OutputStream,
     ) {
+        @Volatile var listenQueue: java.util.concurrent.ArrayBlockingQueue<ByteArray>? = null
         @Volatile var ready = false
         @Volatile var viewOnly = false
         /** The owner's answer or the device's own permission: no option may lift it. */
@@ -1592,6 +1658,9 @@ class ScreenHostService : Service() {
         @Volatile var preconnectPaused = false
         /** One of the person's own devices: may ask for a device-card picture. */
         @Volatile var mayFetchThumbnail = false
+        @Volatile var mayMark = false
+        var lastMark = 0L
+        var markStart = 0L
         /** A picture was asked for before any keyframe existed. */
         @Volatile var thumbnailPending = false
         var lastThumbnailAtMs = 0L
@@ -1683,6 +1752,7 @@ class ScreenHostService : Service() {
         require(header.copyOfRange(0, 4).contentEquals(MAGIC)) { "bad magic" }
         val length = ByteBuffer.wrap(header, 12, 4).int
         require(length in 0..MAX_PAYLOAD) { "bad length $length" }
+        if (header[4].toInt() == 51) require(length == 1 && header[5].toInt() == 0)
         return header[4].toInt() to readFully(input, length)
     }
 

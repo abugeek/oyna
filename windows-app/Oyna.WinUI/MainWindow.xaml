@@ -254,6 +254,7 @@
                         </Button>
                     </Grid>
 
+                    <StackPanel x:Name="DropTransfers" Spacing="6" />
                     <InfoBar
                         x:Name="StaleMyDevicesBanner"
                         IsOpen="False"
@@ -1097,6 +1098,11 @@
                                 <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" local:Loc.Text="main.about" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             </Grid>
                             <TextBlock x:Name="VersionText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <Button x:Name="BrowserWatch" Visibility="Collapsed" />
+                            <ToggleSwitch x:Name="MarksEnabled" />
+                            <ToggleSwitch x:Name="DropEnabled" />
+                            <Button x:Name="DropDestination" Click="PickDropFolder" />
+                            <TextBlock x:Name="DropPath" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" />
                             <ToggleSwitch
                                 x:Name="DetailsToggle"
                                 local:Loc.Header="main.details"

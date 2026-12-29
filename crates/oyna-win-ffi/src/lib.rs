@@ -42,6 +42,11 @@
 #![allow(unsafe_code)] // The FFI boundary is the only unsafe code in this crate.
 
 mod discovery;
+mod drops;
+pub use drops::{
+    oyna_drop_claim, oyna_drop_command, oyna_drop_next, oyna_drop_release, oyna_drop_shared,
+    oyna_drop_start, oyna_drop_stop, oyna_output_preset,
+};
 mod host;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod host_history;
@@ -84,11 +89,11 @@ pub use pairing::{
 pub use presenter::{
     OynaPresenter, OynaPresenterStats, oyna_presenter_bind_session, oyna_presenter_configure,
     oyna_presenter_create, oyna_presenter_create_composition, oyna_presenter_destroy,
-    oyna_presenter_keysym, oyna_presenter_push, oyna_presenter_reproject, oyna_presenter_reset,
-    oyna_presenter_resize, oyna_presenter_set_frame, oyna_presenter_set_log_callback,
-    oyna_presenter_set_relative, oyna_presenter_set_tearing, oyna_presenter_set_visible,
-    oyna_presenter_stats, oyna_presenter_supported, oyna_presenter_swap_chain,
-    oyna_presenter_tearing_active, oyna_presenter_tearing_decision,
+    oyna_presenter_keysym, oyna_presenter_picture, oyna_presenter_push, oyna_presenter_reproject,
+    oyna_presenter_reset, oyna_presenter_resize, oyna_presenter_set_frame,
+    oyna_presenter_set_log_callback, oyna_presenter_set_relative, oyna_presenter_set_tearing,
+    oyna_presenter_set_visible, oyna_presenter_stats, oyna_presenter_supported,
+    oyna_presenter_swap_chain, oyna_presenter_tearing_active, oyna_presenter_tearing_decision,
 };
 pub use prompts::{
     OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_FILES,
@@ -101,20 +106,21 @@ pub use session::{
     OynaCursorCapturedCallback, OynaFileProgress, OynaInfoCallback, OynaMediaPathStats,
     OynaMetrics, OynaModeCallback, OynaNoticeCallback, OynaRumbleCallback, OynaSession,
     OynaSessionCallbacks, OynaStateCallback, OynaStreamInfo, OynaVideoCallback, oyna_auto_relative,
-    oyna_session_activate, oyna_session_attach_pad, oyna_session_cancel_files,
+    oyna_enable_marks, oyna_session_activate, oyna_session_attach_pad, oyna_session_cancel_files,
     oyna_session_cancel_pre_connect, oyna_session_clear_mode_pin, oyna_session_connect,
     oyna_session_cursor_captured, oyna_session_detach_pad, oyna_session_disconnect,
     oyna_session_display_at, oyna_session_display_count, oyna_session_file_detail,
     oyna_session_file_progress, oyna_session_free, oyna_session_game_capability,
-    oyna_session_is_paused, oyna_session_is_preconnected, oyna_session_media_path_stats,
-    oyna_session_metrics, oyna_session_mode, oyna_session_pad_capability,
-    oyna_session_pointer_sensitivity, oyna_session_pre_connect, oyna_session_request_clipboard,
-    oyna_session_request_keyframe, oyna_session_select_display, oyna_session_send_clipboard,
-    oyna_session_send_files, oyna_session_send_key, oyna_session_send_pen,
-    oyna_session_send_pointer, oyna_session_send_relative, oyna_session_send_touch,
-    oyna_session_set_audio, oyna_session_set_bitrate, oyna_session_set_mode,
-    oyna_session_set_paused, oyna_session_set_pointer_sensitivity, oyna_session_state,
-    oyna_session_trigger_tcp_fallback, oyna_session_update_pad, oyna_session_update_pad_raw,
+    oyna_session_is_paused, oyna_session_is_preconnected, oyna_session_listen, oyna_session_mark,
+    oyna_session_media_path_stats, oyna_session_metrics, oyna_session_mode,
+    oyna_session_pad_capability, oyna_session_pointer_sensitivity, oyna_session_pre_connect,
+    oyna_session_request_clipboard, oyna_session_request_keyframe, oyna_session_select_display,
+    oyna_session_send_clipboard, oyna_session_send_files, oyna_session_send_key,
+    oyna_session_send_pen, oyna_session_send_pointer, oyna_session_send_relative,
+    oyna_session_send_touch, oyna_session_set_audio, oyna_session_set_bitrate,
+    oyna_session_set_mode, oyna_session_set_paused, oyna_session_set_pointer_sensitivity,
+    oyna_session_state, oyna_session_trigger_tcp_fallback, oyna_session_update_pad,
+    oyna_session_update_pad_raw, oyna_take_mark,
 };
 pub use thumbnail::{OYNA_THUMBNAIL_MAX_SIDE, nv12_to_bgra, oyna_thumbnail_fetch};
 
@@ -168,7 +174,8 @@ pub use thumbnail::{OYNA_THUMBNAIL_MAX_SIDE, nv12_to_bgra, oyna_thumbnail_fetch}
 /// itself in the consent and remember prompts' `digits`, and
 /// `oyna_thumbnail_fetch` (a live picture for the card of one of your own
 /// devices, decoded with Windows' H.264 decoder).
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 19;
+/// Version 20 adds audio-only sessions and one-shot picture readback.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 23;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;

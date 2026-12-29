@@ -81,6 +81,9 @@ pub enum ControlCommand {
     Thumbnail = 30,
     ClipboardSync = 31,
     ReceiveFiles = 32,
+    MarkStart = 33,
+    MarkPoint = 34,
+    MarkClear = 35,
 }
 
 impl ControlCommand {
@@ -110,6 +113,9 @@ impl ControlCommand {
             30 => Some(Self::Thumbnail),
             31 => Some(Self::ClipboardSync),
             32 => Some(Self::ReceiveFiles),
+            33 => Some(Self::MarkStart),
+            34 => Some(Self::MarkPoint),
+            35 => Some(Self::MarkClear),
             _ => None,
         }
     }

@@ -57,11 +57,13 @@ const TAG_NAME: u8 = 2;
 #[must_use]
 pub const fn max_drop_payload(raw_type: u8) -> Option<usize> {
     match PacketType::from_wire(raw_type) {
+        Some(PacketType::DeviceAction) => Some(9),
+        Some(PacketType::SharedItem) => Some(32 * 1024),
         Some(PacketType::DropHello) => Some(MAX_DROP_HELLO),
         Some(PacketType::DropNear) => Some(NEAR_HEADER + DROP_GRID_LEN),
         Some(PacketType::DropMotion) => Some(DROP_MOTION_LEN),
         Some(PacketType::DropPreview) => Some(MAX_DROP_PREVIEW),
-        Some(PacketType::DropShow) => Some(2),
+        Some(PacketType::DropShow | PacketType::Battery) => Some(2),
         Some(PacketType::DropShowReply) => Some(1),
         Some(PacketType::FileOffer) => {
             Some(files::OFFER_HEADER_LEN + DEFAULT_MAX_FILES as usize * (10 + MAX_NAME_BYTES))
@@ -515,7 +517,7 @@ mod tests {
     #[test]
     fn only_drop_and_file_messages_are_allowed() {
         for raw in 0..=u8::MAX {
-            let allowed = matches!(raw, 20..=25 | 45..=50);
+            let allowed = matches!(raw, 20..=25 | 45..=50 | 52..=54);
             assert_eq!(max_drop_payload(raw).is_some(), allowed, "type {raw}");
         }
     }
