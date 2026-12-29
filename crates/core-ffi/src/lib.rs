@@ -726,7 +726,7 @@ pub struct Core {
     offer: SharedGate,
     info: Mutex<DeviceInfo>,
     listener: Mutex<Option<Arc<dyn DeviceEventListener>>>,
-    resumption: oc::Resumption,
+    sessions: oc::TrustedSessionConfigs,
     #[cfg(unix)]
     meetings: Arc<oyna_drop::Meetings>,
     data_dir: String,
@@ -786,13 +786,21 @@ impl Core {
             name: resolved_name,
             platform,
         };
+        let identity = Arc::new(identity);
+        let trust = Arc::new(Mutex::new(trust));
+        let sessions = oc::TrustedSessionConfigs::new(
+            Arc::clone(&identity),
+            trust.clone(),
+            &oc::Resumption::new(),
+        )
+        .map_err(session_error)?;
         Ok(Arc::new(Self {
-            identity: Arc::new(identity),
-            trust: Arc::new(Mutex::new(trust)),
+            identity,
+            trust,
             offer: Arc::new(Mutex::new(None)),
             info: Mutex::new(info),
             listener: Mutex::new(None),
-            resumption: oc::Resumption::new(),
+            sessions,
             #[cfg(unix)]
             meetings: Arc::default(),
             data_dir,
@@ -1508,14 +1516,12 @@ impl Core {
     /// connection decides whether to trust it. Otherwise only trusted devices
     /// are accepted. The first [`TlsSession::take_outgoing`] is the ClientHello.
     pub fn start_client_session(&self, pairing: bool) -> Result<Arc<TlsSession>, CoreError> {
-        let peers = if pairing {
-            oc::PeerVerification::AnyKeyForPairing
+        let session = if pairing {
+            oc::StreamSession::client(&self.identity, oc::PeerVerification::AnyKeyForPairing, true)
         } else {
-            oc::PeerVerification::Trusted(Arc::clone(&self.trust) as Arc<dyn oc::PeerPolicy>)
-        };
-        let session =
-            oc::StreamSession::client_with(&self.identity, peers, pairing, &self.resumption)
-                .map_err(session_error)?;
+            oc::StreamSession::trusted_client(&self.sessions)
+        }
+        .map_err(session_error)?;
         Ok(Arc::new(TlsSession {
             inner: Mutex::new(session),
         }))
@@ -1559,14 +1565,8 @@ impl Core {
         &self,
         client_hello: Vec<u8>,
     ) -> Result<Arc<TlsSession>, CoreError> {
-        let trusted = Arc::clone(&self.trust) as Arc<dyn oc::PeerPolicy>;
-        match oc::StreamSession::server_with(
-            &self.identity,
-            trusted,
-            &client_hello,
-            &self.resumption,
-        )
-        .map_err(session_error)?
+        match oc::StreamSession::server_cached(&self.sessions, &client_hello)
+            .map_err(session_error)?
         {
             Some(session) => Ok(Arc::new(TlsSession {
                 inner: Mutex::new(session),
@@ -2260,6 +2260,71 @@ pub(crate) mod tests {
         assert!(matches!(err, CoreError::Offer(_)));
     }
 
+    /// In-process TLS only, excluding disk, user approval and network time.
+    #[test]
+    #[ignore = "run explicitly in release mode to measure handshake CPU time"]
+    fn measure_trusted_handshakes() {
+        let (viewer, _viewer_dir) = device("Phone");
+        let (host, _host_dir) = device("PC");
+        viewer
+            .add_local_sibling(host.public_key(), "PC".into(), Platform::Windows)
+            .unwrap();
+        host.add_local_sibling(viewer.public_key(), "Phone".into(), Platform::Android)
+            .unwrap();
+        let mut full = Vec::new();
+        let mut resumed = Vec::new();
+        for _ in 0..101 {
+            // Same identity and trust policy, fresh ticket stores for each pair.
+            let settings = oc::TrustedSessionConfigs::new(
+                Arc::clone(&viewer.identity),
+                viewer.trust.clone(),
+                &oc::Resumption::new(),
+            )
+            .unwrap();
+            for (expected, samples) in [(false, &mut full), (true, &mut resumed)] {
+                let start = std::time::Instant::now();
+                let client = TlsSession {
+                    inner: Mutex::new(oc::StreamSession::trusted_client(&settings).unwrap()),
+                };
+                let server = host
+                    .start_server_session(client.take_outgoing().unwrap())
+                    .unwrap();
+                pump(&client, &server);
+                samples.push(start.elapsed().as_micros());
+                assert_eq!(client.inner.lock().unwrap().is_resumed(), expected);
+                assert_eq!(server.inner.lock().unwrap().is_resumed(), expected);
+            }
+        }
+        for (kind, mut samples) in [("full", full), ("resumed", resumed)] {
+            samples.sort_unstable();
+            eprintln!(
+                "trusted_tls kind={kind} n=101 p50_us={} p95_us={}",
+                samples[50], samples[95]
+            );
+        }
+    }
+
+    #[test]
+    fn ffi_revoked_host_cannot_resume_or_release_data() {
+        let (viewer, _viewer_dir) = device("Phone");
+        let (host, _host_dir) = device("PC");
+        viewer
+            .add_local_sibling(host.public_key(), "PC".into(), Platform::Windows)
+            .unwrap();
+        host.add_local_sibling(viewer.public_key(), "Phone".into(), Platform::Android)
+            .unwrap();
+        let _ = connect(&viewer, &host, false);
+        viewer.revoke(host.public_key()).unwrap();
+        let client = viewer.start_client_session(false).unwrap();
+        let server = host
+            .start_server_session(client.take_outgoing().unwrap())
+            .unwrap();
+        assert!(client.receive(server.take_outgoing().unwrap()).is_err());
+        assert!(client.inner.lock().unwrap().is_resumed());
+        assert!(client.take_outgoing().is_err());
+        assert!(client.session_keys().is_err());
+    }
+
     #[test]
     fn ffi_trusted_session_supports_tls_resumption() {
         let (viewer, _viewer_dir) = device("Phone");
@@ -2295,5 +2360,31 @@ pub(crate) mod tests {
         assert_eq!(exchange(&c1, &s1, b"first".to_vec()), b"first");
         let (c2, s2) = connect(&viewer, &host, false);
         assert_eq!(exchange(&c2, &s2, b"second".to_vec()), b"second");
+        assert!(!c1.inner.lock().unwrap().is_resumed());
+        assert!(c2.inner.lock().unwrap().is_resumed());
+        assert!(s2.inner.lock().unwrap().is_resumed());
+        // Keep the exporter bytes out of assertion failure messages.
+        let rotated =
+            c1.session_keys().unwrap().media_secret != c2.session_keys().unwrap().media_secret;
+        assert!(
+            rotated,
+            "the resumed session must derive a fresh media secret"
+        );
+
+        host.revoke(viewer.identity.public_key().to_vec()).unwrap();
+        let client = viewer.start_client_session(false).unwrap();
+        let server = host
+            .start_server_session(client.take_outgoing().unwrap())
+            .unwrap();
+        let finished = client.receive(server.take_outgoing().unwrap()).unwrap();
+        assert!(client.inner.lock().unwrap().is_resumed());
+        assert!(server.receive(finished).is_err());
+        assert!(server.session_keys().is_err());
+        assert!(
+            server
+                .receive(client.send(b"late".to_vec()).unwrap())
+                .is_err()
+        );
+        assert_eq!(server.read(4096), Vec::<u8>::new());
     }
 }

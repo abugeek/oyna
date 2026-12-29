@@ -23,7 +23,8 @@ use std::sync::Arc;
 
 use super::{
     PAIRING_SERVER_NAME, PeerPolicy, PeerVerification, Resumption, SessionError, SessionKeys,
-    pairing_channel_binding, peer_public_key, session_keys, upgrade_channel_binding, verify_peer,
+    TrustedSessionConfigs, pairing_channel_binding, peer_public_key, session_keys,
+    upgrade_channel_binding, verify_peer,
 };
 use crate::identity::{Identity, PUBLIC_KEY_LEN};
 
@@ -53,6 +54,7 @@ pub struct StreamSession {
     /// What the connection accepts, kept for the post-handshake re-check that
     /// a resumed handshake skips in rustls.
     peers: PeerVerification,
+    rejected: bool,
     plaintext: Vec<u8>,
 }
 
@@ -68,8 +70,12 @@ impl StreamSession {
         Self::client_with(identity, peers, pairing, &Resumption::new())
     }
 
-    /// [`StreamSession::client`] with a resumption store, so a reconnect to the
-    /// same host can be a resumed handshake.
+    /// Reuse the trusted verifier and resolver to allow TLS resumption.
+    pub fn trusted_client(configs: &TrustedSessionConfigs) -> Result<Self, SessionError> {
+        Self::start_client(configs.client(), configs.peers.clone(), false)
+    }
+
+    /// Builds a fresh configuration. For reconnects use [`Self::trusted_client`].
     pub fn client_with(
         identity: &Arc<Identity>,
         peers: PeerVerification,
@@ -78,6 +84,14 @@ impl StreamSession {
     ) -> Result<Self, SessionError> {
         let config: Arc<ClientConfig> =
             super::client_config_with(identity, peers.clone(), resumption)?;
+        Self::start_client(config, peers, pairing)
+    }
+
+    fn start_client(
+        config: Arc<ClientConfig>,
+        peers: PeerVerification,
+        pairing: bool,
+    ) -> Result<Self, SessionError> {
         let name = if pairing {
             super::pairing_server_name()
         } else {
@@ -90,6 +104,7 @@ impl StreamSession {
             pairing,
             once: false,
             peers,
+            rejected: false,
             plaintext: Vec::new(),
         })
     }
@@ -108,6 +123,7 @@ impl StreamSession {
             pairing: false,
             once: false,
             peers: PeerVerification::AnyKeyForPairing,
+            rejected: false,
             plaintext: Vec::new(),
         })
     }
@@ -127,6 +143,7 @@ impl StreamSession {
             pairing: false,
             once: true,
             peers,
+            rejected: false,
             plaintext: Vec::new(),
         })
     }
@@ -153,6 +170,30 @@ impl StreamSession {
         client_hello: &[u8],
         resumption: &Resumption,
     ) -> Result<Option<Self>, SessionError> {
+        Self::accept(identity, client_hello, || {
+            let peers = PeerVerification::Trusted(trusted);
+            Ok((
+                super::server_config_with(identity, peers.clone(), resumption)?,
+                peers,
+            ))
+        })
+    }
+
+    /// Select the prepared configuration only for trusted device sessions.
+    pub fn server_cached(
+        configs: &TrustedSessionConfigs,
+        client_hello: &[u8],
+    ) -> Result<Option<Self>, SessionError> {
+        Self::accept(&configs.identity, client_hello, || {
+            Ok((configs.server(), configs.peers.clone()))
+        })
+    }
+
+    fn accept(
+        identity: &Arc<Identity>,
+        client_hello: &[u8],
+        trusted: impl FnOnce() -> Result<(Arc<ServerConfig>, PeerVerification), SessionError>,
+    ) -> Result<Option<Self>, SessionError> {
         let mut acceptor = Acceptor::default();
         let mut cursor = client_hello;
         acceptor.read_tls(&mut cursor)?;
@@ -166,13 +207,13 @@ impl StreamSession {
         };
         let pairing = accepted.client_hello().server_name() == Some(PAIRING_SERVER_NAME);
         let once = accepted.client_hello().server_name() == Some(super::ONCE_SERVER_NAME);
-        let peers = if pairing || once {
-            PeerVerification::AnyKeyForPairing
+        let (config, peers) = if pairing || once {
+            // Never share trusted tickets with admission or pairing handshakes.
+            let peers = PeerVerification::AnyKeyForPairing;
+            (super::server_config(identity, peers.clone())?, peers)
         } else {
-            PeerVerification::Trusted(trusted)
+            trusted()?
         };
-        let config: Arc<ServerConfig> =
-            super::server_config_with(identity, peers.clone(), resumption)?;
         let mut connection = accepted.into_connection(config).map_err(|(error, alert)| {
             let _ = alert;
             error
@@ -186,6 +227,7 @@ impl StreamSession {
             pairing,
             once,
             peers,
+            rejected: false,
             plaintext: Vec::new(),
         }))
     }
@@ -216,8 +258,15 @@ impl StreamSession {
         }
     }
 
+    /// Whether rustls negotiated a resumed handshake.
+    #[must_use]
+    pub fn is_resumed(&self) -> bool {
+        self.connection.handshake_kind() == Some(rustls::HandshakeKind::Resumed)
+    }
+
     /// Bytes waiting for the socket, including the initial ClientHello.
     pub fn take_outgoing(&mut self) -> Result<Vec<u8>, SessionError> {
+        self.check_admission()?;
         let mut out = Vec::new();
         loop {
             let written = self.connection.write_tls(&mut out)?;
@@ -230,6 +279,7 @@ impl StreamSession {
 
     /// Feeds bytes read from the socket and returns the bytes to write back.
     pub fn receive(&mut self, bytes: &[u8]) -> Result<Vec<u8>, SessionError> {
+        self.check_admission()?;
         let mut input = bytes;
         while !input.is_empty() {
             let read = self.connection.read_tls(&mut input)?;
@@ -239,7 +289,19 @@ impl StreamSession {
             // Process after every read: rustls's deframer buffer holds only a
             // few KiB, and a 16 KiB socket read would otherwise overflow it
             // before any of it is decoded.
+            let handshaking = self.is_handshaking();
             self.connection.process_new_packets()?;
+            if handshaking
+                && !self.is_handshaking()
+                && matches!(self.peers, PeerVerification::Trusted(_))
+            {
+                // Check the restored certificate before releasing any data or
+                // returning the final handshake flight to a native caller.
+                if let Err(error) = self.verify_peer() {
+                    self.rejected = true;
+                    return Err(error);
+                }
+            }
             self.drain_plaintext()?;
         }
         self.take_outgoing()
@@ -251,6 +313,7 @@ impl StreamSession {
     /// chunks and drain the encrypted records between them. The app's socket
     /// write must happen promptly after each call to keep the buffer clear.
     pub fn send(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, SessionError> {
+        self.check_admission()?;
         let mut outgoing = Vec::new();
         let mut remaining = plaintext;
         while !remaining.is_empty() {
@@ -307,6 +370,7 @@ impl StreamSession {
 
     /// The pairing transcript's channel binding. Only valid after the handshake.
     pub fn pairing_binding(&self) -> Result<[u8; 32], SessionError> {
+        self.check_admission()?;
         match &self.connection {
             Connection::Client(connection) => pairing_channel_binding(connection),
             Connection::Server(connection) => pairing_channel_binding(connection),
@@ -315,6 +379,7 @@ impl StreamSession {
 
     /// The long-code upgrade binding. Only valid after the handshake.
     pub fn upgrade_binding(&self) -> Result<[u8; 32], SessionError> {
+        self.check_admission()?;
         match &self.connection {
             Connection::Client(connection) => upgrade_channel_binding(connection),
             Connection::Server(connection) => upgrade_channel_binding(connection),
@@ -323,9 +388,20 @@ impl StreamSession {
 
     /// The media secret and nonce. Only valid after the handshake.
     pub fn session_keys(&self) -> Result<SessionKeys, SessionError> {
+        self.check_admission()?;
         match &self.connection {
             Connection::Client(connection) => session_keys(connection),
             Connection::Server(connection) => session_keys(connection),
+        }
+    }
+
+    // A failed post-handshake check is terminal, even if the native caller
+    // mistakenly retries on the same session.
+    fn check_admission(&self) -> Result<(), SessionError> {
+        if self.rejected {
+            Err(SessionError::UntrustedPeer)
+        } else {
+            Ok(())
         }
     }
 

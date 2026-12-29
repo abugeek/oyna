@@ -107,6 +107,46 @@ pub fn server_config(
     server_config_with(identity, peers, &Resumption::new())
 }
 
+/// Trusted TLS settings prepared once when a device opens. Rustls requires
+/// the same verifier and credential resolver instances to resume a client.
+/// The policy reads live trust on each handshake, including resumptions.
+#[derive(Debug)]
+pub struct TrustedSessionConfigs {
+    identity: Arc<Identity>,
+    peers: PeerVerification,
+    client: Arc<ClientConfig>,
+    server: Arc<ServerConfig>,
+}
+
+impl TrustedSessionConfigs {
+    /// Bind both roles to the same device, policy and runtime ticket stores.
+    pub fn new(
+        identity: Arc<Identity>,
+        policy: Arc<dyn PeerPolicy>,
+        resumption: &Resumption,
+    ) -> Result<Self, SessionError> {
+        let peers = PeerVerification::Trusted(policy);
+        Ok(Self {
+            client: client_config_with(&identity, peers.clone(), resumption)?,
+            server: server_config_with(&identity, peers.clone(), resumption)?,
+            identity,
+            peers,
+        })
+    }
+
+    /// Trusted viewer connections only.
+    #[must_use]
+    pub fn client(&self) -> Arc<ClientConfig> {
+        Arc::clone(&self.client)
+    }
+
+    /// Trusted host connections only.
+    #[must_use]
+    pub fn server(&self) -> Arc<ServerConfig> {
+        Arc::clone(&self.server)
+    }
+}
+
 /// The server side of a connection, resuming with the tickets in `resumption`.
 ///
 /// Only TLS 1.3 is offered, the tickets are stateful (so single use) and

@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use oyna_core::{
     DEVICE_NAME_FILE, DeviceEvent, DeviceId, DeviceKind, EMBLEM_SEED_LEN, Identity, KeyStore,
-    KeyStoreError, Message, NameUpdate, PairedPeer, PairingSession, PairingTier, PeerPolicy,
-    PeerVerification, Platform, Resumption, TrustError, TrustStore, client_config_with,
-    has_chosen_name, load_device_name, save_device_name,
+    KeyStoreError, Message, NameUpdate, PairedPeer, PairingSession, PairingTier, Platform,
+    Resumption, TrustError, TrustStore, TrustedSessionConfigs, has_chosen_name, load_device_name,
+    save_device_name,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -28,14 +28,7 @@ pub struct DeviceRuntime {
     /// TLS 1.3 tickets this runtime keeps: the host side's issued sessions and
     /// the viewer side's tickets for hosts it may resume (plan 18 SC1).
     resumption: Resumption,
-    /// The device-session client configuration, built once.
-    ///
-    /// Rustls refuses to resume a session across a different
-    /// `ServerCertVerifier` or `ResolvesClientCert` instance, so a fresh
-    /// configuration per connect would never resume. The trust policy inside
-    /// it reads the live store, so caching the configuration does not cache the
-    /// trust decision.
-    client_config: Mutex<Option<Arc<rustls::ClientConfig>>>,
+    pub(crate) sessions: TrustedSessionConfigs,
 }
 
 impl DeviceRuntime {
@@ -78,16 +71,20 @@ impl DeviceRuntime {
                 resumption.import_server_tickets(tickets);
             }
         }
+        let identity = Arc::new(identity);
+        let trust = Arc::new(Mutex::new(trust));
+        let sessions =
+            TrustedSessionConfigs::new(Arc::clone(&identity), trust.clone(), &resumption)?;
         Ok(Self {
-            identity: Arc::new(identity),
-            trust: Arc::new(Mutex::new(trust)),
+            identity,
+            trust,
             key_store,
             data_dir: data_dir.to_path_buf(),
             name: Mutex::new(name),
             name_counter: Mutex::new(name_counter),
             platform,
             resumption,
-            client_config: Mutex::new(None),
+            sessions,
         })
     }
 
@@ -212,31 +209,6 @@ impl DeviceRuntime {
         std::fs::write(&tmp, sealed)?;
         std::fs::rename(&tmp, &tickets_file)?;
         Ok(())
-    }
-
-    /// The client configuration every device session uses.
-    ///
-    /// Built on first use and reused after that, because TLS 1.3 resumption
-    /// only works when the verifier and certificate resolver are the same
-    /// instances the ticket was issued under. The peer policy inside it is the
-    /// shared trust store, not a snapshot, so a revocation between two
-    /// connections still applies.
-    pub(crate) fn session_client_config(&self) -> Result<Arc<rustls::ClientConfig>, DeviceError> {
-        let mut slot = self
-            .client_config
-            .lock()
-            .map_err(|_| DeviceError::Protocol("client configuration lock poisoned"))?;
-        if let Some(config) = slot.as_ref() {
-            return Ok(Arc::clone(config));
-        }
-        let policy: Arc<dyn PeerPolicy> = self.trust.clone();
-        let config = client_config_with(
-            &self.identity,
-            PeerVerification::Trusted(policy),
-            &self.resumption,
-        )?;
-        *slot = Some(Arc::clone(&config));
-        Ok(config)
     }
 
     fn lock_trust(&self) -> Result<std::sync::MutexGuard<'_, TrustStore>, DeviceError> {

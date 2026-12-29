@@ -52,7 +52,7 @@ pub async fn connect_session(
     runtime: &DeviceRuntime,
 ) -> Result<(TlsStream<TcpStream>, SessionSecrets), DeviceError> {
     let peers = PeerVerification::Trusted(runtime.trust().clone());
-    let config = runtime.session_client_config()?;
+    let config = runtime.sessions.client();
     let tls = tokio::time::timeout(
         HANDSHAKE_TIMEOUT,
         TlsConnector::from(config).connect(server_name(), stream),
