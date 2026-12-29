@@ -45,6 +45,19 @@ def percentile95(values):
     return sorted(values)[math.ceil(0.95 * len(values)) - 1]
 
 
+def check_budget(groups, expected, budget_ms):
+    """Count every attempt and check the unrounded p95 against a strict limit."""
+    if len(groups) != 1:
+        return False, "Use one platform, origin and endpoint per budget check"
+    rows = next(iter(groups.values()))
+    times = [row[-1] for row in rows]
+    limit_us = budget_ms * 1000
+    fast = sum(value < limit_us for value in times)
+    passed = len(times) == expected and percentile95(times) < limit_us
+    result = "PASS" if passed else "FAIL"
+    return passed, f"{result} {fast}/{expected} attempts below {budget_ms} ms"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("logs", nargs="*", help="Text logs to pool, or stdin if omitted")
@@ -52,10 +65,14 @@ def main():
                         help="Only include this viewer action")
     parser.add_argument("--expected-attempts", type=int,
                         help="Fail if the total complete sample count differs from the number of attempts")
+    parser.add_argument("--budget-ms", type=int,
+                        help="Require complete results and p95 strictly below this many milliseconds")
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args()
     if args.expected_attempts is not None and args.expected_attempts < 1:
         parser.error("--expected-attempts must be positive")
+    if args.budget_ms is not None and (args.budget_ms <= 0 or not args.expected_attempts or not args.origin):
+        parser.error("--budget-ms requires a positive limit, --origin and --expected-attempts")
     if args.selftest:
         line = ("prefix oyna_startup platform=ios origin=card endpoint=metal "
                 "open_us=300 stream_us=2000 video_us=3000 decoded_us=4010 first_us=9900")
@@ -68,6 +85,12 @@ def main():
             selected, rejected = collect(mixed, action)
             assert not rejected and list(selected) == [("ios", action, "metal")]
         assert percentile95(range(1, 21)) == 19
+        series = {"one": [[299999]] * 19 + [[300001]]}
+        assert check_budget(series, 20, 300)[0]
+        assert not check_budget(series, 21, 300)[0]
+        assert not check_budget({**series, "other": [[1]]}, 21, 300)[0]
+        series["one"][0] = [300000]
+        assert not check_budget(series, 20, 300)[0]
         print("Startup log checks passed")
         return 0
     with fileinput.input(args.logs, encoding="utf-8", errors="replace") as lines:
@@ -80,11 +103,19 @@ def main():
     if not groups:
         print("No complete startup samples", file=sys.stderr)
         return 1
+    if args.budget_ms:
+        if rejected:
+            print("Cannot verify budget with malformed records", file=sys.stderr)
+            return 1
+        passed, message = check_budget(groups, args.expected_attempts, args.budget_ms)
+        print(message, file=sys.stderr)
+    else:
+        passed = args.expected_attempts is None or completed == args.expected_attempts
     print("platform origin endpoint n statistic " + " ".join(c + "_ms" for c in COLUMNS))
     for key, rows in sorted(groups.items()):
         for label, reducer in (("median", statistics.median), ("p95", percentile95)):
             print(*key, len(rows), label, *(f"{reducer(v) / 1000:.3f}" for v in zip(*rows)))
-    return int(args.expected_attempts is not None and completed != args.expected_attempts)
+    return int(not passed)
 
 
 if __name__ == "__main__":

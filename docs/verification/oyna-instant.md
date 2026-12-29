@@ -65,6 +65,33 @@ The analyzer separates platform, origin and endpoint. `card` starts at opening a
 
 The earliest milestone in each stage wins. If the first drawable is skipped, the present interval includes the wait for a later successful display. Percentiles are computed per interval. Adding the per-stage percentiles will generally give a different number from the total percentile.
 
+### Checking the 300 ms paired LAN budget
+
+Use one viewer, one paired LAN host, one display endpoint and one connection condition per file. Verify the route and the pairing on the devices. The log has no network address or peer identifier and cannot establish either fact. Record at least 20 attempts. Keep host process launches, immediate clicks, and deliberate hovers separate. Record timeouts and retries even if a later open succeeds.
+
+```sh
+python3 scripts/measure-startup.py --origin card --expected-attempts 20 --budget-ms 300 paired-lan.log
+```
+
+The check requires all expected presentations and a nearest-rank p95 strictly below 300,000 microseconds. With 20 samples at least 19 must beat the deadline. Incomplete or unordered records, mixing endpoints or platforms, and missing or extra samples fail the check. The count alone cannot detect a duplicate masking a failed attempt. The same flags with `--origin link`, `connect` or `activity` measure their own paths and do not qualify as card results.
+
+To automate an Android card run, install the debug app and test APK and specify the exact visible card name. Use a device whose card is visible without scrolling. The test waits for a single online, paired screen-sharing device, then invokes the normal Compose click and closes the session after presentation. A missing or ambiguous card stops the run. No dialog is approved. Save only the current run's timing lines.
+
+```sh
+adb shell am instrument -w \
+  -e class 'oyna.abugeek.mobile.LiveStartupTest#pairedCardToFirstPresentation' \
+  -e startupCard '"Office PC"' -e startupTrials 20 \
+  oyna.abugeek.android.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The Mac viewer can start a standby connection after 120 ms of hovering over a nearby My Device with a current preview. The Rust viewer declines on battery, expires a ready connection after three seconds and compares both the complete request and the identity runtime on click. Windows hands the standby off before activating the window, so a focus change from the click cannot cancel it. On both platforms include the immediate click case where no standby was available. Keep the pointer off the card for more than three seconds before each such trial.
+
+The Rust host can enqueue its first keyframe before native capture setup returns. TCP still sends the acknowledgement and capabilities first. The regression test holds audio startup until video is encoded, then holds the capture handle until the viewer receives the keyframe.
+
+```sh
+cargo test -p oyna-host-engine capture_overlaps_audio_but_tcp_video_follows_capabilities
+```
+
 ### Live first-frame checks
 
 For a paired device, start a fresh log, click the device card 20 times, and close each session after the first frame. Keep a separate count of failed opens. On Windows use the WinUI log above with a matching native presenter. For Android use the device log, for example `adb logcat -T 1 -s Oyna:I`. Filter to timing lines before sharing. Run each condition separately.
@@ -119,6 +146,23 @@ On a fresh host with display lookup warmed, the first iPhone connection took 2,6
 | Warmup run 3 | 5.2 ms | 609 ms |
 
 The viewer started several seconds after each process launched. Opening immediately can still overlap the warmup. Three launches are too few for a cold-start percentile. The third process served a full batch of 20 successful connections including that first opening. Its median was 381 ms and p95 was 616 ms. The earlier timeout remains a separate failure.
+
+### LAN budget investigation
+
+These runs used two physical phones over Wi-Fi, a Mac loopback viewer and the view-only Swift Mac test host with a temporary TLS pin, TCP, H.264, 1114 × 720 at 30 fps. They include a real capture and presentation. They exclude paired-card activation. Each series has 20 attempts and 20 presentations. Times in the last two columns are milliseconds.
+
+| Condition | Origin | Below 300 ms | Median | p95 |
+| --- | --- | ---: | ---: | ---: |
+| iPhone, baseline | Connect action | 0/20 | 343 | 390 |
+| iPhone, extra screenshot experiment | Connect action | 3/20 | 336 | 452 |
+| HONOR X8, loaded Mac | Link confirmation button | 0/20 | 728 | 902 |
+| iPhone, loaded Mac | Connect action | 0/20 | 596 | 914 |
+| Mac loopback, after builds | Test viewer open | 1/20 | 624 | 958 |
+| HONOR X8, after builds | Link confirmation button | 0/20 | 1,027 | 1,194 |
+
+The extra screenshot experiment was removed after p95 rose. The retained Swift host change caches the main display descriptor until display reconfiguration. It retains no desktop image. Median display lookup was 43.4 ms at baseline and 0.3–0.5 ms in the two loaded runs. Under load, capture start to ACK alone reached 479 ms p95 for Android and 389 ms for iPhone. After the builds finished, the Mac was still busy. Capture to ACK reached 520 ms p95 in the Honor repeat and 591 ms in the loopback run. System load varied, so these series cannot isolate the effect of the client changes.
+
+The PC was discoverable but Android required pairing and the paired-card test stopped before clicking. One iPhone batch ended before its first attempt because the app did not meet the runner's active-state checks. The iPhone was locked during the final repeat. These setup failures produced no presentations. No result here establishes the paired LAN budget. Repeat the card check over device TLS on each viewer, including Windows, before claiming it.
 
 ### Local Mac rendering check
 
