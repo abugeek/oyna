@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rerun-if-changed=native/DecoderQueue.h");
     println!("cargo:rerun-if-changed=native/OynaNativeVideoWindows.cpp");
     // The rig-capturable define changes the compiled surface, so a changed
     // value must rebuild the C++ (Cargo does not track env reads itself).

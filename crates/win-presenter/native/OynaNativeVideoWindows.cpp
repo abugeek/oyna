@@ -43,7 +43,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
-#include <deque>
+#include "DecoderQueue.h"
 #include <fstream>
 #include <mutex>
 #include <string>
@@ -111,12 +111,7 @@ GUID CodecSubtype(int codec) {
     }
 }
 
-struct Frame {
-    std::vector<uint8_t> data;
-    uint64_t pts_us = 0;
-    bool keyframe = false;
-    std::chrono::steady_clock::time_point arrived;
-};
+using oyna::Frame;
 
 // How far behind the newest received frame the last presented frame is, in
 // milliseconds. This is the part of the glass-to-glass delay that belongs to
@@ -164,7 +159,6 @@ struct Handle {
     std::atomic<uint64_t> last_present_tick{0};
     std::atomic<uint64_t> last_stall_request{0};
     std::atomic<bool> stop{false};
-    std::atomic<bool> reset_requested{false};
     /// The shell asked for tearing presents (plan 08 M3). The swap chain flag
     /// is fixed at creation, so a change sets `swapchain_dirty` and the render
     /// thread rebuilds it — one thread owns the swap chain, always.
@@ -177,7 +171,7 @@ struct Handle {
 
     std::mutex mutex;
     std::condition_variable condition;
-    std::deque<Frame> queue;
+    oyna::DecoderQueue queue;
 
     std::thread thread;
 
@@ -507,23 +501,29 @@ LRESULT CALLBACK SurfaceWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARA
             GetClientRect(hwnd, &client);
             const int client_width = std::max(1L, client.right - client.left);
             const int client_height = std::max(1L, client.bottom - client.top);
-            if (handle->stream_width > 0 && handle->stream_height > 0) {
+            int stream_width, stream_height;
+            {
+                std::lock_guard<std::mutex> lock(handle->mutex);
+                stream_width = handle->stream_width;
+                stream_height = handle->stream_height;
+            }
+            if (stream_width > 0 && stream_height > 0) {
                 const double scale = std::min(
-                    static_cast<double>(client_width) / handle->stream_width,
-                    static_cast<double>(client_height) / handle->stream_height);
+                    static_cast<double>(client_width) / stream_width,
+                    static_cast<double>(client_height) / stream_height);
                 if (scale > 0.0) {
                     const int content_width =
-                        static_cast<int>(std::lround(handle->stream_width * scale));
+                        static_cast<int>(std::lround(stream_width * scale));
                     const int content_height =
-                        static_cast<int>(std::lround(handle->stream_height * scale));
+                        static_cast<int>(std::lround(stream_height * scale));
                     const int offset_x = (client_width - content_width) / 2;
                     const int offset_y = (client_height - content_height) / 2;
                     framebuffer_x = static_cast<int>(
                         std::lround((point.x - offset_x) / scale));
                     framebuffer_y = static_cast<int>(
                         std::lround((point.y - offset_y) / scale));
-                    framebuffer_x = std::clamp(framebuffer_x, 0, handle->stream_width - 1);
-                    framebuffer_y = std::clamp(framebuffer_y, 0, handle->stream_height - 1);
+                    framebuffer_x = std::clamp(framebuffer_x, 0, stream_width - 1);
+                    framebuffer_y = std::clamp(framebuffer_y, 0, stream_height - 1);
                 }
             }
             g_input_fn(handle, action, framebuffer_x, framebuffer_y, buttons, wheel);
@@ -814,6 +814,7 @@ bool ConfigureOutputType(Handle *handle) {
             UINT32 height = 0;
             MFGetAttributeSize(output.Get(), MF_MT_FRAME_SIZE, &width, &height);
             if (width > 0 && height > 0) {
+                std::lock_guard<std::mutex> lock(handle->mutex);
                 handle->stream_width = static_cast<int>(width);
                 handle->stream_height = static_cast<int>(height);
             }
@@ -1505,6 +1506,7 @@ bool DecodeFrame(Handle *handle, const Frame &frame) {
     HRESULT hr = handle->decoder->ProcessInput(0, sample.Get(), 0);
     if (hr == MF_E_NOTACCEPTING) {
         DrainOutputs(handle);
+        if (!handle->decoder) return false;
         hr = handle->decoder->ProcessInput(0, sample.Get(), 0);
     }
     if (FAILED(hr)) {
@@ -1515,6 +1517,7 @@ bool DecodeFrame(Handle *handle, const Frame &frame) {
         return false;
     }
     DrainOutputs(handle);
+    if (!handle->decoder) return false;
     if (handle->decoded.load() == decoded_before && last_present != 0 &&
         now - last_present >= kDecoderStallMs && now - last_stall >= kStallRequestMs) {
         handle->last_stall_request.store(now);
@@ -1531,34 +1534,46 @@ void RenderLoop(Handle *handle) {
         handle->status.store(2);
         return;
     }
+    // The stream is negotiated before surface creation. Start the MFT
+    // while WinUI attaches the panel and the host delivers its first IDR.
+    // DecodeFrame retries on demand if a driver rejects the early open.
+    EnsureDecoder(handle);
     handle->status.store(1);
     auto last_log = std::chrono::steady_clock::now();
     uint64_t logged_decoded = 0;
     uint64_t logged_presented = 0;
     while (!handle->stop.load()) {
-        Frame frame;
+        oyna::DecoderQueue::Work work;
         {
             std::unique_lock<std::mutex> lock(handle->mutex);
             handle->condition.wait_for(lock, std::chrono::milliseconds(50), [handle] {
-                return handle->stop.load() || !handle->queue.empty() ||
-                       handle->reset_requested.load() ||
+                return handle->stop.load() || handle->queue.ready() ||
                        handle->pending_scroll.load() != 0;
             });
             if (handle->stop.load()) {
                 break;
             }
-            if (handle->reset_requested.exchange(false)) {
-                ResetDecoder(handle);
-                handle->queue.clear();
-                handle->needs_keyframe.store(1);
-            }
-            if (handle->queue.empty()) {
-                // fall through to the statistics log
-            } else {
-                frame = std::move(handle->queue.front());
-                handle->queue.pop_front();
-            }
+            work = handle->queue.take();
         }
+        // Keep COM work and driver waits off the producer lock. Only this
+        // thread touches the active processor or changes decoder parameters.
+        if (work.reset) {
+            ResetDecoder(handle);
+            if (work.settings) {
+                const auto &next = *work.settings;
+                handle->codec = next.codec;
+                {
+                    std::lock_guard<std::mutex> lock(handle->mutex);
+                    if (next.width > 0) handle->stream_width = next.width;
+                    if (next.height > 0) handle->stream_height = next.height;
+                }
+                if (next.fps > 0) handle->fps = next.fps;
+                handle->processor.Reset();
+            }
+            handle->needs_keyframe.store(1);
+            if (work.frame.data.empty()) EnsureDecoder(handle);
+        }
+        const Frame &frame = work.frame;
         if (!frame.data.empty()) {
             // A real frame is the truth: drop any prediction still on screen
             // and any nudge that arrived while it was queued.
@@ -1595,11 +1610,7 @@ void RenderLoop(Handle *handle) {
                 // Drop queued deltas until the next IDR; a decoder reset
                 // otherwise processes unreferenced frames and produces garbage.
                 std::lock_guard<std::mutex> lock(handle->mutex);
-                if (!handle->queue.empty() && !handle->queue.front().keyframe) {
-                    while (!handle->queue.empty() && !handle->queue.front().keyframe) {
-                        handle->queue.pop_front();
-                    }
-                }
+                handle->queue.skipDeltas();
             }
         }
         const auto now = std::chrono::steady_clock::now();
@@ -1613,13 +1624,18 @@ void RenderLoop(Handle *handle) {
                 ? static_cast<long long>((sum / samples) / 1000)
                 : 0;
             const long long worst_ms = static_cast<long long>(worst / 1000);
+            size_t queued;
+            {
+                std::lock_guard<std::mutex> lock(handle->mutex);
+                queued = handle->queue.size();
+            }
             Log("frames=%llu decoded=%llu presented=%llu skipped=%llu failures=%llu status=%d queue=%zu delay=%lldms worst=%lldms",
                 static_cast<unsigned long long>(handle->frames.load()),
                 static_cast<unsigned long long>(decoded),
                 static_cast<unsigned long long>(presented),
                 static_cast<unsigned long long>(handle->skipped.load()),
                 static_cast<unsigned long long>(handle->failures.load()),
-                handle->status.load(), handle->queue.size(), delay_ms, worst_ms);
+                handle->status.load(), queued, delay_ms, worst_ms);
             logged_decoded = decoded;
             logged_presented = presented;
             (void)logged_decoded;
@@ -1726,9 +1742,9 @@ void *oyna_native_video_win_create_composition(void *capture_window,
         SetWindowDisplayAffinity(handle->capture_window, 0x11);
     }
 
-    handle->thread = std::thread(RenderLoop, handle);
     Log("composition surface %dx%d (codec=%d %dx%d@%d)", width, height, handle->codec,
         handle->stream_width, handle->stream_height, handle->fps);
+    handle->thread = std::thread(RenderLoop, handle);
     return handle;
 }
 
@@ -1942,12 +1958,10 @@ void oyna_native_video_win_configure(void *pointer,
     if (handle == nullptr) {
         return;
     }
-    handle->codec = codec >= 1 && codec <= 3 ? codec : 2;
-    handle->stream_width = stream_width > 0 ? stream_width : handle->stream_width;
-    handle->stream_height = stream_height > 0 ? stream_height : handle->stream_height;
-    handle->fps = fps > 0 ? fps : handle->fps;
-    handle->processor.Reset();
-    handle->reset_requested.store(true);
+    {
+        std::lock_guard<std::mutex> lock(handle->mutex);
+        handle->queue.configure({codec >= 1 && codec <= 3 ? codec : 2, stream_width, stream_height, fps});
+    }
     handle->condition.notify_all();
 }
 
@@ -1983,7 +1997,10 @@ void oyna_native_video_win_reset(void *pointer) {
     if (handle == nullptr) {
         return;
     }
-    handle->reset_requested.store(true);
+    {
+        std::lock_guard<std::mutex> lock(handle->mutex);
+        handle->queue.reset();
+    }
     handle->condition.notify_all();
 }
 
@@ -2002,14 +2019,11 @@ void oyna_native_video_win_push(void *pointer,
     frame.keyframe = keyframe != 0;
     {
         std::lock_guard<std::mutex> lock(handle->mutex);
-        if (handle->queue.size() >= 8) {
-            handle->queue.pop_front();
-            handle->failures.fetch_add(1);
-            handle->needs_keyframe.store(1);
-        }
         g_newest_pts_us.store(frame.pts_us);
         frame.arrived = std::chrono::steady_clock::now();
-        handle->queue.push_back(std::move(frame));
+        if (!handle->queue.push(std::move(frame))) {
+            handle->failures.fetch_add(1);
+        }
     }
     handle->frames.fetch_add(1);
     handle->condition.notify_all();
@@ -2072,7 +2086,9 @@ void oyna_native_video_win_stats(void *pointer,
         // arrives, and the host's periodic keyframe is up to ten seconds away.
         // The shell polls this, asks the host for a frame, and the next poll
         // must not ask again.
-        *needs_keyframe = handle->needs_keyframe.exchange(0);
+        std::lock_guard<std::mutex> lock(handle->mutex);
+        const bool gap = handle->queue.takeGapRequest();
+        *needs_keyframe = handle->needs_keyframe.exchange(0) || gap;
     }
 }
 
