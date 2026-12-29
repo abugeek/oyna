@@ -86,3 +86,37 @@ Two runs on the development Mac produced 80 valid presentation timestamps from 8
 | HEVC | 40 | 32.84 ms | 78.56 ms |
 
 A separate optimized Swift comparison alternated construction of the previous Metal presenter and the presenter with a prepared default pipeline, discarding one warmup per implementation. With the builds idle, 400 samples each gave median construction times of 0.651 ms and 0.315 ms respectively. This measures only the cost of constructing the presenter after pipeline preparation. It excludes the one-time shader preparation cost.
+
+## Host startup
+
+Use these checks to separate authentication and encoder costs from network and presentation time.
+
+```sh
+cargo test -p oyna-core-ffi --release measure_trusted_handshakes -- --ignored --nocapture
+cargo test -p oyna-host-macos --lib measure_encoder_startup -- --ignored --nocapture
+cargo test -p oyna-host-engine capture_overlaps_audio_but_tcp_video_follows_capabilities
+cargo test -p oyna-phone-host-ffi --test watching
+```
+
+The TLS benchmark runs 101 pairs of full and resumed handshakes in memory. It checks the negotiated handshake on both ends. Configuration setup, socket latency, persistent storage and consent are outside this interval. A local Apple silicon release run measured 257 µs median and 321 µs p95 for full handshakes, and 148 µs median and 176 µs p95 for resumed handshakes. Both paths still check current trust. Pairing and one-off requests have separate TLS settings.
+
+The Mac test uses a synthetic 1280 × 720 NV12 image, 60 fps and 8 Mbps. It opens 21 new VideoToolbox sessions for each codec and rate control mode. The ready time ends after encoder preparation. The first-frame time includes preparation and ends at the first nonempty keyframe callback. Run with other builds stopped and compare the same mode and machine. A platform fallback may select a different encoder.
+
+On this Mac the previous quality path tried low-latency rate control before opening the named hardware encoder. Starting with the named encoder avoids the failed attempt. VBR still prefers low latency. The table shows the first-keyframe times in milliseconds from two runs of each debug test binary, in original, updated, updated, original order. Each cell lists the two runs separately. Builds had finished, though other tests and background work were still running.
+
+| Codec and mode | Previous median | Updated median | Previous p95 | Updated p95 |
+| --- | ---: | ---: | ---: | ---: |
+| H.264 quality | 57.5 / 48.6 | 32.3 / 28.5 | 85.4 / 58.5 | 60.1 / 34.7 |
+| HEVC quality | 49.8 / 59.2 | 35.3 / 34.4 | 55.4 / 104.2 | 38.6 / 42.0 |
+| H.264 VBR | 45.0 / 38.9 | 41.4 / 39.7 | 80.0 / 62.2 | 68.8 / 53.6 |
+| HEVC VBR | 46.8 / 47.5 | 46.3 / 45.5 | 50.1 / 56.3 | 61.2 / 50.3 |
+
+Quality-mode medians improved in both runs. VBR results varied, including a higher HEVC p95 in one run. This exercise excludes display capture, network delivery, decoding and presentation. Use the viewer procedure above for click-to-first-frame measurements.
+
+| Host | Marker | Local interval |
+| --- | --- | --- |
+| macOS, Windows, iOS | `oyna_host_startup capture_to_keyframe_us` | Media gate armed after the ACK to the first nonempty encoded keyframe. A paused preconnect measures warmup only. |
+| Android | `oyna_host_tls tls_us` | TLS acceptance, including socket reads and excluding the subsequent consent prompt. |
+| Android | `oyna_host_startup video_to_keyframe_us` | Authorized video setup or preconnect activation to the first keyframe offered for sending. A still screen can reuse its current keyframe. |
+
+Keep these intervals separate from viewer timings. A keyframe may wait in the bounded TCP queue until capabilities are sent. UDP video can proceed while system audio initializes. On real devices check both transports with audio available and unavailable, a static and a moving screen, a cold connection and a reconnect. Verify that a paused share sends no fresh picture, that a revoked peer gets no media, and that a viewer entering mid-motion receives a keyframe before dependent frames.
