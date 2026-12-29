@@ -10,8 +10,11 @@ import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import java.nio.ByteBuffer
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import org.json.JSONObject
 
 /** A local document picker grants only the files selected in this panel. */
@@ -128,9 +131,16 @@ internal class SharedItems(private val activity: ComponentActivity) {
         val alert = label()
         val files = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         body.addView(files)
+        val refresh = Channel<Unit>(Channel.CONFLATED)
         var viewing = false
+        var viewVersion = 0
         val image = ImageView(activity).apply { adjustViewBounds = true }
-        val toggle = button(R.string.sharebox_view) { viewing = !viewing; image.setImageDrawable(null) }
+        val toggle = button(R.string.sharebox_view) {
+            viewing = !viewing
+            viewVersion++
+            image.setImageDrawable(null)
+            refresh.trySend(Unit)
+        }
         toggle.visibility = View.GONE
         body.addView(image)
         label().setText(R.string.sharebox_limit)
@@ -155,9 +165,12 @@ internal class SharedItems(private val activity: ComponentActivity) {
             .setNegativeButton(R.string.sharebox_close, null).create()
         panel = dialog
         dialog.show()
-        val poll = activity.lifecycleScope.launch {
-            var last = ""
-            var event = ""
+        var last = ""
+        var event = ""
+        suspend fun CoroutineScope.pollVisible() {
+            var displayed: String? = null
+            // createBitmap copies ARGB values. Reuse the conversion buffer.
+            val packed by lazy { IntArray(640 * 360) }
             while (isActive) {
                 val raw = PhoneDrop.shared(peer, "index")
                 val index = raw?.let { JSONObject(String(it, Charsets.UTF_8)) }
@@ -202,14 +215,28 @@ internal class SharedItems(private val activity: ComponentActivity) {
                 toggle.visibility = if (available) View.VISIBLE else View.GONE
                 if (!available) viewing = false
                 toggle.setText(if (viewing) R.string.sharebox_hide else R.string.sharebox_view)
-                val pixels = if (viewing) PhoneDrop.shared(peer, "frame") else null
-                if (pixels == null || !viewing) image.setImageDrawable(null)
-                else {
-                    val packed = IntArray(640 * 360)
-                    ByteBuffer.wrap(pixels).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(packed)
-                    image.setImageBitmap(Bitmap.createBitmap(packed, 640, 360, Bitmap.Config.ARGB_8888))
+                val revision = index?.optString("frameId")?.takeIf { it.isNotEmpty() }
+                if (!viewing) {
+                    displayed = null
+                    image.setImageDrawable(null)
+                } else if (revision == null || displayed != revision || image.drawable == null) {
+                    val version = viewVersion
+                    val pixels = PhoneDrop.shared(peer, "frame")
+                    val picture = if (pixels?.size == 640 * 360 * 4) withContext(Dispatchers.Default) {
+                        ByteBuffer.wrap(pixels).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(packed)
+                        Bitmap.createBitmap(packed, 640, 360, Bitmap.Config.ARGB_8888)
+                    } else null
+                    if (version == viewVersion) {
+                        image.setImageBitmap(picture)
+                        displayed = if (picture != null) revision else null
+                    }
                 }
-                delay(if (viewing) 700 else 3000)
+                withTimeoutOrNull(if (viewing) 700L else 3000L) { refresh.receive() }
+            }
+        }
+        val poll = activity.lifecycleScope.launch {
+            activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                try { pollVisible() } finally { image.setImageDrawable(null) }
             }
         }
         dialog.setOnDismissListener {

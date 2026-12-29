@@ -5,17 +5,41 @@ import UniformTypeIdentifiers
 import AppKit
 #endif
 
-private struct SharedFile: Identifiable, Decodable {
+private struct SharedFile: Identifiable, Decodable, Equatable {
     let id: String
     let name: String
     let size: Int
 }
 
-private struct ShareIndex: Decodable {
+private struct ShareIndex: Decodable, Equatable {
     let files: [SharedFile]
     let event: String
     let idle: Bool
     let window: Bool
+    let frameId: String?
+}
+
+/// A revision is reusable only while its image is still displayed. A missing
+/// revision describes a peer using the original snapshot protocol.
+struct SharedPreview {
+    private var displayed: String?
+    private(set) var image: CGImage?
+
+    func needsFrame(_ revision: String?) -> Bool {
+        image == nil || revision == nil || displayed != revision
+    }
+
+    mutating func update(_ bytes: Data?, revision: String?) {
+        guard let bytes, bytes.count == 640 * 360 * 4,
+              let provider = CGDataProvider(data: bytes as CFData) else {
+            self = SharedPreview()
+            return
+        }
+        image = CGImage(width: 640, height: 360, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 2560,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: .byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue)),
+            provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        displayed = revision
+    }
 }
 
 private struct Download: FileDocument {
@@ -38,7 +62,7 @@ public struct SharedItems: View {
     @Environment(\.dismiss) private var dismiss
     @State private var index: ShareIndex?
     @State private var viewing = false
-    @State private var frame: CGImage?
+    @State private var preview = SharedPreview()
     @State private var folder = false
     @State private var picking = false
     @State private var saving = false
@@ -89,8 +113,11 @@ public struct SharedItems: View {
                             }.disabled(busy)
                         }
                         if index.window {
-                            Button(viewing ? "sharebox.hide" : "sharebox.view") { viewing.toggle(); frame = nil }
-                            if viewing, let frame {
+                            Button(viewing ? "sharebox.hide" : "sharebox.view") {
+                                preview = SharedPreview()
+                                viewing.toggle()
+                            }
+                            if viewing, let frame = preview.image {
                                 Image(decorative: frame, scale: 1).resizable().scaledToFit()
                             }
                         }
@@ -125,8 +152,12 @@ public struct SharedItems: View {
             if case .failure = result { message = say("sharebox.error") }
             download = nil
         }
-        .task { await poll() }
-        .onDisappear { stop(7) }
+        .task(id: viewing) { await poll() }
+        .onDisappear {
+            preview = SharedPreview()
+            viewing = false
+            stop(7)
+        }
     }
 
     private func stop(_ mode: UInt8) {
@@ -207,7 +238,8 @@ public struct SharedItems: View {
         while !Task.isCancelled {
             let data = await center.shared(device, item: "index")
             guard !Task.isCancelled else { break }
-            index = data.flatMap { try? JSONDecoder().decode(ShareIndex.self, from: $0) }
+            let next = data.flatMap { try? JSONDecoder().decode(ShareIndex.self, from: $0) }
+            if next != index { index = next }
             if let index, !index.event.isEmpty, event != index.event {
                 event = index.event
                 alert = say(index.idle ? "sharebox.still" : "sharebox.changed")
@@ -215,13 +247,14 @@ public struct SharedItems: View {
                 NSApp.requestUserAttention(.informationalRequest)
                 #endif
             }
-            if index?.window != true { viewing = false }
-            if viewing, let bytes = await center.shared(device, item: "frame"), bytes.count == 640 * 360 * 4,
-               let provider = CGDataProvider(data: bytes as CFData) {
-                frame = CGImage(width: 640, height: 360, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 2560,
-                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: .byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue)),
-                    provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-            } else { frame = nil }
+            if viewing, index?.window != true {
+                preview = SharedPreview()
+                viewing = false
+            } else if viewing, let index, preview.needsFrame(index.frameId) {
+                let bytes = await center.shared(device, item: "frame")
+                guard !Task.isCancelled, viewing else { return }
+                preview.update(bytes, revision: index.frameId)
+            }
             try? await Task.sleep(for: .milliseconds(viewing ? 700 : 3000))
         }
     }
@@ -271,6 +304,7 @@ public struct SharedItems: View {
         active = mode
         message = ""
         let filter = SCContentFilter(desktopIndependentWindow: win)
+        let watch = mode != 2
         capture = Task { @MainActor in
             defer {
                 if !Task.isCancelled {
@@ -279,6 +313,9 @@ public struct SharedItems: View {
                 }
             }
             do {
+                guard let context = Self.samplingContext(watch: watch) else { throw CocoaError(.fileReadUnknown) }
+                let config = SCStreamConfiguration()
+                config.showsCursor = false
                 while !Task.isCancelled {
                     guard let state = CGSessionCopyCurrentDictionary() as? [String: Any],
                           state["CGSSessionScreenIsLocked"] as? Bool != true,
@@ -286,15 +323,13 @@ public struct SharedItems: View {
                           let current = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
                             .windows.first(where: { $0.windowID == win.windowID && $0.owningApplication?.processID == pid })
                     else { throw CocoaError(.userCancelled) }
-                    let config = SCStreamConfiguration()
-                    config.showsCursor = false
                     let size = current.frame.size
                     let scale = min(640 / max(1, size.width), 360 / max(1, size.height))
                     config.width = max(1, Int(size.width * scale))
                     config.height = max(1, Int(size.height * scale))
                     let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
                     try Task.checkCancellation()
-                    guard let data = Self.pixels(image, watch: mode != 2, region: region),
+                    guard let data = Self.pixels(image, in: context, watch: watch, region: region),
                           let result = center.publish(device, mode: mode, data: data) else { throw CocoaError(.fileReadUnknown) }
                     if result == 2 {
                         message = say(mode == 4 ? "sharebox.still" : "sharebox.changed")
@@ -306,13 +341,18 @@ public struct SharedItems: View {
         }
     }
 
-    private static func pixels(_ image: CGImage, watch: Bool, region: Int) -> Data? {
+    private static func samplingContext(watch: Bool) -> CGContext? {
         let width = watch ? 32 : 640, height = watch ? 32 : 360, stride = width * (watch ? 1 : 4)
         let flags = watch ? CGImageAlphaInfo.none.rawValue :
             CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: stride,
-                                      space: watch ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB(), bitmapInfo: flags),
-              let pixels = context.data else { return nil }
+        return CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: stride,
+                         space: watch ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB(), bitmapInfo: flags)
+    }
+
+    private static func pixels(_ image: CGImage, in context: CGContext, watch: Bool, region: Int) -> Data? {
+        guard let pixels = context.data else { return nil }
+        let width = context.width, height = context.height
+        // Clear the old margins when the selected window changes shape.
         context.setFillColor(gray: 0, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         if watch {
@@ -323,7 +363,7 @@ public struct SharedItems: View {
         } else {
             context.draw(image, in: CGRect(x: (640-image.width)/2, y: (360-image.height)/2, width: image.width, height: image.height))
         }
-        return Data(bytes: pixels, count: height * stride)
+        return Data(bytes: pixels, count: height * context.bytesPerRow)
     }
     #endif
 }

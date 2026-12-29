@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text.Json;
 using Windows.Graphics.Capture;
 using Windows.Storage;
@@ -21,11 +23,8 @@ public sealed partial class MainWindow
         int version = 0;
         int Publish(byte mode, byte[]? bytes = null, string name = "") =>
             Native.oyna_drop_shared(key, mode, name, bytes ?? [], bytes?.Length ?? 0);
-        Task<byte[]?> Read(string item, int limit) => Task.Run(() => {
-            var buffer = new byte[limit];
-            int n = Native.oyna_drop_shared(key, 255, item, buffer, buffer.Length);
-            return n < 0 ? null : n == limit ? buffer : buffer[..n];
-        });
+        Task<int> Read(string item, byte[] buffer) => Task.Run(() =>
+            Native.oyna_drop_shared(key, 255, item, buffer, buffer.Length), token);
         var body = new StackPanel { Spacing = 10 };
         var message = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var alert = new TextBlock { TextWrapping = TextWrapping.Wrap };
@@ -34,6 +33,8 @@ public sealed partial class MainWindow
         var image = new Image { MaxHeight = 260 };
         var own = new TextBlock { TextWrapping = TextWrapping.Wrap };
         bool viewing = false, saving = false;
+        using var refresh = new SemaphoreSlim(0, 1);
+        int viewVersion = 0;
         Button Add(string label, Func<Task> click, StackPanel? parent = null)
         {
             var button = new Button { Content = label };
@@ -52,7 +53,9 @@ public sealed partial class MainWindow
         body.Children.Add(files);
         var toggle = Add(L("view"), () => {
             viewing = !viewing;
+            viewVersion++;
             image.Source = null;
+            if (refresh.CurrentCount == 0) refresh.Release();
             return Task.CompletedTask;
         });
         toggle.Visibility = Visibility.Collapsed;
@@ -139,8 +142,9 @@ public sealed partial class MainWindow
             saving = true;
             try
             {
-                var bytes = await Read(id, size);
-                if (bytes?.Length != size) throw new InvalidDataException();
+                if (size is < 0 or > 8 * 1024 * 1024) throw new InvalidDataException();
+                var bytes = new byte[size];
+                if (await Read(id, bytes) != size) throw new InvalidDataException();
                 if (token.IsCancellationRequested) return;
                 var picker = new FileSavePicker { SuggestedFileName = name };
                 var extension = Path.GetExtension(name);
@@ -154,11 +158,14 @@ public sealed partial class MainWindow
         async Task Poll()
         {
             string last = "", seen = "";
+            string? displayed = null;
+            var indexBuffer = new byte[32768];
+            byte[]? pixels = null;
             while (!token.IsCancellationRequested)
             {
-                var raw = await Read("index", 32768);
+                int length = await Read("index", indexBuffer);
                 if (token.IsCancellationRequested) break;
-                using var json = raw == null ? null : JsonDocument.Parse(raw);
+                using var json = length <= 0 ? null : JsonDocument.Parse(indexBuffer.AsMemory(0, length));
                 var list = json?.RootElement.GetProperty("files");
                 status.Text = list == null ? L("offline") : list.Value.GetArrayLength() == 0 ? L("empty") : "";
                 var item = json?.RootElement.GetProperty("event").GetString();
@@ -184,10 +191,37 @@ public sealed partial class MainWindow
                 if (!available) viewing = false;
                 toggle.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
                 toggle.Content = L(viewing ? "hide" : "view");
-                var pixels = viewing ? await Read("frame", 640 * 360 * 4) : null;
-                if (token.IsCancellationRequested) break;
-                image.Source = viewing && pixels != null ? QrCodeRenderer.CreateBitmap(pixels, 640, 360) : null;
-                await Task.Delay(viewing ? 700 : 3000, token);
+                var revision = json != null && json.RootElement.TryGetProperty("frameId", out var idValue)
+                    ? idValue.GetString() : null;
+                if (!viewing)
+                {
+                    image.Source = null;
+                    displayed = null;
+                    pixels = null;
+                }
+                else if (revision == null || revision != displayed || image.Source == null)
+                {
+                    int expected = viewVersion;
+                    pixels ??= new byte[640 * 360 * 4];
+                    int count = await Read("frame", pixels);
+                    if (token.IsCancellationRequested) break;
+                    if (expected != viewVersion) continue;
+                    if (count == pixels.Length)
+                    {
+                        var bitmap = image.Source as WriteableBitmap ?? new WriteableBitmap(640, 360);
+                        using (var stream = bitmap.PixelBuffer.AsStream()) stream.Write(pixels);
+                        bitmap.Invalidate();
+                        image.Source = bitmap;
+                        displayed = revision;
+                    }
+                    else
+                    {
+                        image.Source = null;
+                        displayed = null;
+                        pixels = null;
+                    }
+                }
+                await refresh.WaitAsync(viewing ? 700 : 3000, token);
             }
         }
         var dialog = new ContentDialog { XamlRoot = root, Title = peer.DisplayName, CloseButtonText = L("close"),

@@ -1403,3 +1403,55 @@ async fn sharing_rechecks_permissions_and_drops_transient_changes() {
     let index: serde_json::Value = serde_json::from_slice(&list).unwrap();
     assert_eq!(index["event"], "");
 }
+
+#[tokio::test]
+async fn preview_revision_tracks_pixel_changes_and_capture_lifetime() {
+    let (viewer, host) = pair(DeviceKind::Personal).await;
+    let service = &host.service;
+    let key = viewer.key();
+    let index = || async {
+        let data = read_shared(&viewer.device, host.address, host.dev.key(), "index")
+            .await
+            .unwrap();
+        serde_json::from_slice::<serde_json::Value>(&data).unwrap()
+    };
+
+    let mut pixels = vec![9; 640 * 360 * 4];
+    service.publish_shared(key, 6, "", vec![]).unwrap();
+    assert!(index().await.get("frameId").is_none());
+    service.publish_shared(key, 2, "", pixels.clone()).unwrap();
+    let first = index().await;
+    assert_eq!(first["frameId"].as_str().unwrap().len(), 32);
+    service.publish_shared(key, 2, "", pixels.clone()).unwrap();
+    assert_eq!(index().await, first);
+
+    // A single changed byte at the end must invalidate the cached picture.
+    *pixels.last_mut().unwrap() += 1;
+    service.publish_shared(key, 2, "", pixels.clone()).unwrap();
+    let changed = index().await;
+    assert_ne!(changed["frameId"], first["frameId"]);
+    assert_eq!(
+        read_shared(&viewer.device, host.address, host.dev.key(), "frame")
+            .await
+            .unwrap(),
+        pixels
+    );
+    service.publish_shared(key, 5, "", vec![]).unwrap();
+    assert!(index().await.get("frameId").is_none());
+    service.publish_shared(key, 6, "", vec![]).unwrap();
+    service.publish_shared(key, 2, "", pixels).unwrap();
+    assert_ne!(index().await["frameId"], changed["frameId"]);
+
+    viewer
+        .trust()
+        .set_permissions(&host.dev.key(), oyna_core::Permissions::FILES)
+        .unwrap();
+    let hidden = index().await;
+    assert_eq!(hidden["window"], false);
+    assert!(hidden.get("frameId").is_none());
+    assert!(
+        read_shared(&viewer.device, host.address, host.dev.key(), "frame")
+            .await
+            .is_err()
+    );
+}

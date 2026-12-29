@@ -7,7 +7,7 @@ public sealed class SharedPixelsTests
     [Fact]
     public void WindowFitsWithoutStretchingOrPullingInOtherPixels()
     {
-        var frame = SharedPixels.Sample([12, 34, 56, 255], 1, 1, true, 0);
+        var frame = new SharedPixels(1, 1, true, 0).Sample([12, 34, 56, 255], 4);
         Assert.Equal(640 * 360 * 4, frame.Length);
         Assert.Equal(0, frame[139 * 4]);
         Assert.Equal(12, frame[140 * 4]);
@@ -21,7 +21,7 @@ public sealed class SharedPixelsTests
     [InlineData(3, 255)]
     public void WatchOnlySamplesSelectedThird(int region, int expected)
     {
-        var sample = SharedPixels.Sample([0, 0, 0, 255, 120, 120, 120, 255, 255, 255, 255, 255], 1, 3, false, region);
+        var sample = new SharedPixels(1, 3, false, region).Sample([0, 0, 0, 255, 120, 120, 120, 255, 255, 255, 255, 255], 4);
         Assert.Equal(1024, sample.Length);
         Assert.All(sample, x => Assert.Equal(expected, (int)x));
     }
@@ -29,6 +29,23 @@ public sealed class SharedPixelsTests
     [Fact]
     public void InvalidSurfaceSizeIsRejected()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => SharedPixels.Sample([], 100000, 100000, true, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SharedPixels(100000, 100000, true, 0));
+    }
+
+    [Fact]
+    public void PaddedRowsSkipPaddingAndReuseOnlyTheReducedOutput()
+    {
+        var sampler = new SharedPixels(1, 2, false, 0);
+        byte[] input = [0, 0, 0, 255, 50, 50, 50, 255, 120, 120, 120, 255];
+        var first = sampler.Sample(input, 8);
+        Assert.Equal(0, first[0]);
+        Assert.Equal(120, first[^1]);
+        input[8] = input[9] = input[10] = 255;
+        var second = sampler.Sample(input, 8);
+        Assert.Same(first, second);
+        Assert.Equal(255, second[^1]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => sampler.Sample(input, 3));
+        Assert.Throws<ArgumentOutOfRangeException>(() => sampler.Sample(input, 9));
+        Assert.Throws<ArgumentOutOfRangeException>(() => sampler.Sample(input, int.MaxValue));
     }
 }

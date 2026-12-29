@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
 using Windows.Graphics.DirectX.Direct3D11;
@@ -91,14 +90,30 @@ internal sealed record SharedWindow(IntPtr Handle, int ProcessId, string Title)
         }
     }
 
+    // The COM pointer is valid only inside the read lock. Only the reduced
+    // sample leaves this method, never a span over the capture surface.
+    private static unsafe byte[] Sample(SoftwareBitmap bitmap, SharedPixels sampler)
+    {
+        if (bitmap.BitmapPixelFormat != BitmapPixelFormat.Bgra8) throw new InvalidOperationException();
+        using var buffer = bitmap.LockBuffer(BitmapBufferAccessMode.Read);
+        var plane = buffer.GetPlaneDescription(0);
+        using var reference = buffer.CreateReference();
+        var access = reference.As<IMemoryBufferByteAccess>();
+        access.GetBuffer(out var source, out var capacity);
+        if (source is null || plane.StartIndex < 0 || plane.StartIndex > capacity ||
+            plane.Width != bitmap.PixelWidth || plane.Height != bitmap.PixelHeight)
+            throw new InvalidOperationException();
+        var pixels = new ReadOnlySpan<byte>(source, checked((int)capacity));
+        return sampler.Sample(pixels[plane.StartIndex..], plane.Stride);
+    }
+
     internal async Task RunAsync(byte mode, int region, Func<byte[], int> publish, CancellationToken token)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041) || !Visible()) throw new InvalidOperationException();
         var item = Item();
         using var device = Device();
         var size = item.Size;
-        if (size.Width <= 0 || size.Height <= 0 || (long)size.Width * size.Height > 16777216)
-            throw new InvalidOperationException();
+        var sampler = new SharedPixels(size.Width, size.Height, mode == 2, region);
         using var pool = Direct3D11CaptureFramePool.CreateFreeThreaded(device,
             DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, size);
         using var session = pool.CreateCaptureSession(item);
@@ -112,7 +127,7 @@ internal sealed record SharedWindow(IntPtr Handle, int ProcessId, string Title)
             long last = Environment.TickCount64;
             while (Visible())
             {
-                await Task.Delay(mode == 2 ? 650 : 1500, closed.Token);
+                await Task.Delay(mode == 2 ? 650 : 1500, closed.Token).ConfigureAwait(false);
                 using var frame = pool.TryGetNextFrame();
                 if (frame == null)
                 {
@@ -122,9 +137,8 @@ internal sealed record SharedWindow(IntPtr Handle, int ProcessId, string Title)
                 last = Environment.TickCount64;
                 if (frame.ContentSize.Width != size.Width || frame.ContentSize.Height != size.Height) break;
                 using var bitmap = await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface);
-                var bytes = new byte[size.Width * size.Height * 4];
-                bitmap.CopyToBuffer(bytes.AsBuffer());
-                var pixels = SharedPixels.Sample(bytes, size.Width, size.Height, mode == 2, region);
+                if (bitmap.PixelWidth != size.Width || bitmap.PixelHeight != size.Height) break;
+                var pixels = Sample(bitmap, sampler);
                 closed.Token.ThrowIfCancellationRequested();
                 if (!Visible()) break;
                 int result = publish(pixels);

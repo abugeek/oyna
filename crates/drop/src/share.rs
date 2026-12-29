@@ -5,7 +5,9 @@ use crate::{
 };
 use bytes::Bytes;
 use oyna_core::Permissions;
-use oyna_protocol::{TYPE_SHARED_ITEM, files::names, packet};
+use oyna_protocol::{
+    HEADER_SIZE, PacketHeader, PacketType, TYPE_SHARED_ITEM, encode_into, files::names, packet,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     sync::Mutex,
@@ -21,6 +23,7 @@ const LIMIT: usize = 8 * 1024 * 1024;
 const FRAME: usize = 640 * 360 * 4;
 const CHUNK: usize = 32768;
 const LIFE: Duration = Duration::from_mins(15);
+const FRAME_LIFE: Duration = Duration::from_secs(3);
 const DENIED: DropError = DropError::NotReceiving;
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -33,14 +36,42 @@ struct File {
 struct Index {
     files: Vec<File>,
     window: bool,
+    /// Older senders omit this. Their viewers must still fetch every frame.
+    #[serde(rename = "frameId", skip_serializing_if = "Option::is_none")]
+    frame_id: Option<String>,
     event: String,
     idle: bool,
+}
+
+struct WindowFrame {
+    captured: Instant,
+    revision: String,
+    pixels: Bytes,
+}
+
+impl WindowFrame {
+    fn publish(slot: &mut Option<Self>, pixels: Vec<u8>, now: Instant) {
+        // A fresh capture extends visibility, even when the picture is still.
+        // Never reuse an ID after a gap, a re-arm, or a return to earlier pixels.
+        if let Some(previous) = slot
+            && now.duration_since(previous.captured) < FRAME_LIFE
+            && previous.pixels.as_ref() == pixels.as_slice()
+        {
+            previous.captured = now;
+            return;
+        }
+        *slot = Some(Self {
+            captured: now,
+            revision: id(),
+            pixels: pixels.into(),
+        });
+    }
 }
 #[derive(Default)]
 pub(crate) struct Share {
     owner: Option<(Key, Instant)>,
     files: Vec<(File, Bytes)>,
-    window: Option<(Instant, Bytes)>,
+    window: Option<WindowFrame>,
     active: bool,
     event_idle: bool,
     watch: Watch,
@@ -190,7 +221,7 @@ impl DropService {
                 s.files.push((file, data.into()));
             }
             2 if data.len() == FRAME => {
-                s.window = Some((Instant::now(), data.into()));
+                WindowFrame::publish(&mut s.window, data, Instant::now());
             }
             3 | 4 if data.len() == 1024 => {
                 s.window = None;
@@ -213,17 +244,17 @@ impl DropService {
         }
         let s = lock(&self.share);
         let mine = s.owner.is_some_and(|(owner, _)| owner == *key);
-        let window = s.window.as_ref().filter(|(t, _)| {
-            mine && t.elapsed() < Duration::from_secs(3) && allowed(&self.device, key, 2)
+        let window = s.window.as_ref().filter(|frame| {
+            mine && frame.captured.elapsed() < FRAME_LIFE && allowed(&self.device, key, 2)
         });
-        let files = mine && allowed(&self.device, key, 1);
         match item {
             "index" => {
                 let mut index = Index {
                     window: window.is_some(),
+                    frame_id: window.map(|frame| frame.revision.clone()),
                     ..Index::default()
                 };
-                if files {
+                if mine && allowed(&self.device, key, 1) {
                     index.files = s.files.iter().map(|(f, _)| f.clone()).collect();
                 }
                 if mine && allowed(&self.device, key, 3) {
@@ -234,8 +265,8 @@ impl DropService {
                     .map(Bytes::from)
                     .map_err(|_| DENIED)
             }
-            "frame" => window.map(|(_, bytes)| bytes.clone()).ok_or(DENIED),
-            _ if files => s
+            "frame" => window.map(|frame| frame.pixels.clone()).ok_or(DENIED),
+            _ if mine && allowed(&self.device, key, 1) => s
                 .files
                 .iter()
                 .find(|(f, _)| f.id == item)
@@ -260,13 +291,20 @@ impl DropService {
             return Err(DENIED);
         }
         let bytes = self.shared_data(&key, item)?;
+        // Reuse one packet for the whole reply, including the end marker.
+        let mut wire = vec![0; HEADER_SIZE + bytes.len().min(CHUNK)];
         for chunk in bytes.chunks(CHUNK) {
             if item != "index" {
                 self.shared_data(&key, item)?;
             }
-            write(writer, &packet(TYPE_SHARED_ITEM, 0, chunk)).await?;
+            let len = u32::try_from(chunk.len()).map_err(|_| DENIED)?;
+            let header = PacketHeader::new(PacketType::SharedItem, 0, 0, 0, len);
+            let n = encode_into(&mut wire, header, chunk)?;
+            write(writer, &wire[..n]).await?;
         }
-        write(writer, &packet(TYPE_SHARED_ITEM, 0, &[])).await
+        let end = PacketHeader::new(PacketType::SharedItem, 0, 0, 0, 0);
+        let n = encode_into(&mut wire, end, &[])?;
+        write(writer, &wire[..n]).await
     }
 }
 
@@ -309,6 +347,10 @@ pub async fn read_shared(
             if chunk.is_empty() {
                 break;
             }
+            if mode == 2 && bytes.is_empty() {
+                // Local fixed size, only after the first authorized chunk.
+                bytes.reserve_exact(FRAME);
+            }
             bytes.extend_from_slice(&chunk);
         }
         if mode == 2 && bytes.len() != FRAME {
@@ -332,10 +374,43 @@ pub async fn read_shared(
                 index.files.clear();
             }
             index.window &= allowed(device, &key, 2);
+            if !index.window || index.frame_id.as_deref().is_some_and(|id| !valid_id(id)) {
+                index.frame_id = None;
+            }
             return serde_json::to_vec(&index).map_err(|_| DENIED);
         }
         Ok(bytes)
     })
     .await
     .map_err(|_| DropError::Timeout)?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identical_captures_renew_freshness_but_a_gap_changes_the_revision() {
+        let mut current = None;
+        let start = Instant::now();
+        WindowFrame::publish(&mut current, vec![42], start);
+        let original = current.as_ref().unwrap().revision.clone();
+        for seconds in [2, 4, 6] {
+            let now = start + Duration::from_secs(seconds);
+            WindowFrame::publish(&mut current, vec![42], now);
+            let frame = current.as_ref().unwrap();
+            assert_eq!(frame.revision, original);
+            assert_eq!(frame.captured, now);
+        }
+        WindowFrame::publish(&mut current, vec![42], start + Duration::from_secs(9));
+        assert_ne!(current.unwrap().revision, original);
+    }
+
+    #[test]
+    fn older_indexes_do_not_enable_preview_caching() {
+        let legacy = br#"{"window":true,"files":[],"event":"","idle":false}"#;
+        let index: Index = serde_json::from_slice(legacy).unwrap();
+        assert!(index.window);
+        assert!(index.frame_id.is_none());
+    }
 }
