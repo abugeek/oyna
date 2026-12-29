@@ -399,6 +399,7 @@ fn start_dxgi(monitor: Monitor, flags: Arc<CaptureFlags>) -> Result<WindowsCaptu
 }
 
 fn run_hub(monitor: Monitor, hub: &CaptureHub) {
+    prepare_converter();
     let mut pipelines: Vec<SessionPipeline> = Vec::new();
     loop {
         match capture_loop(monitor, hub, &mut pipelines) {
@@ -741,6 +742,9 @@ pub fn run_wgc_worker(
         codec,
         encode_quality,
     });
+    // WGC runs in a fresh process per session. Compile its shaders while
+    // WinRT creates the frame pool, on the same side of the process boundary.
+    prepare_converter();
     let control = start_wgc(monitor, Arc::clone(&flags))?;
     for line in io::stdin().lock().lines() {
         let line = line.map_err(|error| format!("read WGC worker command: {error}"))?;
@@ -1156,16 +1160,8 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
         true,
     )
     .map_err(|error| -> WgcError { format!("init WGC encoder: {error}").into() })?;
-    let needs_gpu_sync = matches!(active, ActiveEncoder::Nvenc { .. });
-    // SAFETY: `frame` and `converter` share the same D3D11 device.
-    unsafe {
-        convert_wgc_frame(
-            &converter,
-            frame.device_context(),
-            frame.as_raw_texture(),
-            needs_gpu_sync,
-        );
-    }
+    // on_frame_arrived converts and synchronizes this frame immediately
+    // before encoding, just as it does for every subsequent frame.
     let gop = encoder_gop(&active, fps);
     Ok(WgcState {
         active,
@@ -2413,6 +2409,22 @@ struct CompiledShaders {
 }
 
 static CONVERTER_SHADERS: OnceLock<Result<CompiledShaders, String>> = OnceLock::new();
+
+fn prepare_converter() {
+    if CONVERTER_SHADERS.get().is_some() {
+        return;
+    }
+    if let Err(error) = thread::Builder::new()
+        .name("oyna-prepare-converter".into())
+        .spawn(|| {
+            if let Err(error) = cached_converter_shaders() {
+                tracing::debug!(%error, "video converter shaders unavailable");
+            }
+        })
+    {
+        tracing::debug!(%error, "shader compilation deferred to first frame");
+    }
+}
 
 fn cached_converter_shaders() -> Result<&'static CompiledShaders, Box<dyn Error>> {
     let cached = CONVERTER_SHADERS.get_or_init(|| {

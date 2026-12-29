@@ -470,6 +470,7 @@ fn windows_backends(
     observer: Arc<dyn HostObserver>,
     display_selector: Option<Arc<dyn oyna_host_engine::DisplaySelector>>,
 ) -> Backends {
+    WindowsDisplay::prepare();
     Backends {
         display: Arc::new(WindowsDisplay),
         input: Arc::new(WindowsInput),

@@ -49,6 +49,24 @@ static HOST_CODECS: OnceLock<CodecSet> = OnceLock::new();
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WindowsDisplay;
 
+impl WindowsDisplay {
+    /// Prepare codec capabilities once per host process. This
+    /// touches no display surfaces and leaves no encoder session running.
+    pub(crate) fn prepare() {
+        static STARTED: std::sync::Once = std::sync::Once::new();
+        STARTED.call_once(|| {
+            if let Err(error) = std::thread::Builder::new()
+                .name("oyna-video-prepare".into())
+                .spawn(|| {
+                    let _ = WindowsDisplay.codecs();
+                })
+            {
+                tracing::debug!(%error, "video preparation deferred to first use");
+            }
+        });
+    }
+}
+
 impl DisplaySource for WindowsDisplay {
     fn codecs(&self) -> CodecSet {
         *HOST_CODECS.get_or_init(probe_hardware_encoders)

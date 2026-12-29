@@ -72,10 +72,9 @@ pub(crate) struct MediaSink {
     sender: Option<Arc<ThreadedSender>>,
     write_tx: mpsc::Sender<Vec<u8>>,
     last_timing_us: AtomicU64,
-    /// Armed only after the hello ACK is queued. Capture can start before the
-    /// TCP writer flushes, so a timing packet must be blocked here rather than
-    /// relying on the channel race.
-    ready: AtomicBool,
+    /// Set once the ACK has been queued, before native capture starts.
+    armed_at: std::sync::OnceLock<Instant>,
+    first_keyframe: std::sync::Once,
     codec: u8,
     /// Shared with the capture backend through
     /// [`CaptureConfig::force_keyframe`]. A sender-side frame drop leaves a
@@ -132,7 +131,8 @@ impl MediaSink {
             sender,
             write_tx,
             last_timing_us: AtomicU64::new(0),
-            ready: AtomicBool::new(false),
+            armed_at: std::sync::OnceLock::new(),
+            first_keyframe: std::sync::Once::new(),
             codec,
             force_keyframe,
             last_dropped_frames: AtomicU64::new(0),
@@ -151,7 +151,7 @@ impl MediaSink {
     /// Opens the timing gate. Call only once the ACK is queued ahead of every
     /// timing and video packet.
     pub(crate) fn arm(&self) {
-        self.ready.store(true, Ordering::Release);
+        self.armed_at.get_or_init(Instant::now);
     }
 
     /// Switches this session's video stream from OYN2 UDP to TLS TCP (Phase 2 D7).
@@ -254,6 +254,19 @@ impl MediaSink {
 
 impl FrameSink for MediaSink {
     fn on_encoded(&self, frame: EncodedFrame<'_>) {
+        if frame.keyframe
+            && !frame.data.is_empty()
+            && let Some(start) = self.armed_at.get()
+        {
+            self.first_keyframe.call_once(|| {
+                tracing::info!(
+                    capture_to_keyframe_us = start.elapsed().as_micros() as u64,
+                    paused = self.paused.load(Ordering::Relaxed),
+                    codec = self.codec,
+                    "oyna_host_startup"
+                );
+            });
+        }
         if self.paused.load(Ordering::Relaxed) {
             // Keep encoder warm during pre-connect (Phase 2 D8).
             if frame.keyframe {
@@ -294,10 +307,13 @@ impl FrameSink for MediaSink {
             self.write_tx
                 .try_send(protocol::video_packet(frame.pts_us, frame.keyframe, data))
         {
+            // A slow capability probe or socket can exhaust this bounded
+            // queue. Repair any missing references with a fresh keyframe.
+            self.force_keyframe.store(true, Ordering::Relaxed);
             tracing::debug!(?error, "TCP video queue rejected a frame");
         }
 
-        if !self.ready.load(Ordering::Acquire) {
+        if self.armed_at.get().is_none() {
             return;
         }
         let last = self.last_timing_us.load(Ordering::Relaxed);

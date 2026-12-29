@@ -92,6 +92,7 @@ impl std::fmt::Debug for SinkSlot {
 
 #[derive(Debug, Default)]
 struct FakeState {
+    immediate_frame: Option<tokio::sync::Notify>,
     codec_probes: AtomicUsize,
     opened: AtomicUsize,
     keyframes: AtomicUsize,
@@ -141,6 +142,16 @@ impl DisplaySource for FakeDisplay {
         self.0
             .bitrate_bps
             .store(config.bitrate_bps, Ordering::Relaxed);
+        if let Some(encoded) = &self.0.immediate_frame {
+            sink.on_encoded(EncodedFrame {
+                data: b"first",
+                keyframe: true,
+                pts_us: 0,
+                capture_host_us: 10,
+                send_host_us: 20,
+            });
+            encoded.notify_one();
+        }
         *self.0.sink.0.lock().expect("sink") = Some(sink);
         Ok(Box::new(FakeCapture(Arc::clone(&self.0))))
     }
@@ -1260,6 +1271,65 @@ fn control_messages_retarget_the_encoder_within_the_host_limits() {
 }
 
 #[tokio::test]
+async fn capture_overlaps_audio_but_tcp_video_follows_capabilities() {
+    struct WaitingAudio(Mutex<std::sync::mpsc::Receiver<()>>);
+    impl crate::backend::AudioSource for WaitingAudio {
+        fn opus_available(&self) -> bool {
+            false
+        }
+        fn start(
+            &self,
+            _: crate::backend::AudioConfig,
+        ) -> Result<Box<dyn crate::backend::AudioHandle>, String> {
+            self.0
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .expect("video released audio");
+            Err("no audio".into())
+        }
+    }
+    let state = Arc::new(FakeState {
+        immediate_frame: Some(tokio::sync::Notify::new()),
+        ..FakeState::default()
+    });
+    let (release, wait) = std::sync::mpsc::channel();
+    let mut backends = test_backends(&state, FakePrompter::control());
+    backends.audio = Some(Arc::new(WaitingAudio(Mutex::new(wait))));
+    let (mut client, host_side) = tokio::io::duplex(64 * 1_024);
+    let server = tokio::spawn(async move {
+        crate::session::serve_client(
+            host_side,
+            peer(),
+            &test_config(),
+            &backends,
+            ViewerAccess::new(false, Instant::now()),
+            MediaKeys::default(),
+            None,
+        )
+        .await
+    });
+    client.write_all(&hello_packet()).await.unwrap();
+    assert_eq!(next_packet(&mut client).await.0, TYPE_ACK);
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        state.immediate_frame.as_ref().unwrap().notified(),
+    )
+    .await
+    .expect("first frame encoded while audio is blocked");
+    release.send(()).unwrap();
+    let (kind, caps) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_CAPABILITIES);
+    assert_eq!(next_packet(&mut client).await.0, oyna_protocol::TYPE_VIDEO);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&caps).unwrap()["audio"],
+        false
+    );
+    drop(client);
+    let _ = server.await.expect("session exited on client EOF");
+}
+
+#[tokio::test]
 async fn session_answers_hello_and_applies_control() {
     let state = Arc::new(FakeState::default());
     let config = Arc::new(test_config());
@@ -1401,6 +1471,7 @@ async fn a_refresh_match_hello_caps_fps_to_the_panel() {
         .expect("hello with match-refresh");
     let (kind, ack) = next_packet(&mut client).await;
     assert_eq!(kind, TYPE_ACK);
+    read_kind(&mut client, TYPE_CAPABILITIES).await;
     assert_eq!(ack[0], 0, "accepted");
     assert_eq!(
         state.fps.load(Ordering::Relaxed),
@@ -1458,6 +1529,7 @@ async fn without_the_refresh_flag_the_requested_fps_stands() {
         .expect("hello without the flag");
     let (kind, _) = next_packet(&mut client).await;
     assert_eq!(kind, TYPE_ACK);
+    read_kind(&mut client, TYPE_CAPABILITIES).await;
     assert_eq!(
         state.fps.load(Ordering::Relaxed),
         120,
@@ -2757,6 +2829,7 @@ async fn the_viewers_screen_caps_the_frame_rate() {
     );
     client.write_all(&stream_hello()).await.expect("hello");
     assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+    read_kind(&mut client, TYPE_CAPABILITIES).await;
     assert_eq!(
         state.last_fps(0),
         Some(60),
@@ -2832,6 +2905,7 @@ async fn a_matched_display_is_what_the_session_captures() {
     );
     client.write_all(&stream_hello()).await.expect("hello");
     assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+    read_kind(&mut client, TYPE_CAPABILITIES).await;
 
     assert_eq!(
         selector.asked(),
@@ -2873,6 +2947,7 @@ async fn a_selector_that_cannot_match_falls_back_to_the_configured_display() {
         0,
         "a host that cannot match must still serve"
     );
+    read_kind(&mut client, TYPE_CAPABILITIES).await;
 
     assert_eq!(selector.asked().len(), 1, "the selector was tried");
     assert_eq!(
@@ -2918,6 +2993,7 @@ async fn a_hello_that_names_no_screen_is_not_matched() {
         .expect("hello");
 
     assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+    read_kind(&mut client, TYPE_CAPABILITIES).await;
     assert!(
         selector.asked().is_empty(),
         "a viewer that did not say what rate it is watching at is not matched"

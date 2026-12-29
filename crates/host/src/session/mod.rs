@@ -165,11 +165,20 @@ where
         None
     };
     let (mut read_half, mut write_half) = tokio::io::split(stream);
+    // The ACK, synchronous trust messages and capabilities must precede
+    // TCP media. Only this task owns opening_tx, so dropping it after the
+    // capabilities packet releases the writer even if a trust prompt is open.
+    let (opening_tx, mut opening_rx) = mpsc::channel::<Vec<u8>>(8);
     let (packet_tx, mut packet_rx) = mpsc::channel::<Vec<u8>>(64);
     // Audio has its own queue and the writer polls it first. A video or
     // control burst must not sit in front of a 20 ms audio buffer on TCP.
     let (audio_tx, mut audio_rx) = mpsc::channel::<Vec<u8>>(64);
     let writer = tokio::spawn(async move {
+        while let Some(packet) = opening_rx.recv().await {
+            if write_half.write_all(&packet).await.is_err() {
+                return;
+            }
+        }
         loop {
             tokio::select! {
                 biased;
@@ -195,7 +204,7 @@ where
         _power,
     } = handshake::negotiate_session(
         greeting,
-        &packet_tx,
+        &opening_tx,
         peer,
         backends,
         &mut access,
@@ -394,7 +403,7 @@ where
         Arc::clone(&input_tag),
     ));
     send_ack_with_nonce(
-        &packet_tx,
+        &opening_tx,
         0,
         codec,
         u16::try_from(target_width).unwrap_or(0),
@@ -417,7 +426,7 @@ where
     if let (Some(tokens), Some(key)) = (resume_tokens, peer_key) {
         let new_token = tokens.issue(key);
         let token_pkt = oyna_protocol::resume_token_packet(&new_token);
-        if let Err(error) = packet_tx.send(token_pkt).await {
+        if let Err(error) = opening_tx.send(token_pkt).await {
             tracing::debug!(?error, "failed to send resume token");
         }
     }
@@ -464,7 +473,7 @@ where
         // and only on a session whose peer passed the trust check. It is the
         // key behind the daily mDNS rid; a stranger never sees it.
         let advertising_key = trust.runtime.advertising_key();
-        if packet_tx
+        if opening_tx
             .send(protocol::packet(
                 protocol::TYPE_ADV_KEY,
                 0,
@@ -476,7 +485,7 @@ where
             tracing::debug!(%peer, "could not send the advertising key");
         }
         if let Ok(Some(update)) = trust.runtime.sign_name_update()
-            && packet_tx
+            && opening_tx
                 .send(protocol::packet(TYPE_NAME_UPDATE, 0, &update.encode()))
                 .await
                 .is_err()
@@ -487,7 +496,7 @@ where
             && let Some(hub) = trust.approvals.as_ref()
         {
             if let Some(pending) = hub.pending()
-                && packet_tx
+                && opening_tx
                     .send(protocol::packet(TYPE_APPROVAL_REQUEST, 0, &pending))
                     .await
                     .is_err()
@@ -533,6 +542,39 @@ where
     // Audio and video share one session epoch so both PTS streams land on the
     // same client playout clock.
     let epoch_us = Arc::new(AtomicU64::new(backends.clock.now_us()));
+    // Capture and system audio both wait on native callbacks. Neither wait
+    // should block the ACK writer or hold up the other backend. UDP can
+    // flow immediately. TCP media waits in its existing bounded queue.
+    let display_source = Arc::clone(&backends.display);
+    let video_sink = sink.clone() as Arc<dyn FrameSink>;
+    let video_config = CaptureConfig {
+        display_index: monitor,
+        display_width: width,
+        display_height: height,
+        width: target_width,
+        height: target_height,
+        fps,
+        bitrate_bps: target_bitrate_bps,
+        codec,
+        encode_quality: config.encode_quality,
+        epoch_us: Arc::clone(&epoch_us),
+        stop: Arc::new(AtomicBool::new(false)),
+        force_keyframe: Arc::clone(&force_keyframe),
+        motion_frames: Arc::clone(&motion_frames),
+    };
+    let video_start = tokio::task::spawn_blocking(move || {
+        match display_source.open(video_config, video_sink) {
+            Ok(mut handle) => {
+                // Wake a still display as soon as it opens.
+                handle.request_keyframe();
+                Some(handle)
+            }
+            Err(error) => {
+                tracing::error!(%error, "capture failed to start");
+                None
+            }
+        }
+    });
     let audio_bitrate_bps = i32::try_from(config.audio_bitrate_kbps.saturating_mul(1_000))
         .unwrap_or(DEFAULT_AUDIO_BITRATE_BPS);
     // Keep audio ready for delayed control grants. A permanently watch-only
@@ -542,7 +584,8 @@ where
         .as_ref()
         .filter(|_| access.may_eventually_allow(HostAction::AudioControl))
         .map(|audio| {
-            audio.start(AudioConfig {
+            let audio = Arc::clone(audio);
+            let settings = AudioConfig {
                 output: AudioOutput {
                     packet_tx: audio_tx.clone(),
                     sender: sender.clone(),
@@ -553,9 +596,20 @@ where
                 epoch_us: Arc::clone(&epoch_us),
                 bitrate_bps: audio_bitrate_bps,
                 redundancy: config.audio_redundancy,
-            })
+            };
+            tokio::task::spawn_blocking(move || audio.start(settings))
         });
-    let audio_capture = match audio_started {
+    let mut capture: Option<Box<dyn CaptureHandle>> = video_start
+        .await
+        .map_err(|error| format!("capture worker: {error}"))?;
+    let audio_result = match audio_started {
+        Some(task) => Some(
+            task.await
+                .unwrap_or_else(|error| Err(format!("audio worker: {error}"))),
+        ),
+        None => None,
+    };
+    let audio_capture = match audio_result {
         Some(Ok(capture)) => Some(capture),
         Some(Err(error)) => {
             tracing::warn!(%error, "system audio capture unavailable");
@@ -641,41 +695,11 @@ where
             .is_some()
             .then(oyna_protocol::CursorCapability::current),
     );
-    if let Err(error) = packet_tx.send(capabilities.packet()).await {
-        tracing::debug!(?error, "packet_tx.send failed");
+    if let Err(error) = opening_tx.send(capabilities.packet()).await {
+        tracing::debug!(?error, "opening_tx.send failed");
     }
 
-    let mut capture: Option<Box<dyn CaptureHandle>> = match backends.display.open(
-        CaptureConfig {
-            display_index: monitor,
-            display_width: width,
-            display_height: height,
-            width: target_width,
-            height: target_height,
-            fps,
-            bitrate_bps: target_bitrate_bps,
-            codec,
-            encode_quality: config.encode_quality,
-            epoch_us: Arc::clone(&epoch_us),
-            stop: Arc::new(AtomicBool::new(false)),
-            force_keyframe: Arc::clone(&force_keyframe),
-            motion_frames: Arc::clone(&motion_frames),
-        },
-        sink.clone() as Arc<dyn FrameSink>,
-    ) {
-        Ok(mut handle) => {
-            // A viewer that attaches to a still desktop must get a decodable
-            // first frame. The Swift host requests one after the hello ack;
-            // the engine asks the backend directly, before any frame can be
-            // sent, so the very first encoded frame is an IDR.
-            handle.request_keyframe();
-            Some(handle)
-        }
-        Err(error) => {
-            tracing::error!(%error, "capture failed to start");
-            None
-        }
-    };
+    drop(opening_tx);
     tracing::info!(
         source_width = width,
         source_height = height,
