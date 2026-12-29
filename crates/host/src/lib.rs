@@ -32,6 +32,7 @@ pub mod audio_redundancy;
 pub mod av1;
 pub mod backend;
 pub mod capabilities;
+mod clipboard_pictures;
 pub mod clipboard_sync;
 pub mod control;
 pub mod display_policy;

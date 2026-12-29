@@ -12,6 +12,8 @@ pub mod capture;
 #[cfg(target_os = "windows")]
 pub mod clipboard;
 #[cfg(target_os = "windows")]
+pub mod clipboard_picture;
+#[cfg(target_os = "windows")]
 pub mod consent;
 #[cfg(target_os = "windows")]
 pub mod cursor;

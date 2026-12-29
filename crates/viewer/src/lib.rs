@@ -66,6 +66,7 @@
 
 mod audio;
 pub mod audio_target;
+mod clipboard_pictures;
 mod connect;
 pub mod decode_budget;
 mod error;
@@ -88,6 +89,7 @@ mod udp_reader;
 pub mod wake;
 
 pub use audio_target::{AudioTarget, JitterWindow};
+pub use clipboard_pictures::{PictureDesk, SharedPictures};
 pub use connect::{Auth, CodecRequest, ConnectRequest, ViewerRuntime};
 pub use decode_budget::{DecodeBudget, DecodeCodec, DecodeMeasurement};
 pub use error::{Rejection, ViewerError};

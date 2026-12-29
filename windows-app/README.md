@@ -53,6 +53,23 @@ native player in plan 04. Release builds exclude the video surface from screen
 capture (privacy); a **debug** DLL accepts `OYNA_PRESENTER_CAPTURABLE=1` for
 the QA rig.
 
+## Drop, Show my screen here and the clipboard
+
+While Oyna runs, this PC takes files from My Devices, and asks first for Saved
+ones (**This PC → Receiving**). They land in `Downloads\Oyna`. To send, use
+**Send files** on a card, swipe the card to the right, or drop files on it. Show
+my screen here asks the other device, turns sharing on here if it is off, and
+opens there. `DropCenter.cs` and `DropWindow.xaml` are the shell of it; the
+rules, the drawing and the sounds are in `crates/drop` and
+`crates/oyna-win-ffi/src/drop*`.
+
+In a session with one of My Devices the clipboard follows the window: coming back
+to it sends what was copied here, leaving it gets what was copied there, text or
+a picture.
+
+`scripts/try-app.ps1` opens two copies of the app on one desktop and tries all of
+this; CI runs it on every pull request and keeps its screenshots.
+
 ## Package
 
 ```powershell

@@ -122,6 +122,9 @@ pub enum PacketType {
     DeviceAction = 53,
     /// Read a locally published personal share.
     SharedItem = 54,
+    /// Either side: a picture on the clipboard, one PNG or JPEG file. Only to a
+    /// peer that said it takes them (see `clipboard_picture`).
+    ClipboardPicture = 55,
 }
 
 impl PacketType {
@@ -188,6 +191,7 @@ impl PacketType {
             Self::Battery => "battery",
             Self::DeviceAction => "deviceAction",
             Self::SharedItem => "sharedItem",
+            Self::ClipboardPicture => "clipboardPicture",
         }
     }
 
@@ -248,6 +252,7 @@ impl PacketType {
             52 => Some(Self::Battery),
             53 => Some(Self::DeviceAction),
             54 => Some(Self::SharedItem),
+            55 => Some(Self::ClipboardPicture),
             _ => None,
         }
     }
@@ -347,6 +352,8 @@ pub const TYPE_SHARED_ITEM: u8 = PacketType::SharedItem.wire_id();
 pub const TYPE_DEVICE_ACTION: u8 = PacketType::DeviceAction.wire_id();
 /// Request and acceptance both carry exactly the byte 1. Only audio follows.
 pub const TYPE_LISTEN: u8 = PacketType::Listen.wire_id();
+/// Either side: a picture on the clipboard.
+pub const TYPE_CLIPBOARD_PICTURE: u8 = PacketType::ClipboardPicture.wire_id();
 
 /// Decoded OYN1 header.
 ///
@@ -812,6 +819,7 @@ mod tests {
             (TYPE_BATTERY, PacketType::Battery),
             (TYPE_DEVICE_ACTION, PacketType::DeviceAction),
             (TYPE_SHARED_ITEM, PacketType::SharedItem),
+            (TYPE_CLIPBOARD_PICTURE, PacketType::ClipboardPicture),
         ];
         for (value, kind) in constants {
             assert_eq!(value, kind.wire_id(), "{kind:?}");

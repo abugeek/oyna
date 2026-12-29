@@ -216,6 +216,16 @@ fn dispatch(
                 Err(error) => tracing::warn!(%error, "clipboard payload is not UTF-8"),
             }
         }
+        PacketType::ClipboardPicture => {
+            if !sink.takes_clipboard_pictures()
+                || oyna_protocol::clipboard_picture_info(payload).is_none()
+            {
+                tracing::warn!(length = payload.len(), "ignoring a clipboard picture");
+                return;
+            }
+            let sync = header.flags & oyna_protocol::CLIPBOARD_FLAG_SYNC != 0;
+            sink.on_clipboard_picture(payload, sync);
+        }
         PacketType::Notice => {
             if payload.len() > NOTICE_LIMIT {
                 tracing::warn!(length = payload.len(), "ignoring an oversized notice");

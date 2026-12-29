@@ -222,6 +222,8 @@ pub struct HostFeatures {
     /// The host pushes its clipboard on every copy once the viewer turns sync
     /// on (`CONTROL_CLIPBOARD_SYNC`); offered only to a paired device.
     pub clipboard_sync: Option<HostFeatureVersion>,
+    /// Pictures travel on the clipboard too, both ways.
+    pub clipboard_pictures: Option<HostFeatureVersion>,
     /// The host can send files to a viewer that says it can receive them
     /// (`CONTROL_RECEIVE_FILES`); offered only to a paired device.
     pub send_files: Option<HostFeatureVersion>,
@@ -483,6 +485,19 @@ pub trait SessionSink: Send + Sync {
     fn on_clipboard_sync(&self, text: &str) {
         self.on_clipboard(text);
     }
+
+    /// Whether this shell can put a picture on its own clipboard. The host only
+    /// sends one to a viewer that says yes.
+    fn takes_clipboard_pictures(&self) -> bool {
+        false
+    }
+
+    /// The host's clipboard holds a picture: one PNG or JPEG file that passed
+    /// [`oyna_protocol::clipboard_picture_info`]. `sync` is `true` when the host
+    /// sent it on its own, `false` when it answers a read request.
+    ///
+    /// Called on the reader's task, so decode it somewhere else.
+    fn on_clipboard_picture(&self, _picture: &[u8], _sync: bool) {}
 
     /// A short message the host person should see (for example a failed
     /// clipboard write on the host).

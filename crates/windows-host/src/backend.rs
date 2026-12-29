@@ -222,7 +222,7 @@ impl InputSink for WindowsInputSink {
     }
 }
 
-/// The native Windows text clipboard.
+/// The native Windows clipboard, text and pictures.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WindowsClipboard;
 
@@ -237,6 +237,18 @@ impl Clipboard for WindowsClipboard {
 
     fn change_count(&self) -> Option<u64> {
         Some(crate::clipboard::sequence_number())
+    }
+
+    fn carries_pictures(&self) -> bool {
+        true
+    }
+
+    fn read_picture(&self) -> Option<Vec<u8>> {
+        crate::clipboard_picture::read()
+    }
+
+    fn write_picture(&self, picture: &[u8]) -> bool {
+        crate::clipboard_picture::write(picture)
     }
 }
 

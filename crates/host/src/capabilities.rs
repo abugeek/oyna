@@ -69,6 +69,9 @@ pub struct Capabilities {
     /// The `clipboardSync` object: this paired device may turn on automatic
     /// clipboard sync.
     pub clipboard_sync: bool,
+    /// The `clipboardPictures` object: the clipboard carries pictures as well
+    /// as text.
+    pub clipboard_pictures: bool,
     /// The `sendFiles` object: this host can send files to this paired device
     /// once it says it can receive them.
     pub send_files: bool,
@@ -101,6 +104,7 @@ impl Capabilities {
             cursor: None,
             view_only: false,
             clipboard_sync: false,
+            clipboard_pictures: false,
             send_files: false,
         }
     }
@@ -198,6 +202,13 @@ impl Capabilities {
         self
     }
 
+    /// Says pictures travel on the clipboard, not only text.
+    #[must_use]
+    pub const fn with_clipboard_pictures(mut self, offered: bool) -> Self {
+        self.clipboard_pictures = offered;
+        self
+    }
+
     /// Says this host can send files to this session's viewer.
     #[must_use]
     pub const fn with_send_files(mut self, offered: bool) -> Self {
@@ -244,6 +255,7 @@ impl Capabilities {
                 cursor: self.cursor,
                 view_only: self.view_only,
                 clipboard_sync: self.clipboard_sync,
+                clipboard_pictures: self.clipboard_pictures,
                 send_files: self.send_files,
                 ..CapabilityExtras::default()
             },

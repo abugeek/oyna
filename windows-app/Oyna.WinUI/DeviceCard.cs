@@ -46,12 +46,17 @@ public sealed class DeviceCard
     /// <summary>When a session to it last opened, Unix seconds; 0 when never.</summary>
     public long LastUsedUnix { get; init; }
 
+    /// <summary>It takes files, and can be asked to show this PC's screen, right now. Set by the page before the card is shown.</summary>
+    internal bool TakesDrop { get; set; }
+
+    /// <summary>An iPhone, or a device whose screen isn't shared: it can only get something.</summary>
+    internal bool IsFilesOnly => !IsNearby && TakesDrop;
+
     public bool NeedsUpdate => Security == "legacy";
 
     public bool IsLoginScreen => Role == "loginwindow";
 
     /// <summary>One line under the name, in the §3 words.</summary>
-    public bool TakesDrop { get; set; }
     public string Battery { get; set; } = string.Empty;
     public string StatusLine
     {
@@ -65,7 +70,9 @@ public sealed class DeviceCard
             {
                 return Strings.Get("card.new_nearby");
             }
-            var state = TakesDrop && !IsNearby ? Strings.Get("drop.ready") : !IsNearby
+            var state = IsFilesOnly
+                ? Strings.Get("drop.ready")
+                : !IsNearby
                 ? Strings.Get("card.not_seen")
                 : IsLoginScreen ? Strings.Get("card.login_screen") : Strings.Get("card.ready");
             if (Battery.Length > 0) return $"{Battery} · {state}";
@@ -128,7 +135,7 @@ public sealed class DeviceCard
             {
                 return ThemeBrush("OynaAccentBrush", Windows.UI.Color.FromArgb(0xFF, 0x0E, 0x78, 0x72));
             }
-            if (!IsNearby)
+            if (!IsNearby && !TakesDrop)
             {
                 return ThemeBrush("SystemFillColorNeutralBrush", Windows.UI.Color.FromArgb(0xFF, 0x8A, 0x94, 0x9E));
             }
@@ -156,7 +163,7 @@ public sealed class DeviceCard
     /// Only the picture fades: the name and status line stay at full contrast,
     /// and a new device nearby is never faded because it's the one to act on.
     /// </summary>
-    public double PictureOpacity => IsKnown && !IsNearby ? 0.6 : 1.0;
+    public double PictureOpacity => IsKnown && !IsNearby && !TakesDrop ? 0.6 : 1.0;
 
     public double ThumbnailOpacity => Featured ? 0.30 : 0.10;
 
@@ -173,17 +180,19 @@ public sealed class DeviceCard
     /// <summary>One spoken label for the card: name first, then the status line.</summary>
     public string AccessibleName => $"{Name}, {StatusLine}";
 
-    public string AccessibleHint => IsKnown
+    public string AccessibleHint => IsFilesOnly
+        ? Strings.Get("devices.send_files")
+        : IsKnown
         ? Strings.Get("card.opens_hint")
         : Strings.Get("card.adds_hint");
 
     internal bool SameAs(DeviceCard other) =>
-        Battery == other.Battery && TakesDrop == other.TakesDrop &&
+        Battery == other.Battery &&
         Name == other.Name && CanonicalName == other.CanonicalName &&
         PublicKeyHex == other.PublicKeyHex && Kind == other.Kind &&
         Host == other.Host && Port == other.Port &&
         Role == other.Role && Security == other.Security &&
         IsKnown == other.IsKnown && Paired == other.Paired &&
         IsNearby == other.IsNearby && ShowDetails == other.ShowDetails &&
-        Featured == other.Featured && LastUsedUnix == other.LastUsedUnix;
+        Featured == other.Featured && TakesDrop == other.TakesDrop && LastUsedUnix == other.LastUsedUnix;
 }

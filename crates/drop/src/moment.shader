@@ -1,12 +1,13 @@
-// The light of a Drop, in the part of the shader languages that Metal and
-// Android's AGSL share. `shader.rs` wraps it for each. A platform supplies:
+// The light of a Drop, in the part of the shader languages that Metal,
+// Android's AGSL and Direct3D's HLSL share: a vector is written with all its
+// numbers. `shader.rs` wraps it for each. A platform supplies:
 //
 //   u[8]                        DropScene::uniforms
 //   float4 backdropAt(p, soft)  the screen behind, premultiplied; clear if none
 //   float3 photoAt(uv, soft)    the photo; soft goes from 0 to 1
 //   float angleOf(q)            the angle of a vector
 //
-// Everything is premultiplied, so a Mac can lay it over the desktop.
+// Everything is premultiplied, so a computer can lay it over the desktop.
 
 float3 firuza() { return float3(0.333, 0.776, 0.745); }
 float3 lapis() { return float3(0.17, 0.38, 0.86); }
@@ -15,7 +16,7 @@ float3 night() { return float3(0.047, 0.078, 0.114); }
 
 float roundBox(float2 p, float2 b, float r) {
   float2 q = abs(p) - b + r;
-  return min(max(q.x, q.y), 0.0) + length(max(q, float2(0.0))) - r;
+  return min(max(q.x, q.y), 0.0) + length(max(q, float2(0.0, 0.0))) - r;
 }
 
 float3 sheen(float2 q) {
@@ -34,7 +35,7 @@ float4 cover(float4 below, float3 above, float amount) {
   return float4(mix(below.xyz, above, amount), mix(below.w, 1.0, amount));
 }
 
-float4 lit(float4 below, float3 light) {
+float4 glow(float4 below, float3 light) {
   float most = clamp(max(light.x, max(light.y, light.z)), 0.0, 1.0);
   return float4(below.xyz + light, 1.0 - (1.0 - below.w) * (1.0 - most));
 }
@@ -105,21 +106,21 @@ float4 moment(float2 p) {
   float x = r / size - u[1].z / size + wobble;
   float3 tint = sheen(q);
   float3 rim = mix(tint, ivory(), 0.75);
-  col = lit(col, tint * light * (0.5 * exp(-max(x, 0.0) / 56.0) + 0.2 * exp(-max(x, 0.0) / 180.0)));
-  col = lit(col, rim * light * (1.1 * exp(-abs(x) / 2.6) + 0.45 * exp(-abs(x) / 9.0)));
+  col = glow(col, tint * light * (0.5 * exp(-max(x, 0.0) / 56.0) + 0.2 * exp(-max(x, 0.0) / 180.0)));
+  col = glow(col, rim * light * (1.1 * exp(-abs(x) / 2.6) + 0.45 * exp(-abs(x) / 9.0)));
   col = cover(col, night() * 0.6 + tint * 0.22, smoothstep(2.0, -10.0, x) * clamp(join, 0.0, 1.0) * 0.55);
 
   // A wave lights the tiles as it passes.
   float tiles = girih(z);
-  col = lit(col, tint * wave.z * (0.1 + 0.95 * tiles) + ivory() * wave.z * tiles * 0.35);
-  col = lit(col, tint * tiles * 0.1 * light * exp(-r / (unit * 0.45)));
+  col = glow(col, tint * wave.z * (0.1 + 0.95 * tiles) + ivory() * wave.z * tiles * 0.35);
+  col = glow(col, tint * tiles * 0.1 * light * exp(-r / (unit * 0.45)));
 
   col = photoOver(col, p, u[5], float3(0.0, 1.0, u[4].w), 0.0, 0.0);
   col = photoOver(col, p, u[3], u[4].xyz, pinch, u[2].w);
   // The front of the ring passes over the photo as well.
-  col = lit(col, mix(tint, ivory(), 0.5) * light * pinch * 0.5 * exp(-abs(x) / 3.0));
+  col = glow(col, mix(tint, ivory(), 0.5) * light * pinch * 0.5 * exp(-abs(x) / 3.0));
 
   float grain = fract(sin(dot(p + fract(time), float2(12.98, 78.23))) * 43758.5) - 0.5;
-  col = float4(clamp(col.xyz + grain * 0.012 * col.w, float3(0.0), float3(1.0)), clamp(col.w, 0.0, 1.0));
-  return float4(min(col.xyz, float3(col.w)), col.w);
+  col = float4(clamp(col.xyz + grain * 0.012 * col.w, float3(0.0, 0.0, 0.0), float3(1.0, 1.0, 1.0)), clamp(col.w, 0.0, 1.0));
+  return float4(min(col.xyz, col.www), col.w);
 }

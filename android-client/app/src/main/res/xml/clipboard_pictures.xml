@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Only the pictures ClipboardPictures puts there. -->
+    <cache-path name="clipboard" path="clipboard/" />
+</paths>

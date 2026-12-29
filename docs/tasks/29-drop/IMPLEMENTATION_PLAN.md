@@ -21,8 +21,15 @@ opens the app with it.
 Also built on 2026-12-23, at the owner's request: **Show my screen here** on a
 device's card (3.10), on Mac, Android, iPhone and iPad. Until then a screen could
 only be shown by going to the other device and opening this one from there, and
-an iPhone's not at all. Others can only watch an iPhone or iPad. Windows gets it
-together with Drop in step 6.
+an iPhone's not at all. Others can only watch an iPhone or iPad.
+
+Built on 2026-12-24: **Windows, step 6**, with Show my screen here. The moment is
+drawn with Direct3D in a small window that stays on top, the sounds play through
+XAudio2, and sending starts from a card (menu, swipe, or files dropped on it).
+GitHub's Windows machine opens two copies of the app, sends files from one to the
+other and shows a screen (`windows-app/scripts/try-app.ps1`). Still to do on a
+real PC: how it looks and sounds, and Bluetooth closeness. Windows only listens
+for nearby phones; it does not announce itself.
 
 Two things are built differently than planned below:
 

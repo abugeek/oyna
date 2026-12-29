@@ -17,11 +17,13 @@
     <string name="clipboard_description">Буфер обмена</string>
     <string name="display_description">Выбрать, какой экран показывать</string>
     <string name="clipboard_title">Буфер обмена</string>
-    <string name="clipboard_help">Отправьте скопированное здесь на другое устройство или получите то, что скопировано там. Полученный текст сразу копируется сюда.</string>
+    <string name="clipboard_help">Отправьте скопированное здесь на другое устройство или получите то, что скопировано там. Полученное сразу копируется сюда.</string>
     <string name="clipboard_send">Отправить отсюда</string>
     <string name="clipboard_fetch">Получить оттуда</string>
     <string name="clipboard_empty">Буфер обмена пуст</string>
     <string name="clipboard_sent">Отправлено на другое устройство</string>
+    <string name="clipboard_only_text">Другое устройство принимает из буфера обмена только текст</string>
+    <string name="clipboard_picture_failed">Не удалось отправить эту картинку</string>
     <string name="clipboard_requested">Запрашиваем буфер обмена другого устройства…</string>
     <string name="clipboard_received">Скопировано с другого устройства</string>
     <string name="display_title">Выбор экрана</string>

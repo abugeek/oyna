@@ -2,14 +2,19 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
 using Windows.Storage.Pickers;
 
 namespace Oyna.WinUI;
 
+/// <summary>
+/// Drop on the Devices page and This PC: sending files from a card, taking
+/// files dragged onto one, who may send here, and "Show my screen here".
+/// </summary>
 public sealed partial class MainWindow
 {
     private readonly DispatcherTimer _dropTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
-    private readonly Dictionary<ulong, (StackPanel Row, ProgressBar Bar)> _transfers = [];
     private readonly HashSet<string> _dropTargets = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string Text, long At)> _battery = new(StringComparer.OrdinalIgnoreCase);
 
@@ -24,46 +29,17 @@ public sealed partial class MainWindow
     private readonly Dictionary<string, int> _levels = new(StringComparer.OrdinalIgnoreCase);
     private long _nextScan, _nextPower;
 
-    private void StartDrop()
-    {
-        if (_dropTimer.IsEnabled) return;
-        StartMarks();
-        DropEnabled.Header = Strings.Get("drop.receive");
-        DropDestination.Content = Strings.Get("drop.choose");
-        DropEnabled.IsOn = _memory.DropEnabled;
-        if (App.Identity == IntPtr.Zero || Native.oyna_drop_start() != Native.Ok)
-        {
-            DropEnabled.IsEnabled = DropDestination.IsEnabled = false;
-            ShowDevicesInfo(Strings.Get("drop.unavailable"), InfoBarSeverity.Warning);
-            return;
-        }
-        DropEnabled.Toggled += (_, _) =>
-        {
-            _memory.DropEnabled = DropEnabled.IsOn;
-            ConfigureDrop();
-        };
-        ConfigureDrop();
-        _dropTimer.Tick += (_, _) => PumpDrop();
-        _dropTimer.Start();
-        PumpDrop();
-    }
-
-    private void ConfigureDrop()
-    {
-        DropPath.Text = _memory.DropFolder;
-        DropCommand(new { action = "configure", folder = _memory.DropFolder, receive = _memory.DropEnabled });
-    }
-
     private async void PickDropFolder(object sender, RoutedEventArgs args)
     {
         var picker = new FolderPicker();
         picker.FileTypeFilter.Add("*");
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
         var folder = await picker.PickSingleFolderAsync();
-        if (folder != null && Path.IsPathFullyQualified(folder.Path) && _transfers.Count == 0)
+        if (folder != null && Path.IsPathFullyQualified(folder.Path) && _drops is { Busy: false } && !_requestPending)
         {
             _memory.DropFolder = folder.Path;
-            ConfigureDrop();
+            StopDrop();
+            StartDrop();
         }
     }
 
@@ -128,35 +104,6 @@ public sealed partial class MainWindow
             case "power":
                 UpdateBattery(e.GetProperty("key").GetString()!, e.GetProperty("value"));
                 break;
-            case "unavailable":
-                ShowDevicesInfo(Strings.Get("drop.unavailable"), InfoBarSeverity.Warning);
-                break;
-            case "decline":
-                DropCommand(new { action = "answer", id, yes = false });
-                break;
-            case "offer":
-                AddTransfer(id, e.GetProperty("name").GetString()!);
-                if (e.GetProperty("ask").GetBoolean()) _ = AskDropAsync(id, e.Clone());
-                break;
-            case "progress":
-                if (_transfers.TryGetValue(id, out var transfer))
-                {
-                    transfer.Bar.IsIndeterminate = false;
-                    transfer.Bar.Value = 100 * e.GetProperty("bytes").GetDouble() / Math.Max(1, e.GetProperty("total").GetDouble());
-                }
-                break;
-            case "saved":
-                EndTransfer(id);
-                ShowDevicesInfo(Strings.Format("drop.saved", e.GetProperty("folder").GetString()!), InfoBarSeverity.Success);
-                break;
-            case "sent":
-                EndTransfer(id);
-                ShowDevicesInfo(Strings.Get("drop.sent"), InfoBarSeverity.Success);
-                break;
-            case "ended":
-            case "failed":
-                if (EndTransfer(id)) ShowDevicesInfo(Strings.Get("drop.failed"), InfoBarSeverity.Warning);
-                break;
         }
     }
 
@@ -180,50 +127,287 @@ public sealed partial class MainWindow
         Rebuild();
     }
 
-    private void SendDrop(DeviceCard card, List<string> paths)
-    {
-        if (_transfers.ContainsKey(0)) return;
-        if (DropCommand(new { action = "send", key = card.PublicKeyHex, paths }))
-            AddTransfer(0, card.Name);
-    }
+    private const int MostFiles = 256;
 
-    private void AddTransfer(ulong id, string name)
-    {
-        var bar = new ProgressBar { IsIndeterminate = true, Width = 140 };
-        var cancel = new Button { Content = Strings.Get("ui.cancel") };
-        cancel.Click += (_, _) => DropCommand(new { action = "cancel", id });
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        row.Children.Add(new TextBlock { Text = name, MaxWidth = 210, TextTrimming = TextTrimming.CharacterEllipsis });
-        row.Children.Add(bar);
-        row.Children.Add(cancel);
-        DropTransfers.Children.Add(row);
-        _transfers[id] = (row, bar);
-        DropEnabled.IsEnabled = DropDestination.IsEnabled = false;
-    }
+    private DropCenter? _drops;
+    private CancellationTokenSource? _showingScreen;
+    private bool _updatingReceiving;
 
-    private bool EndTransfer(ulong id)
+    private void StartDrop()
     {
-        if (!_transfers.Remove(id, out var transfer)) return false;
-        DropTransfers.Children.Remove(transfer.Row);
-        DropEnabled.IsEnabled = DropDestination.IsEnabled = _transfers.Count == 0;
-        return true;
-    }
-
-    private async Task AskDropAsync(ulong id, JsonElement e)
-    {
-        var root = await EnsureShownAsync(toFront: true);
-        if (!_transfers.ContainsKey(id)) return;
-        var names = string.Join("\n", e.GetProperty("files").EnumerateArray().Select(f => f.GetString()));
-        if (e.GetProperty("count").GetInt32() > 6) names += "\n…";
-        if (e.GetProperty("risk").GetBoolean()) names += "\n\n" + Strings.Get("drop.risk");
-        var dialog = new ContentDialog
+        DropDestination.Content = Strings.Get("drop.choose");
+        DropPath.Text = _memory.DropFolder;
+        _updatingReceiving = true;
+        ReceivingCombo.SelectedIndex = _memory.ReceivesFiles ? 0 : 1;
+        _updatingReceiving = false;
+        _drops = DropCenter.Start(App.Identity, _memory.ReceivesFiles, _memory.DropFolder);
+        if (_drops is null)
         {
-            XamlRoot = root, Title = Strings.Format("drop.offer", e.GetProperty("name").GetString()!),
-            Content = names + "\n\n" + _memory.DropFolder,
-            PrimaryButtonText = Strings.Get("drop.accept"), CloseButtonText = Strings.Get("ui.cancel"),
-            DefaultButton = ContentDialogButton.Close
+            ReceivingPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _drops.ReadyChanged += () =>
+        {
+            _nextScan = 0;
+            Rebuild();
         };
-        var yes = root != null && await _dialogs.ShowAsync(dialog, () => _transfers.ContainsKey(id)) == ContentDialogResult.Primary;
-        if (_transfers.ContainsKey(id)) DropCommand(new { action = "answer", id, yes });
+        _nextPower = _nextScan = 0;
+        _dropTimer.Start();
+        PumpDrop();
+        _drops.ScreenOpened += (host, port, name) =>
+            OpenDevice(name, host, port, Native.AuthDevice, string.Empty);
+        _drops.SavedUnseen += () =>
+            ShowDevicesInfo(Strings.Format("drop.saved", _memory.DropFolder), InfoBarSeverity.Success);
     }
+
+    private void StopDrop()
+    {
+        _dropTimer.Stop();
+        _showingScreen?.Cancel();
+        _drops?.Dispose();
+        _drops = null;
+    }
+
+    private void ReceivingCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingReceiving || _drops is null)
+        {
+            return;
+        }
+        _memory.ReceivesFiles = ReceivingCombo.SelectedIndex == 0;
+        _drops.Receives = _memory.ReceivesFiles;
+    }
+
+    // ------------------------------------------------------------------
+    // Send files
+    // ------------------------------------------------------------------
+
+    private bool CanSendFiles(DeviceCard card) =>
+        card.IsKnown && !card.NeedsUpdate && (card.IsNearby || !string.IsNullOrEmpty(card.PublicKeyHex));
+
+    private async Task PickAndSendFilesToCardAsync(DeviceCard card)
+    {
+        var picker = new FileOpenPicker();
+        picker.FileTypeFilter.Add("*");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var files = await picker.PickMultipleFilesAsync();
+        if (files is not null)
+        {
+            SendFilesTo(card, PathsOf(files));
+        }
+    }
+
+    private static List<string> PathsOf(IEnumerable<IStorageItem> items) =>
+        items.OfType<StorageFile>().Select(file => file.Path).Where(path => path.Length > 0).Take(MostFiles).ToList();
+
+    /// <summary>
+    /// With Drop when the device takes one, or when it isn't here yet: the files
+    /// wait until it is. An older Oyna gets them in a session, as before.
+    /// </summary>
+    private void SendFilesTo(DeviceCard card, List<string> paths)
+    {
+        if (paths.Count == 0)
+        {
+            return;
+        }
+        var ready = _drops?.Find(card.PublicKeyHex);
+        if (_drops is not null && !string.IsNullOrEmpty(card.PublicKeyHex) && (ready is not null || !card.IsNearby))
+        {
+            _ = _drops.Send(paths, card.PublicKeyHex, card.Name);
+        }
+        else if (card.IsNearby)
+        {
+            OpenDevice(card.Name, card.Host, card.Port, Native.AuthDevice, string.Empty, paths);
+        }
+    }
+
+    private void Card_DragOver(object sender, DragEventArgs e)
+    {
+        if (sender is ContentControl { Content: DeviceCard card } && CanSendFiles(card) &&
+            e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.DragUIOverride.Caption = Strings.Format("drop.send_to", card.Name);
+            e.Handled = true;
+        }
+    }
+
+    private async void Card_Drop(object sender, DragEventArgs e)
+    {
+        if (sender is ContentControl { Content: DeviceCard card } && CanSendFiles(card))
+        {
+            e.Handled = true;
+            SendFilesTo(card, await DroppedAsync(e));
+        }
+    }
+
+    /// <summary>Beside the cards: for the nearest device.</summary>
+    private void DevicesPlace_DragOver(object sender, DragEventArgs e)
+    {
+        if (_drops is { Ready.Count: > 0 } && e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.DragUIOverride.Caption = Strings.Get("devices.send_files").TrimEnd('…', '.');
+        }
+    }
+
+    private async void DevicesPlace_Drop(object sender, DragEventArgs e)
+    {
+        var paths = await DroppedAsync(e);
+        if (paths.Count > 0)
+        {
+            _ = _drops?.Send(paths, keyHex: null, name: string.Empty);
+        }
+    }
+
+    private static async Task<List<string>> DroppedAsync(DragEventArgs e)
+    {
+        var deferral = e.GetDeferral();
+        try
+        {
+            return PathsOf(await e.DataView.GetStorageItemsAsync());
+        }
+        catch (Exception error)
+        {
+            Log.Write("drop", $"what was dragged here can't be read: {error.Message}");
+            return [];
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Show my screen here
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// Shows this PC's screen on another device: shares it if it isn't yet, and
+    /// asks the person there.
+    /// </summary>
+    private async Task ShowScreenOnAsync(DeviceCard card)
+    {
+        if (_drops?.Find(card.PublicKeyHex) is not { } device || _showingScreen is not null)
+        {
+            return;
+        }
+        using var stop = new CancellationTokenSource();
+        _showingScreen = stop;
+        var started = _host == IntPtr.Zero;
+        try
+        {
+            var cancel = new Button { Content = Strings.Get("common.cancel") };
+            cancel.Click += (_, _) => stop.Cancel();
+            ShowDevicesInfo(
+                $"{Strings.Format("show.asking", device.Name)} {Strings.Get("show.asking_detail")}",
+                InfoBarSeverity.Informational,
+                cancel);
+            DropFailure? reason = DropFailure.Unreachable;
+            if (await SharedPortAsync(stop.Token) is { } port)
+            {
+                if (IsHostPaused())
+                {
+                    ToggleHostPause();
+                }
+                reason = await _drops.ShowScreenAsync(device, port, stop.Token);
+            }
+            if (reason is null)
+            {
+                ShowDevicesInfo(Strings.Format("show.opening", device.Name), InfoBarSeverity.Success);
+                return;
+            }
+            // It was shared only for this.
+            if (started && _host != IntPtr.Zero && WatchingText() is null)
+            {
+                ShareToggle.IsOn = false;
+            }
+            if (stop.IsCancellationRequested)
+            {
+                DevicesInfo.IsOpen = false;
+            }
+            else if (reason == DropFailure.Declined)
+            {
+                ShowDevicesInfo(Strings.Format("drop.said_no", device.Name), InfoBarSeverity.Informational);
+            }
+            else
+            {
+                ShowDevicesInfo(
+                    $"{Strings.Format("show.failed", device.Name)}. {Strings.Get("show.failed_detail")}",
+                    InfoBarSeverity.Warning);
+            }
+        }
+        catch (Exception error)
+        {
+            Log.Write("drop", $"this screen was not shown: {error}");
+            DevicesInfo.IsOpen = false;
+        }
+        finally
+        {
+            _showingScreen = null;
+        }
+    }
+
+    /// <summary>The port this PC is shared on, once it is; null when it can't be shared.</summary>
+    private async Task<ushort?> SharedPortAsync(CancellationToken stop)
+    {
+        await TurnOnSharingAsync();
+        for (var waited = 0; waited < 5000 && _host != IntPtr.Zero && !stop.IsCancellationRequested; waited += 100)
+        {
+            if (Native.oyna_host_status(_host, out var status) == Native.Ok &&
+                status.State == Native.HostRunning && status.Port != 0)
+            {
+                return status.Port;
+            }
+            await Task.Delay(100, CancellationToken.None);
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------
+    // Swiping a card
+    // ------------------------------------------------------------------
+
+    /// <summary>The same as in the card's menu: sending to the right; Rename and Remove to the left.</summary>
+    private (List<CardAction> Start, List<CardAction> End) SwipeActionsFor(string canonicalName)
+    {
+        List<CardAction> start = [], end = [];
+        // Nothing to swipe to before a device is added.
+        if (FindCard(canonicalName) is not { IsKnown: true } card)
+        {
+            return (start, end);
+        }
+        if (CanSendFiles(card))
+        {
+            start.Add(new CardAction(
+                "SwipeSendFiles", Strings.Get("devices.send_files"), "\uE724", () => _ = PickAndSendFilesToCardAsync(card)));
+        }
+        if (_drops?.Find(card.PublicKeyHex) is not null)
+        {
+            start.Add(new CardAction(
+                "SwipeShowScreen", Strings.Get("devices.show_here"), "\uE7F4", () => _ = ShowScreenOnAsync(card)));
+        }
+        if (FindTrustedItem(card.PublicKeyHex) is { } item)
+        {
+            end.Add(new CardAction(
+                "SwipeRename", Strings.Get("devices.rename"), "\uE8AC", () => _ = EditNicknameAsync(item)));
+            end.Add(new CardAction(
+                "SwipeRemove", Strings.Get("devices.remove"), "\uE74D", () => _ = RevokeDeviceAsync(item), Removes: true));
+        }
+        else if (_memory.Contains(card.CanonicalName))
+        {
+            end.Add(new CardAction(
+                "SwipeRemove", Strings.Get("main.remove_from_list"), "\uE74D", () => ForgetCard(card), Removes: true));
+        }
+        return (start, end);
+    }
+
+    private void ForgetCard(DeviceCard card)
+    {
+        _memory.Forget(card.CanonicalName);
+        Rebuild();
+    }
+
+    private static SwipeCard? SwipeOf(object? container) =>
+        (container as ContentControl)?.ContentTemplateRoot as SwipeCard;
 }

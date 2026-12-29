@@ -26,5 +26,22 @@ internal static class Win32
     internal static extern bool SetForegroundWindow(IntPtr hwnd);
 
     [DllImport("user32.dll")]
+    internal static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
     internal static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
+
+    /// <summary>The pixels in a real inch of the window's screen; 0 when it doesn't say.</summary>
+    internal static uint GetPhysicalDpi(IntPtr hwnd)
+    {
+        const uint nearest = 2;
+        const int raw = 2;
+        return GetDpiForMonitor(MonitorFromWindow(hwnd, nearest), raw, out var x, out _) == 0 ? x : 0;
+    }
 }

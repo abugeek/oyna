@@ -369,12 +369,19 @@ impl GamepadSink for RecordingGamepadSink {
 #[derive(Debug, Default)]
 pub(crate) struct FakeClipboard {
     text: Mutex<String>,
+    picture: Mutex<Option<Vec<u8>>>,
 }
 impl FakeClipboard {
     pub(crate) fn new(text: &str) -> Self {
         Self {
             text: Mutex::new(text.to_owned()),
+            picture: Mutex::new(None),
         }
+    }
+
+    /// The picture the host clipboard holds now.
+    pub(crate) fn picture(&self) -> Option<Vec<u8>> {
+        self.picture.lock().ok().and_then(|picture| picture.clone())
     }
 
     /// What the host clipboard holds now.
@@ -396,6 +403,26 @@ impl Clipboard for FakeClipboard {
             }
             Err(_) => false,
         }
+    }
+
+    fn change_count(&self) -> Option<u64> {
+        Some(0)
+    }
+
+    fn carries_pictures(&self) -> bool {
+        true
+    }
+
+    fn read_picture(&self) -> Option<Vec<u8>> {
+        self.picture()
+    }
+
+    fn write_picture(&self, picture: &[u8]) -> bool {
+        if let (Ok(mut text), Ok(mut slot)) = (self.text.lock(), self.picture.lock()) {
+            text.clear();
+            *slot = Some(picture.to_vec());
+        }
+        true
     }
 }
 
@@ -542,6 +569,11 @@ impl Host {
     /// What the host clipboard holds now.
     pub(crate) fn clipboard_text(&self) -> String {
         self.clipboard.text()
+    }
+
+    /// The picture the host clipboard holds now.
+    pub(crate) fn clipboard_picture(&self) -> Option<Vec<u8>> {
+        self.clipboard.picture()
     }
 
     /// What the virtual-pad sink was told, in order.
@@ -762,6 +794,7 @@ pub(crate) struct Collected {
     pub(crate) video: Vec<VideoRecord>,
     pub(crate) audio: Vec<AudioRecord>,
     pub(crate) clipboard: Vec<String>,
+    pub(crate) clipboard_pictures: Vec<(Vec<u8>, bool)>,
     pub(crate) notices: Vec<String>,
     /// Resume progress, in the order the resumer reported it.
     pub(crate) resume: Vec<ResumeProgress>,
@@ -877,6 +910,16 @@ impl SessionSink for RecordingSink {
     fn on_clipboard(&self, text: &str) {
         if let Ok(mut seen) = self.seen.lock() {
             seen.clipboard.push(text.to_owned());
+        }
+    }
+
+    fn takes_clipboard_pictures(&self) -> bool {
+        true
+    }
+
+    fn on_clipboard_picture(&self, picture: &[u8], sync: bool) {
+        if let Ok(mut seen) = self.seen.lock() {
+            seen.clipboard_pictures.push((picture.to_vec(), sync));
         }
     }
 

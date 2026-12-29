@@ -467,7 +467,7 @@ impl GamepadSink for NoGamepadSink {
     fn detach(&mut self, _slot: u8) {}
 }
 
-/// Text clipboard on the host.
+/// The host's clipboard: text, and pictures where the platform has them.
 pub trait Clipboard: Send + Sync {
     /// Current clipboard text, or `None` when it holds no text.
     fn read_text(&self) -> Option<String>;
@@ -483,6 +483,29 @@ pub trait Clipboard: Send + Sync {
     /// itself, about once a second.
     fn change_count(&self) -> Option<u64> {
         None
+    }
+
+    /// Whether this clipboard handles pictures. A host that says yes offers
+    /// `clipboardPictures`; it must also have a [`Clipboard::change_count`],
+    /// because comparing pictures once a second would be wasteful.
+    fn carries_pictures(&self) -> bool {
+        false
+    }
+
+    /// The picture on the clipboard as a PNG or JPEG file no larger than
+    /// [`oyna_protocol::CLIPBOARD_PICTURE_LIMIT`], or `None` when there is none
+    /// (or it cannot be made to fit).
+    ///
+    /// May take a while; the engine calls it away from the session's loop.
+    fn read_picture(&self) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Replaces the clipboard with a picture, given as a PNG or JPEG file that
+    /// already passed [`oyna_protocol::clipboard_picture_info`]; `false` when
+    /// it could not be decoded or the OS refused. Called like `read_picture`.
+    fn write_picture(&self, _picture: &[u8]) -> bool {
+        false
     }
 }
 

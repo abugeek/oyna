@@ -15,9 +15,19 @@ crate-type = ["cdylib", "rlib"]
 [target.'cfg(windows)'.dependencies]
 oyna-host-engine = { path = "../host" }
 oyna-windows-host = { path = "../windows-host" }
+# Draws a Drop and plays its sounds.
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_XAudio2",
+] }
 
 [dependencies]
-oyna-drop = { path = "../drop" }
 serde.workspace = true
 serde_json.workspace = true
 oyna-policy = { path = "../stream-policy" }
@@ -27,6 +37,7 @@ oyna-win-presenter = { path = "../win-presenter" }
 oyna-bonjour-discovery = { path = "../bonjour-discovery" }
 oyna-core = { path = "../core" }
 oyna-device = { path = "../device" }
+oyna-drop = { path = "../drop" }
 oyna-pairing = { path = "../pairing" }
 oyna-protocol = { path = "../protocol" }
 oyna-transport = { path = "../oyna-transport" }

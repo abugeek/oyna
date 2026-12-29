@@ -1293,21 +1293,78 @@ impl SessionHandle {
         Ok(())
     }
 
+    /// Whether the host takes pictures on its clipboard, not only text.
+    pub fn clipboard_pictures_offered(&self) -> bool {
+        self.shared
+            .features()
+            .and_then(|features| features.clipboard_pictures)
+            .is_some_and(crate::HostFeatureVersion::is_usable)
+    }
+
+    /// Replace the host's clipboard with a picture, given as one PNG or JPEG
+    /// file.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidRequest` when the host takes only text, or the bytes are not a
+    /// picture it would accept.
+    pub fn send_clipboard_picture(&self, picture: &[u8]) -> Result<(), ViewerError> {
+        if !self.clipboard_pictures_offered() {
+            return Err(ViewerError::InvalidRequest {
+                detail: "the host's clipboard takes only text".to_owned(),
+            });
+        }
+        let Some(packet) = oyna_protocol::clipboard_picture_packet(picture, 0) else {
+            return Err(ViewerError::InvalidRequest {
+                detail: "not a PNG or JPEG the host accepts".to_owned(),
+            });
+        };
+        if !self.shared.is_closed() {
+            self.shared.enqueue(packet);
+        }
+        Ok(())
+    }
+
+    /// The value of the clipboard controls: `on`, and whether this shell takes
+    /// pictures.
+    fn clipboard_value(&self, on: bool) -> u32 {
+        let pictures = if on && self.shared.sink().takes_clipboard_pictures() {
+            oyna_protocol::CLIPBOARD_TAKES_PICTURES
+        } else {
+            0
+        };
+        u32::from(on) | pictures
+    }
+
     /// Turn automatic clipboard sync on or off (paired devices only; the host
     /// ignores it otherwise). With it on, the host sends its text at once and
     /// after every copy through [`crate::SessionSink::on_clipboard_sync`]; the
     /// viewer sends its own copies with [`SessionHandle::send_clipboard`].
     pub fn set_clipboard_sync(&self, on: bool) {
         if !self.shared.is_closed() {
-            self.shared
-                .send_control(oyna_protocol::CONTROL_CLIPBOARD_SYNC, u32::from(on));
+            self.shared.send_control(
+                oyna_protocol::CONTROL_CLIPBOARD_SYNC,
+                self.clipboard_value(on),
+            );
+        }
+    }
+
+    /// Look at the host's clipboard without being asked, for example when the
+    /// person leaves the session's window. Unlike
+    /// [`SessionHandle::request_clipboard`] it does not bring back a picture
+    /// this viewer already has.
+    pub fn refresh_clipboard(&self) {
+        if !self.shared.is_closed() {
+            let value = self.clipboard_value(true) | oyna_protocol::CLIPBOARD_ONLY_NEW_PICTURE;
+            self.shared.send_control(CONTROL_CLIPBOARD_READ, value);
         }
     }
 
     /// Ask the host to send its clipboard.
     pub fn request_clipboard(&self) {
         if !self.shared.is_closed() {
-            self.shared.send_control(CONTROL_CLIPBOARD_READ, 0);
+            self.shared
+                .send_control(CONTROL_CLIPBOARD_READ, self.clipboard_value(true));
         }
     }
 

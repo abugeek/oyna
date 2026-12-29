@@ -34,12 +34,6 @@ internal sealed class DeviceMemory
         set { _stored.MarksEnabled = value; Save(); }
     }
 
-    internal bool DropEnabled
-    {
-        get => _stored.DropEnabled;
-        set { _stored.DropEnabled = value; Save(); }
-    }
-
     internal string DropFolder
     {
         get => string.IsNullOrWhiteSpace(_stored.DropFolder)
@@ -76,6 +70,21 @@ internal sealed class DeviceMemory
                 return;
             }
             _stored.ShareAtSignIn = value;
+            Save();
+        }
+    }
+
+    /// <summary>My Devices and Saved may send files to this PC. On unless they turned it off.</summary>
+    internal bool ReceivesFiles
+    {
+        get => _stored.ReceivesFiles && _stored.DropEnabled;
+        set
+        {
+            if (ReceivesFiles == value)
+            {
+                return;
+            }
+            _stored.DropEnabled = _stored.ReceivesFiles = value;
             Save();
         }
     }
@@ -229,6 +238,9 @@ internal sealed class DeviceMemory
 
         [JsonPropertyName("shareAtSignIn")]
         public bool ShareAtSignIn { get; set; } = true;
+
+        [JsonPropertyName("receivesFiles")]
+        public bool ReceivesFiles { get; set; } = true;
     }
 }
 

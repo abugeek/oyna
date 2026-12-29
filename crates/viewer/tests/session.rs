@@ -188,6 +188,24 @@ async fn a_plain_viewer_receives_video_and_can_control() {
     })
     .await;
 
+    // A picture both ways: it lands on the host as it was sent, and a read
+    // brings it back when there is no text.
+    let picture = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x02\0\0\0\x03".to_vec();
+    assert!(handle.clipboard_pictures_offered());
+    assert!(handle.send_clipboard_picture(b"not a picture").is_err());
+    assert!(handle.send_clipboard_picture(&picture).is_ok());
+    eventually("the host clipboard to hold the picture", || {
+        host.clipboard_picture().as_deref() == Some(picture.as_slice())
+    })
+    .await;
+    handle.request_clipboard();
+    let collected = sink
+        .wait_for("the host's picture", |seen| {
+            !seen.clipboard_pictures.is_empty()
+        })
+        .await;
+    assert_eq!(collected.clipboard_pictures, vec![(picture, false)]);
+
     // Closing tells the shell once, cleanly.
     handle.close();
     let collected = sink

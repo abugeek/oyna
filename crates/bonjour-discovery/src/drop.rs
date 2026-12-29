@@ -3,6 +3,7 @@
 //! For computers. Phones advertise and browse with the system's own Bonjour and
 //! read the same [`DropAdvert`].
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -72,6 +73,101 @@ pub struct FoundDropTarget {
     /// for a device paired before Drop whose id is not known yet: see
     /// `oyna_drop::meet`.
     pub device: Option<[u8; 32]>,
+}
+
+/// A service that takes Drops, as the network shows it now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DropSpot {
+    pub ip: IpAddr,
+    pub port: u16,
+    pub advert: DropAdvert,
+}
+
+/// Follows the devices that take Drops for as long as it is kept. This device
+/// is among them, under its own id.
+pub struct DropWatcher {
+    daemon: ServiceDaemon,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// The limit is for a network that is full of false services.
+const MAX_SPOTS: usize = 128;
+
+impl std::fmt::Debug for DropWatcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DropWatcher").finish_non_exhaustive()
+    }
+}
+
+impl DropWatcher {
+    /// Calls `on_change` with everything there is, on a thread of its own, each
+    /// time a device comes, changes or goes.
+    ///
+    /// # Errors
+    ///
+    /// A message when the machine has no working mDNS.
+    pub fn start(on_change: impl Fn(Vec<DropSpot>) + Send + 'static) -> Result<Self, String> {
+        let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
+        let events = daemon.browse(&service_type()).map_err(|e| e.to_string())?;
+        let thread = std::thread::Builder::new()
+            .name("oyna-drop-watch".to_owned())
+            .spawn(move || {
+                let mut spots = BTreeMap::new();
+                // Ends when the daemon below is shut down.
+                while let Ok(event) = events.recv() {
+                    if follow(&mut spots, event) {
+                        on_change(spots.values().cloned().collect());
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            daemon,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for DropWatcher {
+    fn drop(&mut self) {
+        shutdown_mdns(&self.daemon);
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            tracing::warn!("the Drop watcher panicked");
+        }
+    }
+}
+
+/// Whether `event` changed what is there.
+fn follow(spots: &mut BTreeMap<String, DropSpot>, event: ServiceEvent) -> bool {
+    match event {
+        ServiceEvent::ServiceResolved(info) => {
+            let addresses: Vec<IpAddr> = info
+                .get_addresses()
+                .iter()
+                .map(mdns_sd::ScopedIp::to_ip_addr)
+                .collect();
+            let name = info.get_fullname().to_owned();
+            let (Some(ip), Some(advert)) = (
+                pick_primary_ip(&addresses),
+                DropAdvert::from_txt(|key| info.get_property_val_str(key)),
+            ) else {
+                return spots.remove(&name).is_some();
+            };
+            if spots.len() >= MAX_SPOTS && !spots.contains_key(&name) {
+                return false;
+            }
+            let spot = DropSpot {
+                ip,
+                port: info.get_port(),
+                advert,
+            };
+            spots.insert(name, spot.clone()) != Some(spot)
+        }
+        ServiceEvent::ServiceRemoved(_, name) => spots.remove(&name).is_some(),
+        _ => false,
+    }
 }
 
 /// Looks for devices that take Drops for `timeout`, over Bonjour and, for
@@ -161,7 +257,7 @@ fn resolve(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -215,5 +311,31 @@ mod tests {
         assert_eq!((found[0].1, &found[0].2), (5999, &advert));
         drop(advertiser);
         assert_eq!(look(), []);
+    }
+
+    #[test]
+    #[ignore = "uses the real network"]
+    fn a_device_is_followed_while_it_comes_and_goes() {
+        let advert = DropAdvert {
+            rid: [0x7f; 8],
+            open_name: None,
+        };
+        let (sender, changes) = std::sync::mpsc::channel();
+        let watcher = DropWatcher::start(move |spots| drop(sender.send(spots))).unwrap();
+        let wait = |there: bool| {
+            let until = Instant::now() + Duration::from_secs(8);
+            while let Ok(spots) = changes.recv_timeout(until - Instant::now()) {
+                if spots.iter().any(|spot| spot.advert == advert) == there {
+                    return spots.len();
+                }
+            }
+            panic!("it was never {there}");
+        };
+        let advertiser = DropAdvertiser::register(5998, &advert, "Windows").unwrap();
+        wait(true);
+        drop(advertiser);
+        wait(false);
+        drop(watcher);
+        assert!(changes.recv().is_err(), "nothing is said after the end");
     }
 }
