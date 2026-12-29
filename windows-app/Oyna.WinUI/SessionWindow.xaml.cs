@@ -224,7 +224,7 @@ public sealed partial class SessionWindow : Window
         };
 
         _pendingInitialFiles = options.InitialFilesToSend;
-        _showTechnicalDetails = DeviceMemory.Load(App.DataDirectory).ShowDetails;
+        _showTechnicalDetails = options.ShowDetails;
         _developerExtras = _showTechnicalDetails;
         DetailsToggleButton.IsChecked = _showTechnicalDetails;
         SendFilesButton.Content = Strings.Get("session.send_files");
@@ -857,6 +857,14 @@ public sealed partial class SessionWindow : Window
             $"first_us={Us(stats.FirstPresentQpc)}");
     }
 
+    // A session may close or switch surfaces before the first 200 ms tick.
+    // Keep the native timestamps from the original presentation in that case.
+    private void ReportStartupBeforeDestroy()
+    {
+        if (!_reportedStartup && Native.oyna_presenter_stats(_presenter, out var stats) == Native.Ok)
+            ReportStartup(stats);
+    }
+
     private void UpdateMetrics()
     {
         if (_session == IntPtr.Zero)
@@ -1097,8 +1105,13 @@ public sealed partial class SessionWindow : Window
         }
     }
 
-    private void HandleInfo(StreamInfo info)
+    private void HandleInfo(StreamInfo info, StartupFrames incoming)
     {
+        // Several display changes can arrive before the UI thread runs.
+        lock (_presenterGate)
+        {
+            if (_startupFrames != incoming) return;
+        }
         _info = info;
         _hasInfo = true;
         Log.Write(
@@ -1106,7 +1119,7 @@ public sealed partial class SessionWindow : Window
             $"stream {info.Width}x{info.Height}@{info.Fps} codec={info.Codec} " +
             $"transport={info.Transport} encrypted={info.Encrypted} input_space={info.InputSpace}");
         ResizeToStream(info);
-        EnsurePresenter();
+        EnsurePresenter(incoming);
         UpdateModeUi();
     }
 
@@ -1134,7 +1147,7 @@ public sealed partial class SessionWindow : Window
         }
     }
 
-    private void EnsurePresenter()
+    private void EnsurePresenter(StartupFrames? incoming = null)
     {
         if (!_hasInfo)
         {
@@ -1148,6 +1161,7 @@ public sealed partial class SessionWindow : Window
 
         lock (_presenterGate)
         {
+            if (_startupFrames != incoming) return;
             if (_presenter != IntPtr.Zero)
             {
                 _ = Native.oyna_presenter_configure(
@@ -1168,6 +1182,7 @@ public sealed partial class SessionWindow : Window
                         _presenter, 0, top,
                         Math.Max(2, rect.Width), Math.Max(2, rect.Height - top));
                 }
+                FlushStartupFrames();
                 return;
             }
 
@@ -1861,6 +1876,7 @@ public sealed partial class SessionWindow : Window
                     _ = _panelNative.SetSwapChain(IntPtr.Zero);
                     _panelNative = null;
                 }
+                ReportStartupBeforeDestroy();
                 Native.oyna_presenter_destroy(_presenter);
                 _presenter = IntPtr.Zero;
             }
@@ -1982,7 +1998,7 @@ public sealed partial class SessionWindow : Window
             Interlocked.CompareExchange(ref _videoAt, Stopwatch.GetTimestamp(), 0);
         lock (_presenterGate)
         {
-            if (_presenter == IntPtr.Zero && _startupFrames is { } startup)
+            if (_startupFrames is { } startup)
             {
                 // Validate the native length before constructing a span or copying.
                 ReadOnlySpan<byte> data = unit.Len <= StartupFrames.ByteLimit
@@ -2218,6 +2234,7 @@ public sealed partial class SessionWindow : Window
                 _ = _panelNative.SetSwapChain(IntPtr.Zero);
                 _panelNative = null;
             }
+            ReportStartupBeforeDestroy();
             Native.oyna_presenter_destroy(_presenter);
             _presenter = IntPtr.Zero;
             _composition = false;
@@ -2616,12 +2633,17 @@ public sealed partial class SessionWindow : Window
         {
             return;
         }
-        if (Interlocked.CompareExchange(ref window._streamAt, Stopwatch.GetTimestamp(), 0) != 0)
+        var first = Interlocked.CompareExchange(ref window._streamAt, Stopwatch.GetTimestamp(), 0) == 0;
+        // Frames following this ACK belong to the new decoder, even if a
+        // presenter for the previous stream is still active on the UI thread.
+        StartupFrames incoming;
+        lock (window._presenterGate)
         {
-            lock (window._presenterGate) window._startupFrames?.Reset();
+            if (!first) window._startupFrames = new StartupFrames();
+            incoming = window._startupFrames ??= new StartupFrames();
         }
         var copy = *info;
-        window.Post(() => window.HandleInfo(copy));
+        window.Post(() => window.HandleInfo(copy, incoming));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

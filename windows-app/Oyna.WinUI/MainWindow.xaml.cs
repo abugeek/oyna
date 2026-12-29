@@ -1474,6 +1474,7 @@ public sealed partial class MainWindow : Window
         {
             StartedAt = start,
             FromCard = clicked.HasValue,
+            ShowDetails = _memory.ShowDetails,
             Host = host,
             Port = port,
             DisplayName = name,
@@ -1489,17 +1490,20 @@ public sealed partial class MainWindow : Window
             HostIsMac = IsPairedMac(name),
         };
         var sessionKey = $"{host}:{port}";
-        _memory.MarkUsed(name);
         if (_openSessions.TryGetValue(sessionKey, out var existing))
         {
             existing.Activate();
-            return;
         }
-        var window = new SessionWindow(options);
-        _openSessions[sessionKey] = window;
-        window.Closed += (_, _) => _openSessions.Remove(sessionKey);
-        window.Activate();
-        window.Start();
+        else
+        {
+            var window = new SessionWindow(options);
+            _openSessions[sessionKey] = window;
+            window.Closed += (_, _) => _openSessions.Remove(sessionKey);
+            window.Activate();
+            window.Start();
+        }
+        // Start the native handshake before persisting the recents list.
+        _memory.MarkUsed(name);
     }
 
     private void ShowDevicesInfo(string message, InfoBarSeverity severity, ButtonBase? action = null)
