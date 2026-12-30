@@ -257,7 +257,7 @@ fn own_application(content: &SCShareableContent) -> Option<Retained<SCRunningApp
 
 /// Blocks until ScreenCaptureKit returns the shareable content.
 fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
-    wait_for_content(&request_listing(Ok))
+    wait_for_content(&request_listing(Ok), || request_listing(Ok))
 }
 
 // Keep only the chosen display and the host application needed for window
@@ -268,6 +268,7 @@ struct VideoDisplay {
 }
 
 pub(crate) struct ContentRequest {
+    id: u32,
     receiver: std::sync::mpsc::Receiver<Result<VideoDisplay, String>>,
     ready: Option<VideoDisplay>,
 }
@@ -287,6 +288,7 @@ impl ContentRequest {
     #[cfg(test)]
     pub(crate) fn disconnected() -> Self {
         Self {
+            id: 0,
             receiver: std::sync::mpsc::channel().1,
             ready: None,
         }
@@ -308,7 +310,7 @@ impl ContentRequest {
     fn wait(self) -> Result<VideoDisplay, String> {
         match self.ready {
             Some(selected) => Ok(selected),
-            None => wait_for_content(&self.receiver),
+            None => wait_for_content(&self.receiver, || request_content(self.id).receiver),
         }
     }
 }
@@ -323,6 +325,7 @@ pub(crate) fn request_content(id: u32) -> ContentRequest {
         })
     });
     ContentRequest {
+        id,
         receiver,
         ready: None,
     }
@@ -330,10 +333,21 @@ pub(crate) fn request_content(id: u32) -> ContentRequest {
 
 fn wait_for_content<T>(
     receiver: &std::sync::mpsc::Receiver<Result<T, String>>,
+    refresh: impl FnOnce() -> std::sync::mpsc::Receiver<Result<T, String>>,
 ) -> Result<T, String> {
-    receiver
-        .recv_timeout(Duration::from_secs(10))
-        .map_err(|error| format!("shareable content lookup: {error}"))?
+    // A released completion block drops the only sender. A permission
+    // denial, a removed display and a slow lookup are all distinct from
+    // that loss. Only reissue a lost request, within the original deadline.
+    const LIMIT: Duration = Duration::from_secs(10);
+    let started = std::time::Instant::now();
+    let result = receiver.recv_timeout(LIMIT).or_else(|error| {
+        if error != std::sync::mpsc::RecvTimeoutError::Disconnected {
+            return Err(error);
+        }
+        tracing::warn!("shareable content callback lost, requesting a fresh listing once");
+        refresh().recv_timeout(LIMIT.saturating_sub(started.elapsed()))
+    });
+    result.map_err(|error| format!("shareable content lookup: {error}"))?
 }
 
 fn request_listing<T: 'static>(
@@ -618,7 +632,7 @@ impl CaptureStream {
         retry_lost_start(open(content), || {
             let fresh = request_content(id)
                 .wait()
-                .map_err(VideoStartError::Failed)?;
+                .map_err(CaptureStartError::Failed)?;
             open(fresh)
         })
     }
@@ -631,7 +645,7 @@ impl CaptureStream {
         show_cursor: bool,
         delegate: &Arc<dyn CaptureDelegate>,
         started: std::time::Instant,
-    ) -> Result<Self, VideoStartError> {
+    ) -> Result<Self, CaptureStartError> {
         let content_wait_us = started.elapsed().as_micros() as u64;
         let filter = video_filter(content);
 
@@ -709,7 +723,10 @@ impl CaptureStream {
                     Some(&queue),
                 )
                 .map_err(|error| {
-                    VideoStartError::Failed(format!("add screen output: {}", nserror_text(&error)))
+                    CaptureStartError::Failed(format!(
+                        "add screen output: {}",
+                        nserror_text(&error)
+                    ))
                 })?;
         }
 
@@ -731,7 +748,7 @@ impl CaptureStream {
             _queue: queue,
         };
         if let Err(error) = status {
-            if error == VideoStartError::LostCallback {
+            if error == CaptureStartError::LostCallback {
                 // No completion means we cannot assume the old stream is inactive.
                 capture.stop();
             }
@@ -922,7 +939,8 @@ impl AudioStream {
                 })?;
         }
 
-        await_capture(&begin_capture(&stream), Duration::from_secs(10))?;
+        await_capture(&begin_capture(&stream), Duration::from_secs(10))
+            .map_err(CaptureStartError::message)?;
 
         // `initWithFilter:configuration:delegate:` copies the configuration,
         // and this stream never changes it, so the local one is dropped here.
@@ -1049,37 +1067,43 @@ fn begin_capture(stream: &SCStream) -> CaptureStart {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum VideoStartError {
+enum CaptureStartError {
     LostCallback,
     Failed(String),
+}
+
+impl CaptureStartError {
+    fn message(self) -> String {
+        match self {
+            Self::LostCallback => "capture start: completion callback lost".into(),
+            Self::Failed(message) => message,
+        }
+    }
 }
 
 // A reconnect can reuse a display descriptor from before the interruption.
 // When ScreenCaptureKit drops its completion block without calling it, try
 // one new stream for the same display. Never retry a denial or a timeout.
 fn retry_lost_start<T>(
-    first: Result<T, VideoStartError>,
-    retry: impl FnOnce() -> Result<T, VideoStartError>,
+    first: Result<T, CaptureStartError>,
+    retry: impl FnOnce() -> Result<T, CaptureStartError>,
 ) -> Result<T, String> {
     first
         .or_else(|error| match error {
-            VideoStartError::LostCallback => {
+            CaptureStartError::LostCallback => {
                 tracing::warn!("capture startup callback lost, refreshing display once");
                 retry()
             }
-            VideoStartError::Failed(_) => Err(error),
+            CaptureStartError::Failed(_) => Err(error),
         })
-        .map_err(|error| match error {
-            VideoStartError::LostCallback => "capture start: completion callback lost".into(),
-            VideoStartError::Failed(message) => message,
-        })
+        .map_err(CaptureStartError::message)
 }
 
 fn start_with_fallback(
     result: &CaptureStart,
     delegate: &dyn CaptureDelegate,
     request: impl FnOnce(),
-) -> Result<(), VideoStartError> {
+) -> Result<(), CaptureStartError> {
     // A still shares WindowServer with live startup. Avoid starting a
     // second capture when the first display transaction is just late.
     const HEAD_START: Duration = Duration::from_millis(80);
@@ -1092,34 +1116,36 @@ fn start_with_fallback(
             }
             Ok(())
         }
-        Ok(Some(message)) => Err(VideoStartError::Failed(message)),
+        Ok(Some(message)) => Err(CaptureStartError::Failed(message)),
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
             if !delegate.wait_for_image(Duration::ZERO) {
                 request();
             }
-            await_capture(
-                result,
-                Duration::from_secs(10).saturating_sub(started.elapsed()),
-            )
-            .map_err(VideoStartError::Failed)
+            let remaining = Duration::from_secs(10).saturating_sub(started.elapsed());
+            await_capture(result, remaining)
         }
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(VideoStartError::LostCallback),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err(CaptureStartError::LostCallback)
+        }
     }
 }
 
-fn await_capture(receiver: &CaptureStart, timeout: Duration) -> Result<(), String> {
+fn await_capture(receiver: &CaptureStart, timeout: Duration) -> Result<(), CaptureStartError> {
     match receiver.recv_timeout(timeout) {
         Ok(None) => Ok(()),
-        Ok(Some(message)) => Err(message),
-        Err(error) => Err(format!("capture start: {error}")),
+        Ok(Some(message)) => Err(CaptureStartError::Failed(message)),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err(CaptureStartError::LostCallback)
+        }
+        Err(error) => Err(CaptureStartError::Failed(format!("capture start: {error}"))),
     }
 }
 
 #[cfg(test)]
 mod capture_start_tests {
     use super::{
-        CMSampleBuffer, CaptureDelegate, Duration, SCStreamOutputType, VideoStartError,
-        retry_lost_start, start_with_fallback,
+        CMSampleBuffer, CaptureDelegate, CaptureStartError, Duration, SCStreamOutputType,
+        retry_lost_start, start_with_fallback, wait_for_content,
     };
 
     struct Live(bool);
@@ -1130,6 +1156,62 @@ mod capture_start_tests {
         fn wait_for_image(&self, _: Duration) -> bool {
             self.0
         }
+    }
+
+    #[test]
+    fn only_a_dropped_listing_is_reissued_once() {
+        let missing = || std::sync::mpsc::channel::<Result<u32, String>>().1;
+        let reply = |value| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(value).unwrap();
+            rx
+        };
+        assert_eq!(wait_for_content(&missing(), || reply(Ok(7))), Ok(7));
+        assert!(wait_for_content(&missing(), missing).is_err());
+        for value in [Ok(42), Err("denied".to_owned())] {
+            assert_eq!(
+                wait_for_content(&reply(value.clone()), || panic!("completed listing")),
+                value
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a Mac display and Screen Recording permission"]
+    fn dropped_listing_recovers_a_live_screen_sample() {
+        use std::sync::{Arc, mpsc};
+
+        struct FirstImage(mpsc::SyncSender<()>);
+        impl CaptureDelegate for FirstImage {
+            fn sample(&self, _: SCStreamOutputType, sample: &CMSampleBuffer) {
+                if super::sample_is_valid(sample) && super::image_buffer(sample).is_some() {
+                    let _ = self.0.try_send(());
+                }
+            }
+            fn stopped(&self, _: &str) {}
+        }
+
+        // Simulate only the discarded completion block. The replacement
+        // listing, filter, stream and screen sample come from ScreenCaptureKit.
+        let request = super::ContentRequest {
+            id: super::main_display_id().unwrap(),
+            ..super::ContentRequest::disconnected()
+        };
+        let (tx, rx) = mpsc::sync_channel(1);
+        let delegate: Arc<dyn CaptureDelegate> = Arc::new(FirstImage(tx));
+        let stream = super::CaptureStream::start(request, 640, 360, 30, false, &delegate).unwrap();
+        let sample = rx.recv_timeout(Duration::from_secs(2));
+        stream.stop();
+        sample.unwrap();
+    }
+
+    #[test]
+    fn lost_callback_after_the_still_deadline_is_also_recoverable() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert_eq!(
+            start_with_fallback(&rx, &Live(false), || drop(tx)),
+            Err(CaptureStartError::LostCallback)
+        );
     }
 
     #[test]
@@ -1156,7 +1238,7 @@ mod capture_start_tests {
             let (_, rx) = std::sync::mpsc::channel();
             start_with_fallback(&rx, &Live(false), || panic!("no live stream"))
         };
-        assert_eq!(lost(), Err(VideoStartError::LostCallback));
+        assert_eq!(lost(), Err(CaptureStartError::LostCallback));
         retry_lost_start(lost(), || Ok(())).unwrap();
         assert!(retry_lost_start(lost(), lost).is_err());
         retry_lost_start(Ok(()), || panic!("retry after success")).unwrap();
@@ -1177,7 +1259,7 @@ mod capture_start_tests {
 
         let (tx, rx) = std::sync::mpsc::channel();
         let error = start_with_fallback(&rx, &Pending(tx), || panic!("already live")).unwrap_err();
-        assert_eq!(error, VideoStartError::Failed("start failed".into()));
+        assert_eq!(error, CaptureStartError::Failed("start failed".into()));
     }
 
     #[test]
@@ -1187,7 +1269,7 @@ mod capture_start_tests {
             tx.send(Some("stream failed".into())).unwrap();
         })
         .unwrap_err();
-        assert_eq!(error, VideoStartError::Failed("stream failed".into()));
+        assert_eq!(error, CaptureStartError::Failed("stream failed".into()));
     }
 }
 

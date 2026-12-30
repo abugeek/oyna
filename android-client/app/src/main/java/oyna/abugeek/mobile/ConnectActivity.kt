@@ -97,8 +97,7 @@ class ConnectActivity : ComponentActivity() {
     private var wakingId: String? = null
     /** Live pictures of the person's own nearby devices (wire command 30), by [Card.pictureKey]. */
     private val previews = mutableMapOf<List<Byte>, android.graphics.Bitmap>()
-    private val previewAskedAt = mutableMapOf<List<Byte>, Long>()
-    private val previewsInFlight = mutableSetOf<List<Byte>>()
+    private val previewRequests = ThumbnailRequests()
     private var visible = false
     private var wakingKey: ByteArray? = null
     /** A device a launcher shortcut asked for, until it can be opened. */
@@ -446,13 +445,23 @@ class ConnectActivity : ComponentActivity() {
         }
     }
 
-    private var linkWifi: Closeable? = null
+    private var launchWifi: Closeable? = null
 
-    private fun releaseLinkWifi(lock: Closeable?) {
-        if (lock != null && linkWifi === lock) {
-            linkWifi = null
+    private fun releaseLaunchWifi(lock: Closeable?) {
+        if (lock != null && launchWifi === lock) {
+            launchWifi = null
             lock.close()
         }
+    }
+
+    private fun primeViewerWifi(durationMs: Long): Closeable? {
+        val radio = acquireViewerWifi() ?: return null
+        launchWifi = radio
+        lifecycleScope.launch {
+            delay(durationMs)
+            releaseLaunchWifi(radio)
+        }
+        return radio
     }
 
     internal fun confirmLink(host: String, launch: Intent, scanned: String?) {
@@ -460,17 +469,10 @@ class ConnectActivity : ComponentActivity() {
         val key = if (scanned == null) PairingKey.parse(code) else null
         val port = launch.getIntExtra("port", RememberedDevices.DEFAULT_PORT)
         if (key != null) prepareViewer()
-        releaseLinkWifi(linkWifi)
+        releaseLaunchWifi(launchWifi)
         val wakeRadio = key != null && (privateLanLiteral(host) ||
             ViewerDial.pinnedLogin.matches(host, port, key.fingerprint))
-        val radio = if (wakeRadio) acquireViewerWifi() else null
-        if (radio != null) {
-            linkWifi = radio
-            lifecycleScope.launch {
-                delay(ViewerDial.LAUNCH_LIFETIME_MS)
-                releaseLinkWifi(radio)
-            }
-        }
+        val radio = if (wakeRadio) primeViewerWifi(ViewerDial.LAUNCH_LIFETIME_MS) else null
         OynaDialog(this)
             .setTitle(getString(R.string.link_open_title, host))
             .setMessage(if (scanned != null) R.string.link_open_pair_body else R.string.link_open_body)
@@ -481,7 +483,7 @@ class ConnectActivity : ComponentActivity() {
                 startActivity(launch)
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .setOnDismissListener { releaseLinkWifi(radio) }
+            .setOnDismissListener { releaseLaunchWifi(radio) }
             .show()
     }
 
@@ -492,12 +494,12 @@ class ConnectActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        visible = true
         discovery.start()
     }
 
     override fun onResume() {
         super.onResume()
+        visible = true
         DeviceCore.attach(this)
         openingId = null
         thisDevice.reload()
@@ -515,15 +517,20 @@ class ConnectActivity : ComponentActivity() {
         }
     }
 
-    override fun onStop() {
-        releaseLinkWifi(linkWifi)
+    override fun onPause() {
         visible = false
+        previewRequests.cancel()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        releaseLaunchWifi(launchWifi)
         discovery.stop()
         super.onStop()
     }
 
     override fun onDestroy() {
-        releaseLinkWifi(linkWifi)
+        releaseLaunchWifi(launchWifi)
         thisDevice.dispose()
         super.onDestroy()
     }
@@ -535,6 +542,7 @@ class ConnectActivity : ComponentActivity() {
     /** Switches between the three places: Devices, This device and Settings. */
     fun show(place: Int) {
         this.place = place
+        if (place != R.id.place_devices) previewRequests.cancel()
         renderDevices()
     }
 
@@ -673,6 +681,9 @@ class ConnectActivity : ComponentActivity() {
         val all = cards()
         if (visible && !preparingViewer && all.any { it.known && it.device != null && it.nearby != null }) {
             prepareViewer()
+            // Bound the radio hint to the first preview window. No socket
+            // or authentication is started by this hint.
+            if (launchWifi == null && all.any { it.pictureKey != null }) primeViewerWifi(850)
         }
         cardsById = all.associateBy { it.id }
         refreshPreviews(all)
@@ -716,27 +727,30 @@ class ConnectActivity : ComponentActivity() {
      * thrown away. A failure leaves the icon in place and is tried again later.
      */
     private fun refreshPreviews(all: List<Card>) {
-        if (!visible) return
+        if (!visible || openingId != null) return
         val core = runCatching { DeviceCore.get(this) }.getOrNull() ?: return
-        val now = android.os.SystemClock.elapsedRealtime()
         for (card in all) {
-            val host = card.host ?: continue
             val key = card.pictureKey ?: continue
-            if (key in previewsInFlight) continue
-            val last = previewAskedAt[key]
-            if (last != null && now - last < ThumbnailWire.REFRESH_INTERVAL_MS) continue
-            previewAskedAt[key] = now
-            previewsInFlight.add(key)
             val id = card.id
-            val port = card.port
-            lifecycleScope.launch {
-                val bitmap = withContext(Dispatchers.IO) {
-                    runCatching { ThumbnailFetcher.decode(ThumbnailFetcher.fetch(core, host, port, key.toByteArray())) }
+            // Resolve the current address after the delay. Re-check ownership
+            // before spending a decoder and again before showing the image.
+            fun current() = cardsById[id]?.takeIf {
+                visible && openingId == null && it.pictureKey == key && it.host != null
+            }
+            previewRequests.schedule(lifecycleScope, key, ::current) { target ->
+                val host = target.host ?: return@schedule
+                val picture = withContext(Dispatchers.IO) {
+                    runCatching { ThumbnailFetcher.fetch(core, host, target.port, key.toByteArray()) }
                         .onFailure { Log.i(TAG, "thumbnail for $id failed: ${it.message}") }
                         .getOrNull()
+                } ?: return@schedule
+                if (current() == null) return@schedule
+                val bitmap = withContext(Dispatchers.IO) {
+                    runCatching { ThumbnailFetcher.decode(picture) }
+                        .onFailure { Log.i(TAG, "thumbnail decode failed: ${it.message}") }
+                        .getOrNull()
                 }
-                previewsInFlight.remove(key)
-                if (bitmap != null && cards().any { it.pictureKey == key }) {
+                if (bitmap != null && current() != null) {
                     previews[key] = bitmap
                     renderDevices()
                 }
@@ -882,7 +896,7 @@ class ConnectActivity : ComponentActivity() {
         // A confirmed stream replaces the card immediately. Let the new
         // SurfaceView latch without competing with a window transition.
         addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
-        val wifi = linkWifi.also { linkWifi = null }
+        val wifi = launchWifi.also { launchWifi = null }
         val ticket = ViewerDial.pending.begin(host, port, identity, code, wifi,
             applicationContext::viewerWifiNetwork) { acquireViewerWifi() }
         putExtra(ViewerDial.EXTRA_TICKET, ticket)

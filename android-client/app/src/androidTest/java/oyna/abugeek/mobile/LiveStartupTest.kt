@@ -27,6 +27,9 @@ class LiveStartupTest {
         val name = args.getString("startupCard")
         assumeNotNull(name)
         require(!name.isNullOrBlank() && !args.containsKey("startupHost") && !args.containsKey("startupPin"))
+        // Exercise the normal preview as a separate condition. An immediate
+        // tap still starts as soon as the paired card is available.
+        val waitForPreview = args.getString("startupWaitForPreview") == "true"
         val trials = args.getString("startupTrials")?.toInt() ?: 1
         require(trials in 1..50)
         repeat(trials) { index ->
@@ -36,7 +39,7 @@ class LiveStartupTest {
                     home.onActivity { activity ->
                         val card = activity.devices.cards.singleOrNull { it.name == name }
                         ready = card != null && card.paired && card.online && !card.busy &&
-                            !card.filesOnly && !card.loginWindow
+                            !card.filesOnly && !card.loginWindow && (!waitForPreview || card.preview != null)
                     }
                     ready
                 }
