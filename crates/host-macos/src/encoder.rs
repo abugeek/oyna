@@ -6,7 +6,8 @@
 //! front of every keyframe.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use oyna_host_engine::{EncodedFrame, FrameSink};
 
@@ -38,8 +39,27 @@ pub const DEFAULT_QUALITY_FACTOR: f64 = 0.72;
 /// and the map is cleared when it grows past this to stay bounded.
 const CAPTURE_HOST_HISTORY: usize = 32;
 
+/// A still-screen wake can ask for the exact PTS already being encoded.
+/// Avoid submitting that image twice or replacing its original capture
+/// timestamp. A missing callback must not permanently suppress a retry.
+#[derive(Default)]
+struct OpeningPicture {
+    submitted: OnceLock<(u64, u64)>,
+    delivered: AtomicBool,
+}
+
+impl OpeningPicture {
+    fn pending(&self, pts_us: u64, now_us: u64) -> bool {
+        !self.delivered.load(Ordering::Relaxed)
+            && self.submitted.get().is_some_and(|&(pts, captured)| {
+                pts == pts_us && now_us.saturating_sub(captured) < 80_000
+            })
+    }
+}
+
 /// Turns encoded sample buffers into Annex-B access units for the engine.
 pub struct EncoderCallback {
+    opening: OpeningPicture,
     sink: Arc<dyn FrameSink>,
     codec: WireCodec,
     /// Last parameter sets seen, used to repair a keyframe that arrives without
@@ -69,6 +89,7 @@ impl EncoderCallback {
     #[must_use]
     pub fn new(sink: Arc<dyn FrameSink>, codec: WireCodec, timeline: Arc<MediaTimeline>) -> Self {
         Self {
+            opening: OpeningPicture::default(),
             sink,
             codec,
             parameter_sets: Mutex::new(ParameterSetCache::new()),
@@ -155,6 +176,9 @@ impl sys::VtOutput for EncoderCallback {
             capture_host_us,
             send_host_us: sys::monotonic_now_us(),
         };
+        if keyframe && !buffer.is_empty() {
+            self.opening.delivered.store(true, Ordering::Relaxed);
+        }
         self.sink.on_encoded(frame);
     }
 }
@@ -243,7 +267,19 @@ impl Encoder {
         };
         if let Err(status) = encoder.encode(buffer, pts_us, force_keyframe) {
             tracing::warn!(status, "VideoToolbox rejected a frame");
+            return;
         }
+        // Compare the synchronous part with capture-to-output time. An
+        // asynchronous encoder can accept a picture long before delivery.
+        self.callback.opening.submitted.get_or_init(|| {
+            let submit_us = sys::monotonic_now_us().saturating_sub(capture_host_us);
+            tracing::info!(submit_us, "oyna_vt_startup");
+            (pts_us, capture_host_us)
+        });
+    }
+
+    pub(crate) fn opening_pending(&self, pts_us: u64, now_us: u64) -> bool {
+        self.callback.opening.pending(pts_us, now_us)
     }
 
     /// Latches a new bitrate; the caller requests a keyframe separately.
@@ -289,6 +325,18 @@ fn rate_control(quality: bool) -> RateControl {
 #[cfg(test)]
 mod tests {
     use super::{QUALITY_MAX_FPS, constant_quality_for};
+
+    #[test]
+    fn only_the_same_pending_opening_picture_is_coalesced() {
+        let opening = super::OpeningPicture::default();
+        assert!(!opening.pending(42, 1_000));
+        opening.submitted.set((42, 1_000)).unwrap();
+        assert!(!opening.pending(43, 1_001));
+        assert!(opening.pending(42, 80_999));
+        assert!(!opening.pending(42, 81_000));
+        opening.delivered.store(true, super::Ordering::Relaxed);
+        assert!(!opening.pending(42, 1_001));
+    }
 
     #[test]
     fn quality_is_kept_up_to_sixty_fps() {

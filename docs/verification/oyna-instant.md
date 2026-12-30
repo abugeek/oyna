@@ -168,6 +168,43 @@ On iOS the engine starts on the Connect action and can bind the local UDP port d
 
 For a separate ordering check, an isolated Rust test host delayed TCP ACK writes by 320 ms. All six iPhone UDP attempts presented. The host logged the first keyframe before releasing the ACK in every case. The median interval from accepted ACK to video was 67.9 ms. The delay itself exceeds the entire budget, so keep this test out of normal timing batches.
 
+#### VideoToolbox submission and Android presentation under load
+
+The Mac skips a cached retry only while VideoToolbox is processing the opening picture with the same presentation timestamp (PTS). This preserves the original capture timestamp and leaves any forced keyframe request set for the next live sample or poll. The check expires at the first nonempty keyframe or 80 ms after capture, whichever comes first. New live images continue through the normal path. The capture queue never waits for the output callback.
+
+The reference was `74e5ddde`. The Android 13 HONOR X8 used the normal confirmation button on a temporary pinned TLS link to a release Rust Mac host over 2.4 GHz Wi-Fi. The host sent view-only H.264 over UDP at 1114 × 720 and 30 fps, without audio or a display refresh switch. The primary endpoint was the first MediaCodec surface render timestamp. The test also checked for the disconnect control. Neither a paired device card nor the Windows host was exercised.
+
+In an initial set of 20 reference opens, the first rendered PTS differed from the first released PTS seven times. Each of those seven took over 100 ms from decode to presentation. A separate four-open Perfetto trace showed control composition starting 9.6 ms before output release on one intermediate build. The window hiding the curtain reached the display 139 ms after release. The final Android version allows the controls timeout to yield once to a picture already in flight.
+
+Times are median / nearest-rank p95 in milliseconds. Submission and encode include overlapping work on the Mac. Presentation starts at decoder output on the phone. Each comparison used three CPU workers and four fresh hosts with ten opens each. The final comparison alternated the two versions in reference, updated, updated, reference order and reinstalled the corresponding app before each batch. Other processes and Wi-Fi conditions varied.
+
+| Run | Submission | Encode | Presentation | Click to first frame | Under 300 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Final comparison, reference | — | 46.9 / 279.4 | 41.8 / 125.5 | 445.0 / 851.0 | 4/20 |
+| Final comparison, duplicate check and updated Android | 13.2 / 42.1 | 42.7 / 361.8 | 56.8 / 106.2 | 458.8 / 947.4 | 3/20 |
+| Reference during tests | — | 97.5 / 441.3 | 52.6 / 172.8 | 679.9 / 967.7 | 1/20 |
+| Broad limit and updated Android during tests | 24.6 / 132.2 | 45.6 / 790.1 | 47.6 / 101.4 | 569.7 / 1327.9 | 0/20 |
+| Reference host and updated Android during build | — | 51.7 / 599.4 | 84.3 / 397.6 | 609.7 / 1395.3 | 0/20 |
+| Broad limit and updated Android during build | 27.2 / 111.8 | 61.2 / 921.9 | 59.9 / 141.2 | 536.3 / 1810.5 | 0/20 |
+| Broad limit and updated Android, build only | 8.5 / 14.6 | 23.9 / 374.5 | 48.5 / 193.8 | 409.5 / 1052.2 | 3/20 |
+
+The final version missed the 300 ms deadline on 17 opens. Twelve had missed it by video arrival, three more at decoder output and two more at presentation. The first released and rendered timestamps differed on 2/20 opens, down from 4/20 on the reference. The worst open still took 1767.5 ms, including 987.9 ms from decoder output to the reported surface render with matching PTS. All attempts count, including the first connection after each install.
+
+On the Mac, the median / p95 time from arming capture to the first keyframe went from 248.8 / 442.5 to 200.3 / 587.5 ms. In the slowest encode, submission returned at 19.9 ms and the keyframe was ready at 461.4 ms. The measurements cannot separate hardware processing from waiting for the output callback. The four batches had median click times of 353.1, 389.0, 556.8 and 576.9 ms in run order, with 13, 11, 12 and 14 runnable processes respectively. This comparison shows no reliable end-to-end gain.
+
+The discarded broad limit held back every follow-up picture for up to 80 ms while the opening keyframe was pending. It reduced median click time but increased p95 in both comparisons. The second comparison reversed host order and used the same updated Android app throughout. The separate build-only batch used one host and 20 opens without added workers.
+
+A separate comparison removed live capture and encoding. The same Mac binary replayed one two-second synthetic H.264 clip at 1114 × 720 and 30 fps. The updated Android app ran first and last. Three workers and background builds were active. The first released and rendered PTS differed on 15/20 reference opens and 10/20 updated opens. Presentation improved, but the increased negotiation time outweighed that gain. Replay changes the arrival pattern and does not predict live click times.
+
+| Android app | Negotiation | Video wait | Decode | Presentation | Click to first frame | Under 300 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reference | 81.1 / 280.0 | 2.0 / 15.1 | 126.3 / 159.9 | 48.0 / 73.4 | 274.2 / 483.5 | 15/20 |
+| Updated | 133.1 / 481.9 | 2.7 / 6.9 | 128.1 / 155.3 | 40.6 / 49.2 | 284.9 / 632.9 | 13/20 |
+
+Perfetto results are separate. On four opens with the updated Android app and the earlier broad limit, the median time from release to buffer availability was 0.63 ms, to the window redraw reaching the display 37.2 ms and to callback delivery 117.9 ms. The reference window redraw median was 41.6 ms. The window and video timestamps describe different layers. Trace processing discarded two negative timestamps on the reference, seven on the intermediate version and one on the final Android version. Each trace contained all four release and reveal sequences.
+
+The experiments kept the existing quality mode in the final host. Explicit low-latency VBR missed the budget in all 15 trial opens. The zero-lookahead property applied successfully, but preparation with the full quality settings failed. The resulting fallback increased first keyframes from about 44 KB to 159 KB. That experiment stopped after a timeout in a second batch. A separate higher peak-rate hint preserved quality but had an encode p95 of 1337.6 ms against 554.4 ms for the reference in that comparison. Neither hint is enabled.
+
 #### Rust Mac host startup under load on the HONOR X8
 
 The Android 13 debug app connected to release Rust Mac hosts. The original host was `2edc7464`. An intermediate version sampled motion immediately after submitting the first frame. The final version skips that sample entirely. The Android test clicked Connect on a temporary pinned TLS link over 2.4 GHz Wi-Fi, waited for the first MediaCodec surface timestamp and checked the disconnect control. All sessions used view-only UDP video at 1114 × 720, H.264, 30 fps, with audio and refresh matching disabled. The results do not cover the Windows host or a trusted card tap.
@@ -222,15 +259,17 @@ All 40 updated live and replay opens logged `redial=false`. The timeout and repl
 
 #### Capture and Android decoder diagnostics
 
-Use the Rust Mac host log for the first two commands. Use Android logcat for the third. These are independent distributions. A resolution change can start capture again during the same connection, so use one fixed configuration when checking an attempt count.
+Use the Rust Mac host log for capture, submission and keyframe timing. Use Android logcat for the decoder. These are independent distributions. A resolution change can start capture again during the same connection, so use one fixed configuration when checking an attempt count.
 
 ```sh
 python3 scripts/measure-startup.py --stage capture --expected-attempts 20 host.log
+python3 scripts/measure-startup.py --stage submit --expected-attempts 20 host.log
 python3 scripts/measure-startup.py --stage keyframe --expected-attempts 20 host.log
 python3 scripts/measure-startup.py --stage decoder --expected-attempts 20 android.log
 ```
 
 * `content_wait_ms` is the remaining wait for the display list once the encoder is prepared. It is included in `filter_ready_ms`, which ends when the live stream is ready to start. `live_ms` covers starting the stream and checking for the first image. `fallback=true` means the host requested a still. The live frame can still win.
+* `oyna_vt_startup` reports `submit_ms` in the analyzer. It measures from the first accepted image's local capture timestamp to return from the VideoToolbox submission call. It includes any work before that call. The encoder can deliver output asynchronously, even before the call returns. Compare it with `encode_ms` on the same Mac. A resize or encoder switch can create another submission record.
 * `capture_to_keyframe_ms` ends at the first encoded keyframe. `paused=true` describes a preconnect. The encoder interval overlaps host startup.
 * Android allocates MediaCodec after negotiation and can wait for the surface before configuring. `create_ms` includes worker dispatch. `surface_wait_ms` is only the additional wait after allocation. `arrival_to_feed_ms` runs from the first accepted keyframe's arrival through input submission. Only the viewer's `oyna_startup` trace measures presentation.
 
@@ -249,9 +288,9 @@ The query starts at MediaCodec output release. It looks for events within one se
 
 On the HONOR, one trace showed a 511 ms gap before the next buffer, with the first transaction callback already complete at 18 ms. Another showed control composition starting during release. The reveal request waited 78 ms. Releasing several pictures immediately sometimes displaced the first one. Clearing the cover at input submission could expose an empty surface.
 
-With the updated Android client, SurfaceView submits the first output with its local ready time. During initial Desk playback, the second output can target at most two display periods after the first, bounded by readiness. The normal vsync alignment still applies. This adjustment expires after 80 ms or a render report. Subsequent frames keep the adaptive playback clock. The first output works on its own even if no second picture arrives.
+Android releases the first SurfaceView output at its local ready time. During initial Desk playback the next output targets two panel periods after the first release, or its own ready time if later. The aligner reserves separate slots for further outputs in the same burst. This applies even if the normal playout clock would request an immediate catch-up. Stale frames can still be dropped. The override ends on the render report or after 80 ms. Game mode, immediate release and TextureView keep their existing pacing.
 
-On confirmed SurfaceView launches the app posts control composition after the first draw that hides the opening screen. A timeout keeps controls accessible on slow connections. The 300 ms fallback starts at launch and restarts once on the initial video format if controls are still absent. The reveal also arms a 300 ms fallback in case the draw never runs. Errors mount controls immediately. The physical link test checks the disconnect action on every open.
+On confirmed SurfaceView launches the opening curtain is hidden at first output release. The app schedules controls on the render callback once the curtain is hidden, with an 80 ms fallback after pre-draw. The separate 300 ms timeout on launch, initial format and reveal keeps controls available without a draw. If a picture arrived in the last 100 ms and has yet to present, that timeout allows one additional 80 ms. Later packets cannot renew it. Errors mount controls immediately. The live test checks the disconnect action on every open.
 
 #### HONOR X8, Android 13, physical device
 

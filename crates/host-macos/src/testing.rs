@@ -447,6 +447,9 @@ fn first_frame_before_followup_and_encoder_stays_live() {
         encoder.encode(&buffer, 1_000_000, sys::monotonic_now_us(), true);
         let first = rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(first.0);
+        // The sink must see the gate open even for a synchronous callback.
+        // Use an early timestamp so the safety timeout cannot pass this test.
+        assert!(!encoder.opening_pending(1_000_000, 0));
         encoder.encode(&buffer, 1_033_333, sys::monotonic_now_us(), false);
         let second = rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(second.1 > first.1);

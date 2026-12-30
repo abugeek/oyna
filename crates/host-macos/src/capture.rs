@@ -368,8 +368,13 @@ impl SessionShared {
         let cached = self.last_frame.lock().ok().and_then(|frame| frame.clone());
         let encoder = self.encoder.lock().ok().and_then(|slot| slot.clone());
         if let (Some((buffer, pts_us)), Some(encoder)) = (cached, encoder) {
-            let force = self.force_keyframe.swap(false, Ordering::Relaxed);
             let now_us = sys::monotonic_now_us();
+            if encoder.opening_pending(pts_us, now_us) {
+                // This same image is still being encoded as the opening IDR.
+                // Keep the request set for the next live sample or poll.
+                return;
+            }
+            let force = self.force_keyframe.swap(false, Ordering::Relaxed);
             signatures.sent(now_us);
             encoder.encode(&buffer.0, pts_us, now_us, force);
         }
