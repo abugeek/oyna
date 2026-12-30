@@ -1547,6 +1547,17 @@ impl Core {
         }))
     }
 
+    /// Pinned viewer that can act on an explicit OPA1-only ALPN selection.
+    /// Other viewers continue to use start_legacy_session without ALPN.
+    pub fn start_pinned_session(&self, code: String) -> Result<Arc<TlsSession>, CoreError> {
+        let key = oyna_pairing::PairingKey::parse(&code)
+            .map_err(|error| CoreError::Pairing(error.to_string()))?;
+        let session = oyna_pairing::start_pinned_client(&key).map_err(session_error)?;
+        Ok(Arc::new(TlsSession {
+            inner: Mutex::new(session),
+        }))
+    }
+
     /// Starts a one-off session with a host outside the trust store. The
     /// caller must warn the person and must not store the host.
     pub fn start_one_off_session(&self) -> Result<Arc<TlsSession>, CoreError> {
@@ -1627,6 +1638,14 @@ impl TlsSession {
         self.inner
             .lock()
             .is_ok_and(|session| session.is_handshaking())
+    }
+
+    /// The verified host explicitly selected OPA1. Always prove the token.
+    #[must_use]
+    pub fn pinned_only(&self) -> bool {
+        self.inner.lock().is_ok_and(|session| {
+            session.negotiated_protocol() == Some(oyna_pairing::PINNED_ONLY_ALPN)
+        })
     }
 
     /// True when this connection carries a pairing exchange.

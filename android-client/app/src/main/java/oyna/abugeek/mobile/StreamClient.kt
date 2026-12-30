@@ -1229,7 +1229,7 @@ class StreamClient(
                 pinned = try {
                     val login = dial?.handshake?.await() ?: run {
                         val session = CoreTls.connectLegacy(core, raw, code)
-                        val direct = ViewerDial.pinnedLogin.matches(host, port, key.fingerprint)
+                        val direct = session.pinnedOnly() || ViewerDial.pinnedLogin.matches(host, port, key.fingerprint)
                         val proof = if (direct) PinnedProof.PINNED else PinnedProof.UPGRADE
                         provePinned(raw, session, key, proof)
                     }

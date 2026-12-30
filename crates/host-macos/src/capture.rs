@@ -70,21 +70,43 @@ struct PendingDisplay {
     id: u32,
     started: Instant,
     request: sys::ContentRequest,
+    greeting_pixels: Option<(u32, u32)>,
     early: bool,
     standby: bool,
 }
 
 impl PendingDisplay {
-    fn new(id: u32, early: bool, prepare: impl FnOnce() -> Option<sys::ContentRequest>) -> Self {
+    fn new(
+        id: u32,
+        greeting_pixels: Option<(u32, u32)>,
+        prepare: impl FnOnce() -> Option<sys::ContentRequest>,
+    ) -> Self {
         let started = Instant::now();
         let prepared = prepare();
         Self {
             id,
             started,
             standby: prepared.is_some(),
-            request: prepared.unwrap_or_else(sys::request_content),
-            early,
+            request: prepared.unwrap_or_else(|| sys::request_content(id)),
+            early: greeting_pixels.is_some(),
+            greeting_pixels,
         }
+    }
+
+    // Only a successful greeting preflight supplies geometry. One ACK may
+    // consume it, and only if the live display still matches. The content
+    // request remains available for open(), which checks its own deadline.
+    fn take_geometry(&mut self, id: u32, current: (u32, u32)) -> Option<DisplayInfo> {
+        if !can_adopt_display(self.id, id, self.started.elapsed())
+            || self.greeting_pixels.take()? != current
+        {
+            return None;
+        }
+        Some(DisplayInfo {
+            index: 0,
+            width: current.0,
+            height: current.1,
+        })
     }
 }
 
@@ -204,7 +226,7 @@ impl DisplaySource for MacDisplaySource {
             return;
         };
         // The menu bar host supplies a pause flag and owns private windows.
-        let early = PendingDisplay::new(id, true, || {
+        let early = PendingDisplay::new(id, Some(pixels), || {
             self.standby.take_display(id, pixels, self.pause.is_some())
         });
         let started = early.started;
@@ -231,19 +253,23 @@ impl DisplaySource for MacDisplaySource {
     }
 
     fn display(&self, index: usize) -> Result<DisplayInfo, String> {
-        // Keep the existing overlap with the current Core Graphics checks
-        // when no eligible greeting lookup was available.
-        let pending = (index == 0)
-            .then(sys::main_display_id)
-            .flatten()
-            .and_then(|id| {
-                let ready = self.pending.lock().is_ok_and(|slot| {
-                    slot.as_ref().is_some_and(|entry| {
-                        entry.early && can_adopt_display(entry.id, id, entry.started.elapsed())
-                    })
-                });
-                (!ready).then(|| PendingDisplay::new(id, false, || None))
-            });
+        let pending = if index == 0
+            && let Some(id) = sys::main_display_id()
+        {
+            if let Some(size) = sys::current_main_pixels(id)
+                && let Ok(mut slot) = self.pending.lock()
+                && let Some(info) = slot
+                    .as_mut()
+                    .and_then(|entry| entry.take_geometry(id, size))
+            {
+                return Ok(info);
+            }
+            // Missing, resized or stale greeting. Overlap fresh content
+            // lookup with the normal permission and geometry checks.
+            Some(PendingDisplay::new(id, None, || None))
+        } else {
+            None
+        };
         let info = displays::display_info(index)?;
         if let Some(lookup) = pending
             && let Ok(mut slot) = self.pending.lock()
@@ -311,7 +337,7 @@ impl DisplaySource for MacDisplaySource {
                     && can_adopt_display(entry.id, display_id, entry.started.elapsed())
             });
         let (content, lead_us, early, standby) = pending.map_or_else(
-            || (sys::request_content(), 0, false, false),
+            || (sys::request_content(display_id), 0, false, false),
             |entry| {
                 (
                     entry.request,
@@ -955,7 +981,6 @@ fn start_session(
     });
     let stream = sys::CaptureStream::start(
         opening.content,
-        session.display_id,
         session.width,
         session.height,
         session.fps,
@@ -1041,8 +1066,7 @@ fn reconfigure(
         shared: Arc::clone(shared),
     });
     match sys::CaptureStream::start(
-        sys::request_content(),
-        next.display_id,
+        sys::request_content(next.display_id),
         next.width,
         next.height,
         next.fps,
@@ -1291,7 +1315,9 @@ mod tests {
     #[test]
     fn earlier_greeting_expiry_cannot_discard_a_replacement() {
         use super::{PendingDisplay, expire_display, sys};
-        let lookup = PendingDisplay::new(5, true, || Some(sys::ContentRequest::disconnected()));
+        let lookup = PendingDisplay::new(5, Some((1920, 1080)), || {
+            Some(sys::ContentRequest::disconnected())
+        });
         let started = lookup.started;
         let slot = std::sync::Mutex::new(Some(lookup));
         expire_display(
@@ -1301,6 +1327,24 @@ mod tests {
         assert!(slot.lock().unwrap().is_some());
         expire_display(&slot, started);
         assert!(slot.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn greeting_geometry_is_single_use_and_rechecks_the_live_display() {
+        use super::{DISPLAY_LOOKUP_TTL, PendingDisplay, sys};
+        let size = (1920, 1080);
+        let request =
+            |pixels| PendingDisplay::new(5, pixels, || Some(sys::ContentRequest::disconnected()));
+        let mut early = request(Some(size));
+        let info = early.take_geometry(5, size).unwrap();
+        assert_eq!((info.index, info.width, info.height), (0, size.0, size.1));
+        assert!(early.take_geometry(5, size).is_none());
+        assert!(request(None).take_geometry(5, size).is_none());
+        assert!(request(Some(size)).take_geometry(6, size).is_none());
+        assert!(request(Some(size)).take_geometry(5, (800, 600)).is_none());
+        let mut expired = request(Some(size));
+        expired.started = expired.started.checked_sub(DISPLAY_LOOKUP_TTL).unwrap();
+        assert!(expired.take_geometry(5, size).is_none());
     }
 
     #[test]

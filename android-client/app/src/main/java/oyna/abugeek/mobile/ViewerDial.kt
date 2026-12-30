@@ -91,13 +91,13 @@ internal class ViewerDial(
     // connected first, so a failed dial is still reported as a TCP error.
     val handshake = scope.async {
         if (core == null) return@async null
-        val session = if (code == null) core.startClientSession(false) else core.startLegacySession(code)
+        val session = if (code == null) core.startClientSession(false) else core.startPinnedSession(code)
         val socket = connected.await()
         CoreTls.finishClient(socket, session)
         verifiedNs = System.nanoTime()
         if (code == null) return@async DialHandshake(socket, session)
         val key = requireNotNull(PairingKey.parse(code))
-        direct = pinnedLogin.matches(host, port, key.fingerprint)
+        direct = session.pinnedOnly() || pinnedLogin.matches(host, port, key.fingerprint)
         // The five-byte token reply cannot change trust. Keep the identity
         // exchange and the stream request behind the single-use claim.
         val login = if (direct) {

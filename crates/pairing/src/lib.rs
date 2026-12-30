@@ -44,6 +44,9 @@ use tokio_rustls::{TlsAcceptor, TlsConnector};
 /// The TLS server name used only to satisfy the client connector. The custom
 /// verifier replaces hostname validation with the certificate pin.
 pub const SERVER_NAME: &str = "oyna-paired-host";
+/// Selected only by standalone hosts that accept OPA1 and cannot upgrade.
+/// A missing selection leaves the viewer on its existing OPA2-first path.
+pub const PINNED_ONLY_ALPN: &[u8] = b"oyna-opa1";
 /// Length of the decoded pairing code.
 pub const PAIRING_KEY_LEN: usize = 64;
 /// Maximum time a client gets to finish TLS and send the `OPA1` token.
@@ -239,10 +242,30 @@ impl HostIdentity {
         Ok(config)
     }
 
+    /// Only for listeners using [`accept_paired`]. Upgrade-capable listeners
+    /// and relays must not speak for the host behind them.
+    pub fn pinned_only_acceptor(&self) -> Result<TlsAcceptor, PairingError> {
+        let mut config = self.server_config()?;
+        config.alpn_protocols.push(PINNED_ONLY_ALPN.to_vec());
+        Ok(TlsAcceptor::from(Arc::new(config)))
+    }
+
     /// Builds a TLS acceptor for this identity.
     pub fn acceptor(&self) -> Result<TlsAcceptor, PairingError> {
         Ok(TlsAcceptor::from(Arc::new(self.server_config()?)))
     }
+}
+
+/// Opt in to learning the standalone host's login protocol in the same
+/// authenticated TLS flight as its certificate. Still requires token proof.
+pub fn start_pinned_client(
+    key: &PairingKey,
+) -> Result<oyna_core::StreamSession, oyna_core::SessionError> {
+    let mut config = oyna_core::legacy_client_config(*key.fingerprint())?;
+    Arc::make_mut(&mut config)
+        .alpn_protocols
+        .push(PINNED_ONLY_ALPN.to_vec());
+    oyna_core::StreamSession::legacy_client(config)
 }
 
 /// Builds a TLS 1.3-only client configuration pinned to one certificate.
@@ -668,6 +691,57 @@ mod tests {
         assert_eq!(code, second.pairing_code());
         assert_eq!(first.pairing_key(), second.pairing_key());
         cleanup(&key_file);
+    }
+
+    #[test]
+    fn only_an_explicit_verified_pin_only_listener_selects_opa1() {
+        let file = temporary_key_file("pinned-protocol");
+        let host = HostIdentity::load_or_create(&file).expect("identity");
+        let key = host.pairing_key();
+        let standalone = host.pinned_only_acceptor().expect("standalone");
+        let ordinary = host.acceptor().expect("upgrade capable");
+        let handshake = |acceptor: &TlsAcceptor, mut client: oyna_core::StreamSession| {
+            let mut server =
+                rustls::ServerConnection::new(acceptor.config().clone()).expect("server");
+            assert_eq!(client.negotiated_protocol(), None);
+            let hello = client.take_outgoing().expect("hello");
+            server.read_tls(&mut hello.as_slice()).expect("read");
+            server.process_new_packets().expect("handshake");
+            let mut flight = Vec::new();
+            while server.wants_write() {
+                server.write_tls(&mut flight).expect("server flight");
+            }
+            let result = client.receive(&flight);
+            if result.is_ok() {
+                assert!(!client.is_handshaking());
+            }
+            (
+                result.is_ok(),
+                client.negotiated_protocol().map(<[u8]>::to_vec),
+            )
+        };
+        assert_eq!(
+            handshake(&standalone, start_pinned_client(key).expect("viewer")),
+            (true, Some(PINNED_ONLY_ALPN.to_vec()))
+        );
+        assert_eq!(
+            handshake(&ordinary, start_pinned_client(key).expect("viewer")),
+            (true, None)
+        );
+        let old = oyna_core::legacy_client_config(*key.fingerprint()).expect("config");
+        assert_eq!(
+            handshake(
+                &standalone,
+                oyna_core::StreamSession::legacy_client(old).expect("legacy")
+            ),
+            (true, None)
+        );
+        let wrong = PairingKey::from_parts([0; 32], *key.token());
+        assert_eq!(
+            handshake(&standalone, start_pinned_client(&wrong).expect("viewer")),
+            (false, None)
+        );
+        cleanup(&file);
     }
 
     #[tokio::test]

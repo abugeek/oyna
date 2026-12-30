@@ -188,7 +188,12 @@ pub(crate) fn main_display_pixels() -> Option<(u32, u32)> {
     if !preflight_screen_recording() {
         return None;
     }
-    let id = main_display_id()?;
+    current_main_pixels(main_display_id()?)
+}
+
+/// Geometry only. For a greeting that already passed preflight, verify
+/// the same display is still main without repeating the TCC round trip.
+pub(crate) fn current_main_pixels(id: CGDirectDisplayID) -> Option<(u32, u32)> {
     let width = u32::try_from(CGDisplayPixelsWide(id)).ok()?;
     let height = u32::try_from(CGDisplayPixelsHigh(id)).ok()?;
     (width > 0 && height > 0 && main_display_id() == Some(id)).then_some((width, height))
@@ -252,27 +257,30 @@ fn own_application(content: &SCShareableContent) -> Option<Retained<SCRunningApp
 
 /// Blocks until ScreenCaptureKit returns the shareable content.
 fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
-    request_content().wait()
+    wait_for_content(&request_listing(Ok))
 }
 
-/// A single ScreenCaptureKit query. The capture thread can configure
-/// VideoToolbox while the framework resolves the current display list.
+// Keep only the chosen display and the host application needed for window
+// exclusion. A standby must never retain the full list of window titles.
+struct VideoDisplay {
+    display: Retained<SCDisplay>,
+    own: Option<Retained<SCRunningApplication>>,
+}
+
 pub(crate) struct ContentRequest {
-    receiver: std::sync::mpsc::Receiver<Result<Retained<SCShareableContent>, String>>,
-    ready: Option<Retained<SCShareableContent>>,
+    receiver: std::sync::mpsc::Receiver<Result<VideoDisplay, String>>,
+    ready: Option<VideoDisplay>,
 }
 
-// The listing can include private window titles.
 impl std::fmt::Debug for ContentRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ContentRequest").finish_non_exhaustive()
     }
 }
 
-// SAFETY: ScreenCaptureKit delivers this immutable listing on its own
-// callback queue. The sole receiver transfers a retained snapshot to one
-// consumer, exactly as in shareable_content(). Neither the callback nor the
-// requesting thread accesses it after handoff. No SCStream crosses threads.
+// SAFETY: ScreenCaptureKit delivers immutable display and application
+// descriptors on its own queue. The sole receiver owns the retained
+// descriptors after handoff. No stream, delegate or filter crosses threads.
 unsafe impl Send for ContentRequest {}
 
 impl ContentRequest {
@@ -287,27 +295,50 @@ impl ContentRequest {
     /// Never block the next session on speculative work or reuse an
     /// error. The menu bar host must still be able to exclude its windows.
     pub(crate) fn try_ready(mut self, id: u32, require_own_app: bool) -> Option<Self> {
-        let content = self.receiver.try_recv().ok()?.ok()?;
-        if (require_own_app && own_application(&content).is_none())
-            || find_display(&content, id).is_none()
-        {
+        let selected = self.receiver.try_recv().ok()?.ok()?;
+        // SAFETY: This request retains the immutable display descriptor.
+        let selected_id = unsafe { selected.display.displayID() };
+        if (require_own_app && selected.own.is_none()) || selected_id != id {
             return None;
         }
-        self.ready = Some(content);
+        self.ready = Some(selected);
         Some(self)
     }
 
-    fn wait(self) -> Result<Retained<SCShareableContent>, String> {
-        if let Some(content) = self.ready {
-            return Ok(content);
+    fn wait(self) -> Result<VideoDisplay, String> {
+        match self.ready {
+            Some(selected) => Ok(selected),
+            None => wait_for_content(&self.receiver),
         }
-        self.receiver
-            .recv_timeout(Duration::from_secs(10))
-            .map_err(|error| format!("shareable content lookup: {error}"))?
     }
 }
 
-pub(crate) fn request_content() -> ContentRequest {
+pub(crate) fn request_content(id: u32) -> ContentRequest {
+    let receiver = request_listing(move |content| {
+        let display = find_display(&content, id)
+            .ok_or_else(|| format!("display {id} is no longer available"))?;
+        Ok(VideoDisplay {
+            display,
+            own: own_application(&content),
+        })
+    });
+    ContentRequest {
+        receiver,
+        ready: None,
+    }
+}
+
+fn wait_for_content<T>(
+    receiver: &std::sync::mpsc::Receiver<Result<T, String>>,
+) -> Result<T, String> {
+    receiver
+        .recv_timeout(Duration::from_secs(10))
+        .map_err(|error| format!("shareable content lookup: {error}"))?
+}
+
+fn request_listing<T: 'static>(
+    select: impl Fn(Retained<SCShareableContent>) -> Result<T, String> + Send + Sync + 'static,
+) -> std::sync::mpsc::Receiver<Result<T, String>> {
     let (sender, receiver) = std::sync::mpsc::channel();
     let handler = block2::RcBlock::new(
         move |content: *mut SCShareableContent, error: *mut NSError| {
@@ -316,9 +347,15 @@ pub(crate) fn request_content() -> ContentRequest {
             // callback returns.
             let content = NonNull::new(content)
                 .and_then(|content| unsafe { Retained::retain(content.as_ptr()) });
-            let _ = sender.send(content.ok_or_else(|| {
-                nserror_message(error).unwrap_or_else(|| "shareable content unavailable".to_owned())
-            }));
+            catch_panics(|| {
+                let result = content
+                    .ok_or_else(|| {
+                        nserror_message(error)
+                            .unwrap_or_else(|| "shareable content unavailable".to_owned())
+                    })
+                    .and_then(&select);
+                let _ = sender.send(result);
+            });
         },
     );
     // SAFETY: The class method retains the completion handler until it fires,
@@ -330,10 +367,7 @@ pub(crate) fn request_content() -> ContentRequest {
             &handler,
         );
     }
-    ContentRequest {
-        receiver,
-        ready: None,
-    }
+    receiver
 }
 
 /// The refresh rate a display scans out at, or `0` when it does not report one.
@@ -501,21 +535,15 @@ fn find_display(
         .find(|display| unsafe { display.displayID() } == display_id)
 }
 
-fn video_filter(
-    content: &SCShareableContent,
-    display_id: CGDirectDisplayID,
-) -> Result<Retained<SCContentFilter>, String> {
-    let display = find_display(content, display_id)
-        .ok_or_else(|| format!("display {display_id} is no longer available"))?;
-
+fn video_filter(selected: VideoDisplay) -> Retained<SCContentFilter> {
+    let VideoDisplay { display, own } = selected;
     // Oyna's own windows (the "who is watching" notice, consent and
     // pairing prompts) are for the person at this Mac, so the stream
     // leaves out every window of this process, now and later ones too.
-    let own = own_application(content);
     let windows: Retained<NSArray<SCWindow>> = NSArray::new();
     // SAFETY: Both objects are live, and the initializer retains its
     // arguments for the lifetime of the filter.
-    let filter = unsafe {
+    unsafe {
         match own {
             Some(app) => SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(
                 SCContentFilter::alloc(),
@@ -529,9 +557,7 @@ fn video_filter(
                 &windows,
             ),
         }
-    };
-
-    Ok(filter)
+    }
 }
 
 /// Initialize ScreenCaptureKit on the authorized host's existing warmup
@@ -541,8 +567,7 @@ pub(crate) fn prepare_capture() -> Result<(), String> {
     let Some(id) = main_display_id() else {
         return Ok(());
     };
-    let content = shareable_content()?;
-    let filter = video_filter(&content, id)?;
+    let filter = video_filter(request_content(id).wait()?);
     // SAFETY: The new configuration and filter stay live for the initializer.
     // The delegate is optional, and no callbacks or capture are requested.
     unsafe {
@@ -577,7 +602,6 @@ impl CaptureStream {
     /// fails in `startCapture` with ScreenCaptureKit's own error.
     pub(crate) fn start(
         request: ContentRequest,
-        display_id: CGDirectDisplayID,
         width: u32,
         height: u32,
         fps: u32,
@@ -587,7 +611,7 @@ impl CaptureStream {
         let started = std::time::Instant::now();
         let content = request.wait()?;
         let content_wait_us = started.elapsed().as_micros() as u64;
-        let filter = video_filter(&content, display_id)?;
+        let filter = video_filter(content);
 
         // SAFETY: The configuration is created here and only touched by this
         // thread until the stream retains it; every setter accepts its

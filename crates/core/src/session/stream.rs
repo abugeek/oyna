@@ -258,6 +258,16 @@ impl StreamSession {
         }
     }
 
+    /// Return ALPN only after the peer has passed handshake verification.
+    /// A protocol selection cannot replace application authentication.
+    #[must_use]
+    pub fn negotiated_protocol(&self) -> Option<&[u8]> {
+        if self.rejected || self.is_handshaking() {
+            return None;
+        }
+        self.connection.alpn_protocol()
+    }
+
     /// Whether rustls negotiated a resumed handshake.
     #[must_use]
     pub fn is_resumed(&self) -> bool {

@@ -745,7 +745,7 @@ async fn handle_connection(
 
     if let Some(identity) = pairing {
         let acceptor = identity
-            .acceptor()
+            .pinned_only_acceptor()
             .map_err(|error| format!("TLS acceptor: {error}"))?;
         let stream = match tokio::time::timeout(
             AUTH_TIMEOUT,

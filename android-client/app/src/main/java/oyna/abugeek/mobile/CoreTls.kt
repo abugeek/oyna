@@ -79,7 +79,7 @@ internal object CoreTls {
         finishClient(socket, core.startOneOffSession())
 
     fun connectLegacy(core: Core, socket: Socket, code: String): TlsSession =
-        finishClient(socket, core.startLegacySession(code))
+        finishClient(socket, core.startPinnedSession(code))
 
     fun finishClient(socket: Socket, session: TlsSession): TlsSession {
         try {
