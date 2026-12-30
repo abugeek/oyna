@@ -174,60 +174,51 @@ impl MediaSink {
         if !admitted {
             return false;
         }
-        if !self.send_warm_keyframe_copy() {
+        // Check the slot and arm a deferred reply under the same lock as
+        // the encoder. A still desktop may never produce another keyframe.
+        let warm = self
+            .warm_keyframe
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((data, pts_u32, pts_us)) = warm.as_ref() {
+            self.send_keyframe(data, *pts_u32, *pts_us);
+        } else {
             self.thumbnail_pending.store(true, Ordering::Release);
             self.force_keyframe.store(true, Ordering::Relaxed);
         }
         true
     }
 
-    /// Sends the cached warm keyframe and keeps it, so a later activation
-    /// still starts from it.
-    fn send_warm_keyframe_copy(&self) -> bool {
-        let warm = self.warm_keyframe.lock().ok().and_then(|g| g.clone());
-        let Some((data, pts_u32, pts_us)) = warm else {
-            return false;
-        };
-        self.send_keyframe(&data, pts_u32, pts_us);
-        true
-    }
-
     fn send_keyframe(&self, data: &[u8], pts_u32: u32, pts_us: u64) {
-        let use_udp = self.sender.is_some() && !self.fallback_tcp.load(Ordering::Relaxed);
-        if use_udp {
-            if let Some(sender) = &self.sender
-                && let Err(error) = sender.send_frame(data, pts_u32, true)
-            {
-                tracing::debug!(?error, "failed to send a thumbnail keyframe over UDP");
+        if let Some(sender) = &self.sender
+            && !self.fallback_tcp.load(Ordering::Relaxed)
+        {
+            if let Err(error) = sender.send_frame(data, pts_u32, true) {
+                tracing::debug!(?error, "failed to send a warm keyframe over UDP");
             }
         } else if let Err(error) = self
             .write_tx
             .try_send(protocol::video_packet(pts_us, true, data))
         {
-            tracing::debug!(?error, "failed to send a thumbnail keyframe over TCP");
+            tracing::debug!(?error, "failed to send a warm keyframe over TCP");
+        } else {
+            self.tcp_picture_ready.notify_one();
         }
     }
 
-    /// Flushes the warm keyframe encoded during pre-connect (Phase 2 D8).
-    pub(crate) fn flush_warm_keyframe(&self) -> bool {
-        let warm = self.warm_keyframe.lock().ok().and_then(|mut g| g.take());
-        let Some((data, pts_u32, pts_us)) = warm else {
-            return false;
-        };
-        let use_udp = self.sender.is_some() && !self.fallback_tcp.load(Ordering::Relaxed);
-        if use_udp {
-            if let Some(sender) = &self.sender
-                && let Err(error) = sender.send_frame(&data, pts_u32, true)
-            {
-                tracing::debug!(?error, "failed to send flushed warm keyframe over UDP");
-            }
-        } else if let Err(error) = self
-            .write_tx
-            .try_send(protocol::video_packet(pts_us, true, &data))
-        {
-            tracing::debug!(?error, "failed to send flushed warm keyframe over TCP");
+    /// Publish the cached IDR before any live delta can overtake it. A frame
+    /// arriving concurrently either fills the slot first or goes out live.
+    pub(super) fn activate(&self) {
+        let mut warm = self
+            .warm_keyframe
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((data, pts_u32, pts_us)) = warm.take() {
+            self.send_keyframe(&data, pts_u32, pts_us);
         }
-        true
+        // Repair the reference chain after any deltas skipped during standby.
+        self.force_keyframe.store(true, Ordering::Relaxed);
+        self.paused.store(false, Ordering::Release);
     }
 
     /// Asks for an IDR while a sender-side drop has not been repaired by one.
@@ -270,9 +261,15 @@ impl FrameSink for MediaSink {
                 );
             });
         }
-        if self.paused.load(Ordering::Relaxed) {
-            // Keep encoder warm during pre-connect (Phase 2 D8).
-            if frame.keyframe {
+        if self.paused.load(Ordering::Acquire) {
+            if !frame.keyframe || frame.data.is_empty() {
+                return;
+            }
+            let mut warm = self
+                .warm_keyframe
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if self.paused.load(Ordering::Acquire) {
                 let augmented = ensure_parameter_sets(
                     &self.parameter_sets,
                     frame.data,
@@ -284,11 +281,9 @@ impl FrameSink for MediaSink {
                 if self.thumbnail_pending.swap(false, Ordering::AcqRel) {
                     self.send_keyframe(data, pts_u32, frame.pts_us);
                 }
-                if let Ok(mut guard) = self.warm_keyframe.lock() {
-                    *guard = Some((data.to_vec(), pts_u32, frame.pts_us));
-                }
+                *warm = Some((data.to_vec(), pts_u32, frame.pts_us));
+                return;
             }
-            return;
         }
         self.last_encoded_us
             .store(frame.send_host_us, Ordering::Relaxed);

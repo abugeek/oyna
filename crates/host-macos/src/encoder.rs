@@ -159,6 +159,35 @@ impl sys::VtOutput for EncoderCallback {
     }
 }
 
+/// Initialize the hardware service once. The session is immediately
+/// invalidated on drop and never submits a frame.
+pub(crate) fn prepare_hardware() {
+    struct UnusedOutput;
+    impl sys::VtOutput for UnusedOutput {
+        fn on_sample(&self, _: &sys::CMSampleBuffer) {}
+    }
+    let started = std::time::Instant::now();
+    match VtEncoder::create(
+        WireCodec::H264,
+        640,
+        360,
+        30,
+        2_000,
+        RateControl::Quality,
+        DEFAULT_QUALITY_FACTOR,
+        Arc::new(UnusedOutput),
+    ) {
+        Ok(encoder) => {
+            drop(encoder);
+            tracing::info!(
+                warmup_us = started.elapsed().as_micros() as u64,
+                "VideoToolbox warmed"
+            );
+        }
+        Err(error) => tracing::debug!(%error, "VideoToolbox warmup unavailable"),
+    }
+}
+
 /// One encoder session plus its callback.
 pub(crate) struct Encoder {
     encoder: Mutex<VtEncoder>,

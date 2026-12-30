@@ -237,14 +237,8 @@ impl ViewerRuntime {
     /// blip (plan 18 part A): the request and the sink are kept, and
     /// [`crate::SessionSink::on_resume`] reports progress.
     ///
-    /// # Errors
-    ///
-    /// Any [`ViewerError`]: the socket, the TLS identity, a refusal, or an
-    /// acknowledgement that is not OYN1.
-    /// Open a session, completing the handshake before returning.
-    ///
-    /// If an active pre-connected standby session is present in the pool (< 3.0 s old),
-    /// it is reused and activated immediately, eliminating cold-start connection latency.
+    /// An exact standby match is activated immediately. A dial already in
+    /// flight gets up to 80 ms to finish before a normal foreground attempt.
     ///
     /// # Errors
     ///
@@ -255,37 +249,48 @@ impl ViewerRuntime {
         request: &ConnectRequest,
         sink: Arc<dyn SessionSink>,
     ) -> Result<SessionHandle, ViewerError> {
-        // The foreground request wins over any outstanding speculative handshake.
-        let pre_opened = {
+        // A click owns the matching socket, even if the ACK is still in flight.
+        // Taking the receiver also detaches it from subsequent pointer exits.
+        let (ready, pending) = {
             let mut pool = self.preconnect_pool.lock();
             pool.cancelled.send_replace(());
-            pool.ready.take()
-        }
-        .filter(|entry| entry.matches(request, self.device.as_ref()))
-        .map(|entry| entry.session);
+            let ready = pool
+                .ready
+                .take()
+                .filter(|entry| entry.matches(request, self.device.as_ref()));
+            let pending = pool
+                .pending
+                .take()
+                .filter(|entry| entry.matches(request, self.device.as_ref()));
+            (ready, pending)
+        };
+        let pre_opened = if let Some(entry) = ready {
+            Some(entry.session)
+        } else if let Some(entry) = pending {
+            // Never pay the background handshake timeout on a stalled hover.
+            // Dropping the receiver cancels that dial before the cold retry.
+            tokio::time::timeout(Duration::from_millis(80), entry.session)
+                .await
+                .ok()
+                .and_then(Result::ok)
+        } else {
+            None
+        };
 
-        let (opened, from_preconnect) = match pre_opened {
+        let opened = match pre_opened {
             Some(session) => {
                 tracing::info!(
                     host = %request.host,
                     port = request.port,
                     "using warmed pre-connected session (Phase 2 D8)"
                 );
-                (session, true)
+                session
             }
-            None => (self.open_session(request).await?, false),
+            None => self.open_session(request).await?,
         };
 
-        let mut final_req = request.clone();
-        if from_preconnect {
-            final_req.preconnect = true;
-        }
-
-        let handle = session::start(self.clone(), final_req, opened, sink);
-        if from_preconnect && !request.preconnect {
-            handle.activate();
-        }
-        Ok(handle)
+        // Resumes must use the foreground request, not a paused hover request.
+        Ok(session::start(self.clone(), request.clone(), opened, sink))
     }
 
     /// Pre-connect to a host in standby mode (Phase 2 D8).
@@ -306,8 +311,9 @@ impl ViewerRuntime {
     ) -> impl std::future::Future<Output = Result<bool, ViewerError>> + Send + 'static + use<> {
         // Register before spawning. A pointer exit can arrive before the executor
         // first polls the future, including during the shell's hover delay.
-        let mut cancelled = {
-            let state = self.preconnect_pool.lock();
+        let cancelled = {
+            let mut state = self.preconnect_pool.lock();
+            state.pending = None;
             state.cancelled.send_replace(());
             state.cancelled.subscribe()
         };
@@ -318,6 +324,7 @@ impl ViewerRuntime {
                 return Ok(false);
             }
             let pool = &viewer.preconnect_pool;
+            let (mut deliver, receive) = tokio::sync::oneshot::channel();
             {
                 let mut state = pool.lock();
                 if cancelled.has_changed().unwrap_or(true) {
@@ -331,20 +338,30 @@ impl ViewerRuntime {
                     return Ok(true);
                 }
                 state.ready = None;
+                // Register only when polled. A delayed hover has no work to adopt.
+                state.pending = Some(PreconnectedEntry {
+                    request: request.clone(),
+                    device: viewer.device.clone(),
+                    session: receive,
+                    created_at: std::time::Instant::now(),
+                });
             }
             let mut pre_req = request.clone();
             pre_req.preconnect = true;
             let opened = tokio::select! {
                 biased;
-                _ = cancelled.changed() => return Ok(false),
-                result = viewer.open_session(&pre_req) => result?,
+                () = deliver.closed() => return Ok(false),
+                result = viewer.open_session(&pre_req) => result,
             };
             {
                 let mut state = pool.lock();
-                // Cancellation may have raced the final poll of open_session.
+                // If superseded, only a click can still own our receiver.
+                // Never publish a late result into the next hover's slot.
                 if cancelled.has_changed().unwrap_or(true) {
-                    return Ok(false);
+                    return Ok(deliver.send(opened?).is_ok());
                 }
+                state.pending = None;
+                let opened = opened?;
                 state.ready = Some(PreconnectedEntry {
                     request,
                     device: viewer.device,
@@ -779,6 +796,7 @@ impl ViewerRuntime {
         };
 
         Ok(OpenedSession {
+            standby: request.preconnect,
             info,
             read_half,
             write_half,

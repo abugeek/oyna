@@ -26,7 +26,7 @@
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::NonNull;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use dispatch2::{DispatchQoS, DispatchQueue, DispatchQueueAttr, GlobalQueueIdentifier};
@@ -444,6 +444,7 @@ impl CaptureOutput {
 
 /// A running `SCStream`, owned by the thread that opened it.
 pub(crate) struct CaptureStream {
+    still: StartupStill,
     stream: Retained<SCStream>,
     configuration: Retained<SCStreamConfiguration>,
     output: Retained<CaptureOutput>,
@@ -579,17 +580,14 @@ impl CaptureStream {
                 .map_err(|error| format!("add screen output: {}", nserror_text(&error)))?;
         }
 
-        // A cold ScreenCaptureKit stream can take seconds to deliver its first
-        // complete frame on a still desktop, leaving a new viewer black. A
-        // screenshot is immediate; encode it before the stream starts so the
-        // first picture is the current screen. macOS 13 has no screenshot
-        // manager, and a refusal is not fatal: the stream still delivers.
-        if let Some((buffer, pts_us)) = screenshot_frame(&filter, &configuration) {
-            delegate.prime(&buffer, pts_us);
-        }
+        // A still can arrive well before a cold stream's first complete
+        // sample. Start both now so a slow or failed screenshot never holds
+        // up live capture. Both use exactly the same exclusion filter.
+        let still = StartupStill::request(&filter, &configuration, delegate);
         start_capture(&stream)?;
 
         Ok(Self {
+            still,
             stream,
             configuration,
             output,
@@ -627,6 +625,7 @@ impl CaptureStream {
     /// Stops capture (bounded to three seconds, as the Swift host does), then
     /// drops the stream.
     pub(crate) fn stop(self) {
+        drop(self.still);
         let (sender, receiver) = std::sync::mpsc::channel();
         let handler = block2::RcBlock::new(move |_error: *mut NSError| {
             let _ = sender.send(());
@@ -819,54 +818,66 @@ fn responds_to_capture_resolution(configuration: &SCStreamConfiguration) -> bool
     }
 }
 
-/// One still of the display through `SCScreenshotManager`.
-///
-/// Returns the retained pixel buffer and its timestamp, or `None` on macOS 13
-/// (the class does not exist), when the screenshot fails, or after two seconds.
-pub(crate) fn screenshot_frame(
-    filter: &SCContentFilter,
-    configuration: &SCStreamConfiguration,
-) -> Option<(RetainedBuffer, u64)> {
-    objc2::runtime::AnyClass::get(c"SCScreenshotManager")?;
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let handler = block2::RcBlock::new(move |sample: *mut CMSampleBuffer, error: *mut NSError| {
-        let frame = NonNull::new(sample).and_then(|sample| {
-            // SAFETY: ScreenCaptureKit passes a live sample buffer to the
-            // completion handler; it is read only while the handler runs.
-            let sample = unsafe { sample.as_ref() };
-            if !sample_is_valid(sample) {
-                return None;
-            }
-            let pts_us = sample_pts_us(sample);
-            image_buffer(sample).map(|buffer| (RetainedBuffer(buffer), pts_us))
-        });
-        let _ = sender.send((frame, nserror_message(error)));
-    });
-    // SAFETY: The filter and configuration are live, and the completion
-    // handler outlives the call.
-    unsafe {
-        SCScreenshotManager::captureSampleBufferWithFilter_configuration_completionHandler(
-            filter,
-            configuration,
-            Some(&handler),
-        );
-    }
-    match receiver.recv_timeout(Duration::from_secs(2)) {
-        Ok((Some(frame), _)) => {
-            tracing::info!(
-                pts_us = frame.1,
-                "primed the capture stream with a screenshot"
+/// The callback owns only a weak reference. Closing or replacing a stream
+/// revokes any pending still and drains an in-progress delivery before its
+/// encoder can be replaced. No frame is retained by the completion block.
+struct StartupStill(Arc<Mutex<Option<Arc<dyn CaptureDelegate>>>>);
+
+impl StartupStill {
+    fn request(
+        filter: &SCContentFilter,
+        configuration: &SCStreamConfiguration,
+        delegate: &Arc<dyn CaptureDelegate>,
+    ) -> Self {
+        let slot = Self(Arc::new(Mutex::new(Some(Arc::clone(delegate)))));
+        if objc2::runtime::AnyClass::get(c"SCScreenshotManager").is_none() {
+            return slot;
+        }
+        let weak = Arc::downgrade(&slot.0);
+        let started = std::time::Instant::now();
+        let handler =
+            block2::RcBlock::new(move |sample: *mut CMSampleBuffer, error: *mut NSError| {
+                catch_panics(|| {
+                    let Some(slot) = weak.upgrade() else { return };
+                    let mut guard = slot
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let Some(delegate) = guard.take() else { return };
+                    if !error.is_null() || started.elapsed() >= Duration::from_secs(2) {
+                        return;
+                    }
+                    let Some(sample) = NonNull::new(sample) else {
+                        return;
+                    };
+                    // SAFETY: ScreenCaptureKit keeps the sample live during this
+                    // callback. Only the retained pixel buffer escapes the call.
+                    let sample = unsafe { sample.as_ref() };
+                    if sample_is_valid(sample)
+                        && let Some(buffer) = image_buffer(sample)
+                    {
+                        delegate.prime(&RetainedBuffer(buffer), sample_pts_us(sample));
+                    }
+                });
+            });
+        // SAFETY: The selector exists on this OS. Both arguments are live
+        // and the framework retains the completion block.
+        unsafe {
+            SCScreenshotManager::captureSampleBufferWithFilter_configuration_completionHandler(
+                filter,
+                configuration,
+                Some(&handler),
             );
-            Some(frame)
         }
-        Ok((None, message)) => {
-            tracing::debug!(?message, "screenshot priming unavailable");
-            None
-        }
-        Err(error) => {
-            tracing::debug!(%error, "screenshot priming timed out");
-            None
-        }
+        slot
+    }
+}
+
+impl Drop for StartupStill {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
     }
 }
 

@@ -22,10 +22,10 @@ pub(super) const ONE_OFF_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(150);
 const PINNED_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// A pre-connected standby session awaiting activation.
-pub(crate) struct PreconnectedEntry {
+pub(super) struct PreconnectedEntry<T> {
     pub(super) request: super::ConnectRequest,
     pub(super) device: Option<Arc<DeviceRuntime>>,
-    pub(crate) session: OpenedSession,
+    pub(super) session: T,
     pub(crate) created_at: std::time::Instant,
 }
 
@@ -36,14 +36,15 @@ pub(crate) struct PreconnectPool {
 
 #[derive(Default)]
 pub(super) struct Standby {
-    pub(super) ready: Option<PreconnectedEntry>,
+    pub(super) ready: Option<PreconnectedEntry<OpenedSession>>,
+    pub(super) pending: Option<PreconnectedEntry<tokio::sync::oneshot::Receiver<OpenedSession>>>,
     // Every superseding request advances the version, even with no listeners.
     pub(super) cancelled: tokio::sync::watch::Sender<()>,
 }
 
 pub(super) const STANDBY_TTL: Duration = Duration::from_secs(3);
 
-impl PreconnectedEntry {
+impl<T> PreconnectedEntry<T> {
     pub(super) fn matches(
         &self,
         request: &super::ConnectRequest,
@@ -79,6 +80,7 @@ impl PreconnectPool {
         let mut state = self.lock();
         state.cancelled.send_replace(());
         state.ready = None;
+        state.pending = None;
     }
 }
 

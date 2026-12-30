@@ -118,6 +118,8 @@ pub(crate) struct UdpSession {
 
 /// A negotiated session that has not started its tasks yet.
 pub(crate) struct OpenedSession {
+    /// The HELLO on this socket requested paused video.
+    pub(crate) standby: bool,
     pub(crate) info: StreamInfo,
     pub(crate) read_half: BoxedReadHalf,
     pub(crate) write_half: BoxedWriteHalf,
@@ -1598,6 +1600,7 @@ pub(crate) fn start(
 /// frame after a resume is a keyframe a decoder can start on.
 pub(crate) fn attach(shared: &Arc<SessionShared>, opened: OpenedSession, resumed: bool) {
     let OpenedSession {
+        standby,
         info,
         read_half,
         write_half,
@@ -1636,6 +1639,11 @@ pub(crate) fn attach(shared: &Arc<SessionShared>, opened: OpenedSession, resumed
         cursor_captured: AtomicBool::new(false),
         _wifi_guard: wifi_guard,
     });
+    // Queue activation before the capabilities request, clock probes and any
+    // shell callbacks. The host can then act on it while capture is opening.
+    if standby && !shared.preconnected.load(Ordering::SeqCst) {
+        link.send_control(oyna_protocol::CONTROL_ACTIVATE, 0);
+    }
     // A new link's totals start at zero, so the session's sensitivity has to be
     // applied to them here (Phase 3 plan 07 M1).
     link.set_relative_sensitivity(shared.pointer_sensitivity());

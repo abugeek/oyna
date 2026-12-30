@@ -695,13 +695,54 @@ where
             .is_some()
             .then(oyna_protocol::CursorCapability::current),
     );
-    // Capabilities are a readiness boundary for viewers. Keep that boundary
-    // unless the backend has already queued a usable first picture. A paused
-    // standby, empty frame or failed enqueue cannot release it early.
-    let opened = tokio::select! {
-        biased;
-        result = &mut video_start => Some(result),
-        () = sink.tcp_picture_ready.notified() => None,
+    // Run `read_packet` in its own task so `tokio::select!` only polls a
+    // cancel-safe `mpsc::Receiver`: firing `cursor_tick` or a notice mid-frame
+    // can never cancel a partial `read_exact` and desynchronize OYN1 framing.
+    let (reader_tx, mut reader_rx) = tokio::sync::mpsc::channel(64);
+    let reader_task = tokio::spawn(async move {
+        loop {
+            let packet = tokio::select! {
+                () = reader_tx.closed() => break,
+                packet = read_packet(&mut read_half) => packet,
+            };
+            match packet {
+                Ok(packet) => {
+                    if reader_tx.send(Ok(packet)).await.is_err() {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    let _ = reader_tx.send(Err(format!("read packet: {error}"))).await;
+                    break;
+                }
+            }
+        }
+    });
+
+    // A viewer promoting a standby sends ACTIVATE first. The native capture
+    // may already have encoded a picture inside open(). Release it immediately
+    // on activation, preserving the ACK / capabilities / TCP media order.
+    // Leave every other first packet for normal dispatch, in wire order.
+    let mut deferred = None;
+    let opened = loop {
+        tokio::select! {
+            biased;
+            result = &mut video_start => break Some(result),
+            () = sink.tcp_picture_ready.notified() => break None,
+            packet = reader_rx.recv(), if preconnect_deadline.is_some() && deferred.is_none() => {
+                let activate = matches!(&packet,
+                    Some(Ok((protocol::TYPE_CONTROL, payload)))
+                    if protocol::ControlEvent::parse(payload)
+                        .is_some_and(|event| event.command == protocol::CONTROL_ACTIVATE)
+                );
+                if activate && preconnect_deadline.is_some_and(|d| tokio::time::Instant::now() < d) {
+                    preconnect_deadline = None;
+                    sink.activate();
+                } else {
+                    deferred = Some(packet);
+                }
+            }
+        }
     };
     if let Err(error) = opening_tx.send(capabilities.packet()).await {
         tracing::debug!(?error, "opening_tx.send failed");
@@ -983,26 +1024,6 @@ where
     // A device removed on this host while its session runs is cut off within
     // about a second, instead of keeping the screen until it disconnects.
     let mut last_trust_check = Instant::now();
-    // Run `read_packet` in its own task so `tokio::select!` only polls a
-    // cancel-safe `mpsc::Receiver`: firing `cursor_tick` or a notice mid-frame
-    // can never cancel a partial `read_exact` and desynchronize OYN1 framing.
-    let (reader_tx, mut reader_rx) = tokio::sync::mpsc::channel(64);
-    let reader_task = tokio::spawn(async move {
-        loop {
-            match read_packet(&mut read_half).await {
-                Ok(packet) => {
-                    if reader_tx.send(Ok(packet)).await.is_err() {
-                        break;
-                    }
-                }
-                Err(error) => {
-                    let _ = reader_tx.send(Err(format!("read packet: {error}"))).await;
-                    break;
-                }
-            }
-        }
-    });
-
     let result = loop {
         let (kind, payload) = tokio::select! {
             () = async {
@@ -1110,7 +1131,12 @@ where
                 }
                 continue;
             }
-            packet = reader_rx.recv() => match packet {
+            packet = async {
+                match deferred.take() {
+                    Some(packet) => packet,
+                    None => reader_rx.recv().await,
+                }
+            } => match packet {
                 Some(Ok(packet)) => packet,
                 Some(Err(error)) => break Err(error),
                 None => break Err("read packet: stream closed".to_owned()),

@@ -148,6 +148,7 @@ pub fn real_media_with_pause(
     match_refresh: bool,
     pause: Option<Arc<std::sync::atomic::AtomicBool>>,
 ) -> (Arc<dyn DisplaySource>, Arc<dyn AudioSource>) {
+    static WARMUP: std::sync::Once = std::sync::Once::new();
     let timeline = MediaTimeline::new();
     let display: Arc<dyn DisplaySource> = Arc::new(
         MacDisplaySource::new()
@@ -157,6 +158,22 @@ pub fn real_media_with_pause(
             .with_match_refresh(match_refresh)
             .with_timeline(Arc::clone(&timeline)),
     );
+    // Pay the process-wide VideoToolbox startup cost while the authorized
+    // host starts listening. No display stream, pixels or persistent encoder.
+    WARMUP.call_once(|| {
+        let source = Arc::clone(&display);
+        if let Err(error) = std::thread::Builder::new()
+            .name("oyna-encoder-warmup".into())
+            .spawn(move || {
+                if crate::sys::preflight_screen_recording() && source.codecs().contains(Codec::H264)
+                {
+                    crate::encoder::prepare_hardware();
+                }
+            })
+        {
+            tracing::debug!(%error, "encoder warmup unavailable");
+        }
+    });
     let audio: Arc<dyn AudioSource> =
         Arc::new(MacAudioSource::new(display_index, timeline).with_pause(pause));
     (display, audio)

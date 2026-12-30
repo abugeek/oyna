@@ -564,10 +564,14 @@ impl WakeSource for FakeWake {
 }
 
 fn hello_packet() -> Vec<u8> {
+    hello_with_flags(0)
+}
+
+fn hello_with_flags(flags: u8) -> Vec<u8> {
     let hello = Hello {
         version: 1,
         codec: Codec::H264.wire_id(),
-        flags: 0,
+        flags,
         width: 1280,
         height: 720,
         fps: 60,
@@ -4075,6 +4079,52 @@ async fn session_both_audio_mode_never_mutes_host_when_speaker_mute_zero_precede
 }
 
 #[tokio::test]
+async fn preconnect_activation_releases_picture_while_capture_is_still_opening() {
+    let (finish_open, wait) = std::sync::mpsc::channel();
+    let state = Arc::new(FakeState {
+        finish_open: Some(Mutex::new(wait)),
+        immediate_frame: Some(tokio::sync::Notify::new()),
+        ..FakeState::default()
+    });
+    let backends = test_backends(&state, FakePrompter::control());
+    let (mut client, host_side) = tokio::io::duplex(8_192);
+    let server = tokio::spawn(async move {
+        crate::session::serve_client(
+            host_side,
+            peer(),
+            &test_config(),
+            &backends,
+            ViewerAccess::new(true, Instant::now()),
+            MediaKeys::default(),
+            None,
+        )
+        .await
+    });
+    client
+        .write_all(&hello_with_flags(oyna_protocol::HELLO_FLAG_PRECONNECT))
+        .await
+        .unwrap();
+    assert_eq!(next_packet(&mut client).await.0, TYPE_ACK);
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        state.immediate_frame.as_ref().unwrap().notified(),
+    )
+    .await
+    .expect("encoded inside open");
+    client
+        .write_all(&control(oyna_protocol::CONTROL_ACTIVATE, 0))
+        .await
+        .unwrap();
+    assert_eq!(next_packet(&mut client).await.0, TYPE_CAPABILITIES);
+    let (kind, payload) = next_packet(&mut client).await;
+    assert_eq!(kind, oyna_protocol::TYPE_VIDEO);
+    assert!(payload.ends_with(b"first"));
+    finish_open.send(()).expect("capture still opening");
+    drop(client);
+    let _ = server.await.unwrap();
+}
+
+#[tokio::test]
 async fn session_preconnect_warms_encoder_and_activates_on_command() {
     let state = Arc::new(FakeState::default());
     let config = test_config();
@@ -4094,21 +4144,8 @@ async fn session_preconnect_warms_encoder_and_activates_on_command() {
         .await
     });
 
-    let hello = Hello {
-        version: 1,
-        codec: Codec::H264.wire_id(),
-        flags: oyna_protocol::HELLO_FLAG_PRECONNECT,
-        width: 1280,
-        height: 720,
-        fps: 60,
-        bitrate_kbps: 8_000,
-        quality: 0,
-        codec_mask: None,
-        udp_port: None,
-        udp_session: None,
-    };
     client
-        .write_all(&packet(TYPE_HELLO, 0, &hello.encode_payload()))
+        .write_all(&hello_with_flags(oyna_protocol::HELLO_FLAG_PRECONNECT))
         .await
         .expect("hello");
 
@@ -4359,21 +4396,8 @@ async fn session_preconnect_times_out_if_not_activated() {
         .await
     });
 
-    let hello = Hello {
-        version: 1,
-        codec: Codec::H264.wire_id(),
-        flags: oyna_protocol::HELLO_FLAG_PRECONNECT,
-        width: 1280,
-        height: 720,
-        fps: 60,
-        bitrate_kbps: 8_000,
-        quality: 0,
-        codec_mask: None,
-        udp_port: None,
-        udp_session: None,
-    };
     client
-        .write_all(&packet(TYPE_HELLO, 0, &hello.encode_payload()))
+        .write_all(&hello_with_flags(oyna_protocol::HELLO_FLAG_PRECONNECT))
         .await
         .expect("hello");
 

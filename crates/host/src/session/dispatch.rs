@@ -429,9 +429,7 @@ pub(super) async fn handle_packet(
                     oyna_protocol::CONTROL_ACTIVATE => {
                         tracing::info!(%peer, "pre-connected viewer activated session (Phase 2 D8)");
                         *preconnect_deadline = None;
-                        paused.store(false, Ordering::Release);
-                        sink.flush_warm_keyframe();
-                        force_keyframe.store(true, Ordering::Relaxed);
+                        sink.activate();
                         if let Some(c) = capture.as_deref_mut() {
                             c.request_keyframe();
                         }

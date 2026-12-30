@@ -436,6 +436,112 @@ async fn preconnect_warms_encoder_and_activates_on_connect() {
 }
 
 #[tokio::test]
+async fn preconnect_click_claims_the_only_socket_during_handshake() {
+    let _guard = oyna_viewer::set_test_battery_override(false);
+    let host = support::start_host(support::HostOptions::default()).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ConnectRequest::new("127.0.0.1", listener.local_addr().unwrap().port());
+    let viewer = ViewerRuntime::new().with_isolated_preconnect_pool();
+    let warm = tokio::spawn(viewer.pre_connect(&request));
+    let (mut downstream, _) = listener.accept().await.unwrap();
+    drop(listener); // A cold redial cannot work.
+
+    let sink = Arc::new(support::RecordingSink::default());
+    let click = viewer.connect(&request, sink.clone());
+    tokio::pin!(click);
+    tokio::select! {
+        biased;
+        result = &mut click => panic!("connect finished before the ACK: {:?}", result.err()),
+        () = tokio::task::yield_now() => {}
+    }
+    // A pointer exit after the click cannot cancel the foreground's socket.
+    viewer.cancel_pre_connect();
+    let mut upstream = tokio::net::TcpStream::connect(("127.0.0.1", host.port))
+        .await
+        .unwrap();
+    let proxy =
+        tokio::spawn(
+            async move { tokio::io::copy_bidirectional(&mut downstream, &mut upstream).await },
+        );
+    let handle = click.await.expect("adopt the pending standby");
+    assert!(warm.await.unwrap().unwrap());
+    sink.wait_for("first keyframe on the original socket", |seen| {
+        seen.video.iter().any(|frame| frame.keyframe)
+    })
+    .await;
+    handle.close();
+    proxy.abort();
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn preconnect_stalled_handshake_gives_way_to_a_cold_dial() {
+    let _guard = oyna_viewer::set_test_battery_override(false);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ConnectRequest::new("127.0.0.1", listener.local_addr().unwrap().port());
+    let viewer = ViewerRuntime::new().with_isolated_preconnect_pool();
+    let warm = tokio::spawn(viewer.pre_connect(&request));
+    let (_stalled, _) = listener.accept().await.unwrap();
+    let click = viewer.connect(&request, Arc::new(support::RecordingSink::default()));
+    tokio::pin!(click);
+    tokio::select! {
+        _ = &mut click => panic!("no host has answered yet"),
+        result = listener.accept() => { result.unwrap(); }
+        () = tokio::time::sleep(Duration::from_secs(1)) => panic!("stuck behind standby"),
+    }
+    assert!(
+        !tokio::time::timeout(Duration::from_secs(1), warm)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn preconnect_abandoned_click_closes_the_claimed_handshake() {
+    let _guard = oyna_viewer::set_test_battery_override(false);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ConnectRequest::new("127.0.0.1", listener.local_addr().unwrap().port());
+    let viewer = ViewerRuntime::new().with_isolated_preconnect_pool();
+    let warm = tokio::spawn(viewer.pre_connect(&request));
+    let (_stalled, _) = listener.accept().await.unwrap();
+    {
+        let click = viewer.connect(&request, Arc::new(support::RecordingSink::default()));
+        tokio::select! {
+            biased;
+            _ = click => panic!("no ACK yet"),
+            () = tokio::task::yield_now() => {}
+        }
+    }
+    assert!(
+        !tokio::time::timeout(Duration::from_secs(1), warm)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn preconnect_pending_handshake_cannot_bypass_device_auth() {
+    let _guard = oyna_viewer::set_test_battery_override(false);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut request = ConnectRequest::new("127.0.0.1", listener.local_addr().unwrap().port());
+    let viewer = ViewerRuntime::new().with_isolated_preconnect_pool();
+    let warm = tokio::spawn(viewer.pre_connect(&request));
+    let (_stalled, _) = listener.accept().await.unwrap();
+    request.auth = oyna_viewer::Auth::Device;
+    assert!(matches!(
+        viewer
+            .connect(&request, Arc::new(support::RecordingSink::default()))
+            .await,
+        Err(oyna_viewer::ViewerError::NoIdentity { .. })
+    ));
+    assert!(!warm.await.unwrap().unwrap());
+}
+
+#[tokio::test]
 async fn preconnect_cancels_cleanly_on_demand() {
     let _guard = oyna_viewer::set_test_battery_override(false);
     let host = support::start_host(support::HostOptions::default()).await;

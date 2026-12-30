@@ -17,7 +17,7 @@ These figures exclude the GPU surface readback, native buffers, UI updates and e
 
 ## Windows device cards
 
-Use the matching ABI 26 DLL. A return value of 1 from `oyna_session_pre_connect` means the worker has accepted the request. The worker waits 100 ms before attempting the handshake. A new hover, leaving the card, hiding the window or opening a session invalidates pending work. Only an exact match on the request and device runtime can reuse a ready connection. A ready connection expires after three seconds.
+Use the matching ABI 26 DLL. A return value of 1 from `oyna_session_pre_connect` means the worker has accepted the request. The worker waits 100 ms before attempting the handshake. An unclaimed hover is cancelled on pointer exit, window dismissal or another hover. A click during the delay dials immediately. Once the handshake starts, Mac and Windows viewers can claim it for an exact match on the request and device runtime. The foreground waits up to 80 ms before falling back to a normal connection with the same authentication. A ready connection expires after three seconds. A pointer exit after handoff cannot cancel it. Reconnects use the original foreground request.
 
 ## Repeatable checks
 
@@ -86,10 +86,12 @@ adb shell am instrument -w \
 
 The Mac viewer can start a standby connection after 120 ms of hovering over a nearby My Device with a current preview. The Rust viewer declines on battery, expires a ready connection after three seconds and compares both the complete request and the identity runtime on click. Windows hands the standby off before activating the window, so a focus change from the click cannot cancel it. On both platforms include the immediate click case where no standby was available. Keep the pointer off the card for more than three seconds before each such trial.
 
-The Rust host can enqueue its first keyframe before native capture setup returns. TCP still sends the acknowledgement and capabilities first. The regression test holds audio startup until video is encoded, then holds the capture handle until the viewer receives the keyframe.
+The Rust host can enqueue its first keyframe before native capture setup returns. A desktop viewer that adopts a standby queues activation before requesting capabilities or starting clock probes. During capture setup only an initial activation command can take this shortcut. Any other first packet stays in wire order for normal handling. TCP still sends the acknowledgement and capabilities first. The regression test holds audio startup until video is encoded, then holds the capture handle until the viewer receives the keyframe.
 
 ```sh
 cargo test -p oyna-host-engine capture_overlaps_audio_but_tcp_video_follows_capabilities
+cargo test -p oyna-host-engine preconnect
+cargo test -p oyna-viewer --test session preconnect
 ```
 
 ### Live first-frame checks
@@ -118,7 +120,25 @@ OYNA_FILE_KEYSTORE=1 OYNA_LIVE_VIEWER=1 OYNA_RIG_KEY_FILE="$RIG_KEY_FILE" \
   OYNA_RIG_PORT="$PORT" swift test --package-path macos-host --filter LiveStartupTests
 ```
 
+For device TLS, replace `OYNA_RIG_KEY_FILE` with `OYNA_RIG_DEVICE_DIR` pointing to a dedicated, previously paired, file-backed test identity. The test works on a disposable copy. Keep production identities out of this rig. On AC power, set `OYNA_RIG_WARMUP_MS=100` or `500` to start preconnect that many milliseconds before the timed open. This interval starts after any UI hover delay. Omit it for immediate connections. The `standby_completed` lines report the result of each speculative call. Keep misses in the distribution and check the host log for extra handshakes. These samples have origin `connect`.
+
+The Rust Mac host prepares and immediately releases a small H.264 session once in the background, after a screen recording permission check. It submits no pixels during warmup. After an authorized video open, the initial still and live capture use the same window exclusions and can proceed concurrently. The first complete live frame disqualifies any later still. A stop or display resize revokes pending still delivery.
+
 The Swift Mac host emits `oyna_host_startup` for a live stream. Its local clock starts after authentication. The total ends at the successful HELLO acknowledgement and includes display lookup, encoder creation, capture setup and other preparation. The capture interval ends when the first fresh complete image or successful capture start permits the acknowledgement. Never subtract timestamps from different devices.
+
+### Rust Mac host under load
+
+The paired Mac test used two isolated file-backed device identities on loopback. The phone tests used a temporary TLS pin over Wi-Fi. Each row covers 20 immediate opens on the original host and 20 on the updated host. The host streamed a real 1114 × 720 desktop, H.264, TCP, 30 fps, view-only access and no audio. The Mac test also changed the desktop viewer to the corresponding build. Times are milliseconds. Host p95 measures the interval from queuing the ACK to the first nonempty encoded keyframe.
+
+| Viewer and interval | Original median / p95 | Updated median / p95 | Host p95 before / after | Updated under 300 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Mac test open to Metal | 516 / 1,029 | 404 / 566 | 370 / 284 | 0/20 |
+| iPhone Connect to Metal | 726 / 1,411 | 631 / 885 | 343 / 271 | 0/20 |
+| HONOR Connect button to MediaCodec surface | 709 / 954 | 722 / 1,067 | 356 / 470 | 0/20 |
+
+The Mac ran the original version first. The phones ran the updated version first. A second updated Android run after the original host delivered 20/20 frames, with a median of 674 ms, p95 of 1,019 ms and host p95 of 426 ms. Both updated Android runs had a slower p95 than the original. The project builds and extra CPU workers had stopped, but other work remained active. System load varied substantially, so the difference between runs cannot be attributed to one change. Mac capture median rose from 175 to 194 ms while the tail fell. The iPhone spent 284 ms at the median in negotiation alone. In a separate stress run overlapping builds and three CPU workers, the updated host produced a total p95 of 1,497 ms on iPhone and 1,161 ms on Android.
+
+These series do not establish the paired LAN card budget. The Mac switched to battery and declined standby, so those hover trials were excluded. Android could not find a ready paired Windows card and iPhone authentication to the PC failed. Neither produced a Windows presentation.
 
 ### Live measurements on the development devices
 
@@ -236,6 +256,8 @@ Use these checks to separate authentication and encoder costs from network and p
 cargo test -p oyna-core-ffi --release measure_trusted_handshakes -- --ignored --nocapture
 cargo test -p oyna-host-macos --lib measure_encoder_startup -- --ignored --nocapture
 cargo test -p oyna-host-engine capture_overlaps_audio_but_tcp_video_follows_capabilities
+cargo test -p oyna-host-engine preconnect
+cargo test -p oyna-viewer --test session preconnect
 cargo test -p oyna-phone-host-ffi --test watching
 ```
 

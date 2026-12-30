@@ -214,15 +214,12 @@ impl DisplaySource for MacDisplaySource {
         let timeline = Arc::clone(&self.timeline);
 
         let shared = Arc::new(SessionShared {
-            encoder: Mutex::new(None),
             force_keyframe: Arc::clone(&config.force_keyframe),
             epoch_us: Arc::clone(&config.epoch_us),
             stats: Arc::clone(&self.stats),
             motion_frames: Arc::clone(&config.motion_frames),
-            logged_format: AtomicBool::new(false),
-            last_frame: Mutex::new(None),
             pause: self.pause.clone(),
-            signatures: Mutex::new(FrameSignatures::default()),
+            ..SessionShared::default()
         });
         let stop = Arc::clone(&config.stop);
         let (ready_tx, ready_rx) = mpsc::channel();
@@ -288,6 +285,7 @@ impl SessionConfig {
 }
 
 /// The parts of `CaptureConfig` the capture thread shares with the callbacks.
+#[derive(Default)]
 struct SessionShared {
     /// The current encoder; replaced on an ABR reconfigure.
     encoder: Mutex<Option<Arc<Encoder>>>,
@@ -548,8 +546,17 @@ impl sys::CaptureDelegate for FrameDelegate {
         {
             return;
         }
-        if let Ok(mut frame) = self.shared.last_frame.lock() {
-            *frame = Some((sys::RetainedBuffer(buffer.0.clone()), pts_us));
+        // Serialize with sample() and the still-screen refinement pass.
+        // Once a live frame wins, a late screenshot must never replace it.
+        let mut signatures = self.shared.signatures();
+        {
+            let Ok(mut frame) = self.shared.last_frame.lock() else {
+                return;
+            };
+            if frame.is_some() {
+                return;
+            }
+            *frame = Some((buffer.clone(), pts_us));
         }
         let encoder = self
             .shared
@@ -560,7 +567,9 @@ impl sys::CaptureDelegate for FrameDelegate {
         let Some(encoder) = encoder else {
             return;
         };
-        encoder.encode(&buffer.0, pts_us, sys::monotonic_now_us(), true);
+        let now = sys::monotonic_now_us();
+        signatures.sent(now);
+        encoder.encode(&buffer.0, pts_us, now, true);
         self.shared.stats.captured.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -793,6 +802,15 @@ fn reconfigure(
     if let Some(previous) = running.encoder.take() {
         previous.finish();
     }
+    // Neither the old dimensions nor the old encoder can serve the
+    // replacement stream, whose first callback may run inside start().
+    if let Ok(mut frame) = shared.last_frame.lock() {
+        *frame = None;
+    }
+    *shared.signatures() = FrameSignatures::default();
+    if let Ok(mut slot) = shared.encoder.lock() {
+        *slot = Some(Arc::clone(&encoder));
+    }
     let delegate: Arc<dyn sys::CaptureDelegate> = Arc::new(FrameDelegate {
         shared: Arc::clone(shared),
     });
@@ -806,9 +824,6 @@ fn reconfigure(
         &delegate,
     ) {
         Ok(stream) => {
-            if let Ok(mut slot) = shared.encoder.lock() {
-                *slot = Some(Arc::clone(&encoder));
-            }
             running.stream = Some(stream);
             running.encoder = Some(encoder);
             Ok(next)
@@ -946,6 +961,34 @@ impl Drop for MacCaptureHandle {
 #[cfg(test)]
 mod tests {
     use super::{SIGNATURE_HEIGHT, SIGNATURE_WIDTH, UNCHANGED_DIFF, signature_diff};
+
+    #[test]
+    fn startup_still_cannot_replace_a_live_frame_or_prime_while_paused() {
+        use super::{FrameDelegate, SessionShared, sys};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use sys::CaptureDelegate;
+
+        let pause = Arc::new(AtomicBool::new(true));
+        let shared = Arc::new(SessionShared {
+            pause: Some(Arc::clone(&pause)),
+            ..SessionShared::default()
+        });
+        let delegate = FrameDelegate {
+            shared: Arc::clone(&shared),
+        };
+        let still = sys::RetainedBuffer(sys::create_pixel_buffer(64, 64).unwrap());
+        delegate.prime(&still, 1);
+        assert!(shared.last_frame.lock().unwrap().is_none());
+
+        pause.store(false, Ordering::Relaxed);
+        delegate.prime(&still, 2);
+        assert_eq!(shared.last_frame.lock().unwrap().as_ref().unwrap().1, 2);
+        let live = sys::RetainedBuffer(sys::create_pixel_buffer(64, 64).unwrap());
+        *shared.last_frame.lock().unwrap() = Some((live, 4));
+        delegate.prime(&still, 3);
+        assert_eq!(shared.last_frame.lock().unwrap().as_ref().unwrap().1, 4);
+    }
 
     fn blank() -> Vec<u8> {
         vec![0u8; SIGNATURE_WIDTH * SIGNATURE_HEIGHT]

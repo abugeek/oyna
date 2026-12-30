@@ -5,26 +5,38 @@ import OynaStreamCore
 import QuartzCore
 import XCTest
 
-/// Opt-in viewer for a live, pinned, view-only rig. The host can be another
-/// device or a local process. Use a fresh identity, never the user's Keychain.
+/// Opt-in viewer for a live, view-only TLS rig. The host can be another
+/// device or a local process. Use only isolated file-backed rig identities.
 final class LiveStartupTests: XCTestCase {
     @MainActor
     func testLiveFirstPresentation() async throws {
         let env = ProcessInfo.processInfo.environment
         try XCTSkipUnless(env["OYNA_LIVE_VIEWER"] == "1")
         guard env["OYNA_FILE_KEYSTORE"] == "1" else { return XCTFail("Set OYNA_FILE_KEYSTORE=1") }
-        let keyFile = try XCTUnwrap(env["OYNA_RIG_KEY_FILE"])
-        let code = try String(contentsOfFile: keyFile, encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard PairingCode.key(from: code) != nil else { return XCTFail("Invalid rig pin") }
+        let hoverMS = try XCTUnwrap(Int(env["OYNA_RIG_WARMUP_MS"] ?? "0"))
+        guard (0...2500).contains(hoverMS) else { return XCTFail("Invalid standby interval") }
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: scratch) }
+        let identity = scratch.appendingPathComponent("viewer")
+        let auth: ViewerAuth
+        if let directory = env["OYNA_RIG_DEVICE_DIR"] {
+            guard env["OYNA_RIG_KEY_FILE"] == nil else { return XCTFail("Choose one rig identity") }
+            // The test can receive trust updates. Keep the source rig unchanged.
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: directory), to: identity)
+            auth = .device
+        } else {
+            let keyFile = try XCTUnwrap(env["OYNA_RIG_KEY_FILE"])
+            let code = try String(contentsOfFile: keyFile, encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard PairingCode.key(from: code) != nil else { return XCTFail("Invalid rig pin") }
+            auth = .pinned(code: code)
+        }
         let config = ViewerConfig(
             host: env["OYNA_RIG_HOST"] ?? "127.0.0.1",
             port: try XCTUnwrap(UInt16(env["OYNA_RIG_PORT"] ?? "5901")),
-            deviceDir: scratch.path, instanceName: "Startup test", auth: .pinned(code: code),
+            deviceDir: identity.path, instanceName: "Startup test", auth: auth,
             width: 1280, height: 720, fps: 30, bitrateKbps: 20_000, codec: 1, udp: false
         )
         let app = NSApplication.shared
@@ -41,8 +53,14 @@ final class LiveStartupTests: XCTestCase {
         defer { panel.close() }
         let view = try XCTUnwrap(panel.contentView)
         view.wantsLayer = true
+        var completed = 0
         for trial in 1...20 {
-            print("startup rig: attempt=\(trial)")
+            let standby = hoverMS == 0 ? nil : Task.detached(priority: .userInitiated) {
+                try preConnectHost(config: config)
+            }
+            defer { if standby != nil { cancelPreConnect() } }
+            if standby != nil { try await Task.sleep(for: .milliseconds(hoverMS)) }
+            print("startup rig: attempt=\(trial) warmup_ms=\(hoverMS)")
             let trace = FirstFrameTrace(fromCard: false)
             let layer = CAMetalLayer()
             layer.frame = view.bounds
@@ -58,8 +76,16 @@ final class LiveStartupTests: XCTestCase {
             while trace.pending && CACurrentMediaTime() < deadline {
                 try await Task.sleep(for: .milliseconds(10))
             }
+            if let standby {
+                let prepared = (try? await standby.value) ?? false
+                if prepared { completed += 1 }
+                print("startup rig: standby_completed=\(prepared)")
+            }
             XCTAssertFalse(trace.pending, "No Metal presentation in trial \(trial)")
             if trace.pending { break }
+        }
+        if hoverMS > 0 {
+            XCTAssertGreaterThan(completed, 0, "No standby completed. Check AC power and rig availability.")
         }
     }
 }
