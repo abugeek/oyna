@@ -1,5 +1,6 @@
 package oyna.abugeek.mobile
 
+import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.util.Log
 
@@ -107,7 +108,16 @@ object DecoderCapabilities {
         width: Int,
         height: Int,
         hardwareOnly: Boolean,
-    ): String? =
+    ): String? = select(codec, width, height, hardwareOnly)?.name
+
+    internal class Selection(val name: String, val video: MediaCodecInfo.VideoCapabilities)
+
+    internal fun select(
+        codec: VideoCodec,
+        width: Int,
+        height: Int,
+        hardwareOnly: Boolean,
+    ): Selection? =
         try {
             MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
                 .asSequence()
@@ -118,13 +128,12 @@ object DecoderCapabilities {
                         info.supportedTypes.any { it.equals(codec.mime, ignoreCase = true) }
                 }
                 .sortedByDescending { it.isHardwareAccelerated }
-                .firstOrNull { info ->
+                .firstNotNullOfOrNull { info ->
                     runCatching {
-                        info.getCapabilitiesForType(codec.mime).videoCapabilities
-                            ?.isSizeSupported(width, height) == true
-                    }.getOrDefault(false)
+                        val video = info.getCapabilitiesForType(codec.mime).videoCapabilities
+                        if (video != null && video.isSizeSupported(width, height)) Selection(info.name, video) else null
+                    }.getOrNull()
                 }
-                ?.name
         } catch (_: Exception) {
             null
         }

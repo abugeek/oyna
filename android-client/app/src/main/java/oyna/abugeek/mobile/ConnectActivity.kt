@@ -437,6 +437,12 @@ class ConnectActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.Default) {
             StreamClient.prepareRuntime()
             if (StreamQuality.load(context).automaticQuality) PolicyCapabilities.prepareDecoders()
+            // A class literal alone leaves ART verification until activity
+            // launch. Initialize only local code, once, without creating
+            // an Activity, a codec, an audio track or a network connection.
+            for (type in listOf(MainActivity::class.java, VideoDecoder::class.java, AudioPlayer::class.java)) {
+                Class.forName(type.name, true, type.classLoader)
+            }
         }
     }
 

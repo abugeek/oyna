@@ -37,6 +37,7 @@ STAGES = {
     "activity": ("oyna_activity", ("launch", "content", "resume", "layout"), ""),
     "codec-open": ("oyna_codec_open", ("surface", "configure"),
                    r" adopted=(true|false) primed=(true|false)"),
+    "codec-ready": ("oyna_codec_ready", ("dispatch", "acquire", "ready"), ""),
     "decoder": ("oyna_decoder", ("create", "surface_wait", "arrival_to_feed"), ""),
     "dial": ("oyna_dial", ("dispatch", "tcp", "tls", "proof", "adopt"),
              r"(?: redial=(?:true|false))? path=(device|pinned|upgrade)"),
@@ -72,7 +73,8 @@ def collect_stage(lines, stage):
             groups[f"early={early} standby={standby}"].append(values)
             continue
         group = {"capture": "fallback", "keyframe": "paused", "prepare": "standby", "dial": "path"}.get(stage)
-        key = f"{group}={match.groups()[-1]}" if group else ("android" if stage in ("decoder", "activity") else "macos")
+        android = stage in ("decoder", "activity", "codec-ready")
+        key = f"{group}={match.groups()[-1]}" if group else ("android" if android else "macos")
         groups[key].append(values)
     return groups, rejected
 
@@ -219,6 +221,9 @@ def main():
                               activity.split(" layout")[0], opening], "activity") == ({"android": [[12, 80, 0, 32]]}, 3)
         decode = "oyna_decoder create_us=30 surface_wait_us=0 arrival_to_feed_us=3"
         assert collect_stage([decode, decode + " extra"], "decoder") == ({"android": [[30, 0, 3]]}, 1)
+        ready = "oyna_codec_ready dispatch_us=120 acquire_us=45 ready_us=184000"
+        assert collect_stage([ready, ready.replace("45", "-1"), ready + " extra",
+                              ready.split(" ready_us")[0], opening], "codec-ready") == ({"android": [[120, 45, 184000]]}, 3)
         dial = "oyna_dial dispatch_us=1 tcp_us=223 tls_us=71 proof_us=19 adopt_us=3 path=pinned"
         groups, rejected = collect_stage([
             "log: " + dial, dial.replace("path=pinned", "redial=true path=upgrade"),

@@ -433,7 +433,7 @@ class MainActivity : ComponentActivity() {
         surfaceView = if (intent.getBooleanExtra("textureView", false)) {
             AspectTextureView(this)
         } else {
-            AspectSurfaceView(this).apply {
+            AspectSurfaceView(this) { client?.videoSize?.value }.apply {
                 // Fit the first layout to the previous successful picture.
                 // The negotiated size still wins, including after rotation.
                 openingDecoder?.previousSize?.let { (width, height) -> prepareLayout(width, height) }
@@ -1135,6 +1135,13 @@ class MainActivity : ComponentActivity() {
             vsyncAligner = aligner
             videoDecoder.vsync = aligner
         }
+        decoder = videoDecoder
+        videoDecoder.start(
+            { surface.filterNotNull().first() },
+            stream.videoSize,
+            stream.framesChannel,
+            openingDecoder.also { openingDecoder = null },
+        )
         // Coarse pre-wait before the track is created, so the first packet is
         // not written a whole jitter-buffer early. AudioPlayer then paces each
         // packet against the queue actually inside AudioTrack, so this value
@@ -1144,14 +1151,10 @@ class MainActivity : ComponentActivity() {
             quality.maxJitterMs <= 180 -> 35
             else -> 60
         }
-        val on24Ghz = is24GhzWifi()
-        if (on24Ghz) {
-            Log.i("Oyna", "2.4 GHz Wi-Fi association; using ${if (udp) "UDP" else "TCP"} media")
-        }
         val player = AudioPlayer(
             clock,
             writeLeadMs = audioLeadMs,
-            lowJitterLink = !on24Ghz,
+            lowJitterLink = { !is24GhzWifi() },
         ).also { it.start() }
         client = stream
         // The pad layer owns the shared mapping: it reads InputDevice, hands
@@ -1204,7 +1207,6 @@ class MainActivity : ComponentActivity() {
             startPads()
         }
         startModeClock()
-        decoder = videoDecoder
         audioPlayer = player
         clipboardFetchPending = false
         sessionJob = lifecycleScope.launch {
@@ -1229,25 +1231,12 @@ class MainActivity : ComponentActivity() {
             }
             launch {
                 stream.videoSize.filterNotNull().collect { size ->
-                    // Allocate MediaCodec as soon as the authenticated ACK
-                    // supplies the format, in parallel with the first layout.
-                    videoDecoder.start(
-                        { surface.filterNotNull().first() },
-                        size.width,
-                        size.height,
-                        size.fps,
-                        size.codec,
-                        stream.framesChannel,
-                        openingDecoder.also { openingDecoder = null },
-                    )
                     // A slow negotiation can put the opening timeout right
                     // on top of the first draw. Extend once, only for video.
                     if (lastVideoSize == null && !controlsMounted && surfaceView is SurfaceView) {
                         deferControls()
                     }
                     lastVideoSize = size
-                    stats.configure(size.transport, size.fps)
-                    clock.setFrameRate(size.fps)
                     streamWidth = size.width
                     streamHeight = size.height
                     inputWidth = size.pointWidth
@@ -3726,7 +3715,10 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Dynamic-aspect SurfaceView that fits inside videoContainer (Fill/Zoom transform is applied via hardware scale/translation). */
-    private class AspectSurfaceView(context: Context) : SurfaceView(context) {
+    private class AspectSurfaceView(
+        context: Context,
+        private var openingSize: (() -> StreamClient.VideoSize?)?,
+    ) : SurfaceView(context) {
         private var aspectWidth = 16
         private var aspectHeight = 9
 
@@ -3739,6 +3731,7 @@ class MainActivity : ComponentActivity() {
             // Only use a bounded size that already produced a picture on
             // this phone. Never allocate a fixed surface from a new ACK.
             if (!canSizeOpeningSurface(width, height)) return
+            openingSize = null
             aspectWidth = width
             aspectHeight = height
             holder.setFixedSize(width, height)
@@ -3746,6 +3739,7 @@ class MainActivity : ComponentActivity() {
 
         fun setVideoAspect(width: Int, height: Int) {
             if (width <= 0 || height <= 0) return
+            openingSize = null
             if (aspectWidth == width && aspectHeight == height) return
             aspectWidth = width
             aspectHeight = height
@@ -3754,6 +3748,16 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            // An ACK can arrive during traversal, before the UI collector
+            // runs. Fit the first surface without a second resize. Never
+            // use incoming dimensions as a fixed buffer allocation.
+            openingSize?.invoke()?.let { size ->
+                if (size.width > 0 && size.height > 0) {
+                    aspectWidth = size.width
+                    aspectHeight = size.height
+                }
+            }
+            openingSize = null
             var width = MeasureSpec.getSize(widthMeasureSpec)
             var height = MeasureSpec.getSize(heightMeasureSpec)
             val aw = aspectWidth.toLong()

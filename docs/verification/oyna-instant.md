@@ -84,11 +84,15 @@ adb shell am instrument -w \
   oyna.abugeek.android.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-Android loads the viewer and transport libraries on a worker when a nearby paired device appears or the confirmation for a pinned link opens. Automatic quality checks decoder limits there too. No decoder is allocated for discovery or a dialog. The viewer creates its remote text editor only when the person opens the keyboard.
+Android loads the viewer and transport libraries on a worker when a nearby paired device appears or the confirmation for a pinned link opens. Automatic quality checks decoder limits there too. The worker initializes the viewer activity, decoder and audio player classes so ART can verify their code before the tap. Discovery and dialogs never allocate a decoder. The viewer creates its remote text editor only when the person opens the keyboard.
 
 On Android a paired card tap or a confirmed pinned link can start TCP and TLS while the viewer activity opens. The tap still starts the timer. The viewer must claim the single-use launch ticket within 1.5 seconds with the same endpoint, identity and pairing mode. The confirmed dial can prove the token on a verified TLS channel. Only the claiming viewer can exchange identities or send HELLO. Scanned links, one-off access and file selection keep their existing flow. A failed device handshake still requires device TLS.
 
-After a confirmed launch claims its ticket, Android can allocate one unconfigured MediaCodec while negotiation proceeds. On a cold open, the viewer looks up a hardware decoder for the requested H.264 or HEVC size. The host can scale or crop the picture. The decoder worker checks the codec and the component's support for the actual dimensions from the ACK before taking ownership. A previous successful decode at the same endpoint still requires an exact size match and is the only source of a first-layout size hint. No headers or surface size are assumed from the cold request.
+After a confirmed launch claims its ticket, Android can allocate one unconfigured MediaCodec while negotiation proceeds. On a cold open, the viewer looks up a hardware decoder for the requested H.264 or HEVC size. The host can scale or crop the picture. The decoder worker checks the codec and uses the selected component's capabilities to validate the actual dimensions from the ACK before taking ownership. A previous successful decode at the same endpoint still requires an exact size match and is the only source of a fixed buffer size hint. No headers or surface size are assumed from the cold request.
+
+After resume the decoder observes negotiated settings independently of the UI. If the settings arrive first, it can take the component and wait for the actual surface while Android finishes layout. If the surface arrives first, the decoder can use it immediately after validating the format. A changed format cancels the previous input worker. Stopping the session cancels the observer and any pending handoff or surface wait. Only the first format can take the early component.
+
+The first SurfaceView measurement can use the negotiated aspect ratio while the UI observer is still queued. The dimensions only affect how the view fits its container. The display timing thread registers its own callback, and the audio writer queries Wi-Fi when opening its first track. The decoder starts the render callback thread during MediaCodec configuration.
 
 The handoff expires after 1.5 seconds. On mismatch, cancellation or expiry the component is released, including one that finishes allocating late. A failed handoff takes the ordinary allocation path. AV1, TextureView and unconfirmed launches skip this early allocation.
 
@@ -179,6 +183,49 @@ Only a fresh ticket matching the endpoint, device runtime and credential can sta
 On iOS the engine starts on the Connect action and can bind the local UDP port during TLS setup. The listener's bounded datagram queue holds packets that beat the TCP ACK. The engine starts reading those packets after the ACK selects UDP and installs a decoder. If the view is still laying out, only the latest decoded frame waits for the layer. Retries use the existing limit and generation check. Only a Metal presentation timestamp completes the trace.
 
 For a separate ordering check, an isolated Rust test host delayed TCP ACK writes by 320 ms. All six iPhone UDP attempts presented. The host logged the first keyframe before releasing the ACK in every case. The median interval from accepted ACK to video was 67.9 ms. The delay itself exceeds the entire budget, so keep this test out of normal timing batches.
+
+#### Cold Android decoder and SurfaceView on the HONOR X8
+
+The Android 13 phone ran a debug viewer on 2.4 GHz Wi-Fi. USB carried instrumentation commands. Every trial started a fresh Android process, opened a temporary pinned TLS link from the home screen, tapped Connect and waited for the first MediaCodec SurfaceView presentation. The test also checked the disconnect control. The release Mac host sent encrypted H.264 over UDP at 30 fps with view-only access, no audio and no refresh switching. The reference used `a520d4f9` with the same `oyna_codec_ready` measurement added. These are confirmed link timings. Trusted device cards use a separate handshake.
+
+Two separate Perfetto recordings with the Dalvik category captured two complete viewer launches each. Before class preparation, ART verified MainActivity on the main thread for 24.1 and 23.7 ms. With preparation, verification ran off the main thread for MainActivity, VideoDecoder and AudioPlayer. The trace processor dropped four and ten negative timestamps respectively. The comparisons below ran without tracing.
+
+The live desktop was 1114 × 720. Each of four blocks launched a new host and ran 11 fresh Android processes in sequence. The build order was updated, reference, reference, updated. All 44 taps presented. The first taps on the four unused hosts took 883.6, 469.9, 598.5 and 2502.9 ms respectively. The next ten taps in each block form the comparison below. Each build reused a standby host encoder 19 times. The median runnable process counts on the Mac were 90.5, 79, 95 and 89 across the blocks, taking the median of the per-process medians sampled every two seconds. Background work varied considerably.
+
+| Live desktop, 20 cold Android opens per build | Reference median / p95 (ms) | Updated median / p95 (ms) |
+| --- | ---: | ---: |
+| Tap to viewer onCreate | 57.8 / 63.8 | 38.7 / 42.7 |
+| Tap to SurfaceView | 150.3 / 158.3 | 124.9 / 129.0 |
+| Accepted settings to decoder dispatch | 7.2 / 38.1 | 0.6 / 2.2 |
+| MediaCodec configuration and start | 48.2 / 68.1 | 51.0 / 63.7 |
+| Later of surface and settings to decoder ready | 60.6 / 83.3 | 55.0 / 64.3 |
+| Tap to decoder ready | 219.4 / 250.3 | 190.1 / 369.0 |
+| Mac capture to keyframe | 123.6 / 1711.8 | 220.4 / 1327.8 |
+| Tap to first video | 242.1 / 1822.2 | 390.6 / 1638.2 |
+| Video to decoded output | 47.1 / 82.4 | 48.0 / 71.5 |
+| Output to presentation | 45.4 / 101.1 | 44.8 / 57.5 |
+| Tap to presentation | 334.6 / 1953.9 | 479.6 / 1766.1 |
+| Maximum tap to presentation (ms) | 8403.8 | 2651.7 |
+| Below 300 ms | 0/20 | 5/20 |
+
+The updated surface arrived earlier in both blocks. Median configuration time rose 2.8 ms. The decoder was ready before video arrived on 15 reference and 17 updated opens. Eleven of the 15 updated misses were already late at video arrival. The remaining four crossed the threshold after decode. The slowest reference tap included a 1681.4 ms TCP retry interval, a 3133.0 ms VideoToolbox callback and 3120.2 ms from decode to presentation. The host and phone measure different clocks. Neither build passed the live p95 budget.
+
+The same Mac replayed a two-second synthetic 1280 × 720 clip over Wi-Fi to exercise the phone with earlier video. Every tap received video before decoder setup finished. The four blocks used the same build order with ten taps per block. The phone's system manager force-stopped instrumentation twice before a tap or connection. The first interruption ended a preliminary run after two presentations (295.9 and 312.2 ms). During the repeated comparison the last reference process was relaunched against a fresh replay host. All 40 taps presented the first released picture.
+
+| Replay, 20 cold Android opens per build | Reference median / p95 (ms) | Updated median / p95 (ms) |
+| --- | ---: | ---: |
+| Tap to SurfaceView | 153.0 / 178.1 | 128.4 / 143.2 |
+| MediaCodec configuration and start | 41.2 / 49.1 | 45.5 / 60.1 |
+| Tap to first video | 116.9 / 145.7 | 99.5 / 136.7 |
+| Tap to decoder ready | 199.0 / 236.5 | 184.8 / 222.2 |
+| Tap to decoded output | 262.8 / 300.6 | 242.0 / 276.4 |
+| Tap to presentation | 301.2 / 350.3 | 282.1 / 314.6 |
+| Maximum tap to presentation (ms) | 368.3 | 345.5 |
+| Below 300 ms | 6/20 | 16/20 |
+
+Earlier launch and layout left more time for configuration. The configuration interval itself was longer on the update. Both replay builds missed the p95 budget. The replay has different frame content, geometry, arrival timing and host load from the live desktop.
+
+The updated viewer then repeated the live desktop test with lower Mac runnable counts (block medians of 21.5 and 29.5). A system force-stop before launch interrupted the first block after 18 presentations. The second block added four presentations. The two unused-host taps took 631.0 and 5495.4 ms. Among the other 20 taps, SurfaceView took 124.1 ms at the median and 130.2 ms at p95. Decoder readiness took 185.5 and 251.9 ms. Presentation took 439.0 and 5272.5 ms, with one tap below 300 ms. Thirteen taps were already late at video arrival. On the slowest tap (7598.9 ms), decoder setup finished at 185.6 ms. The Mac measured 0.9 ms to submit the frame and 7280.1 ms from capture to the VideoToolbox callback. The time spent submitting is part of that callback interval.
 
 #### Pinned login and Mac display lookup under load on the HONOR X8
 
@@ -517,6 +564,7 @@ python3 scripts/measure-startup.py --stage callback --expected-attempts 20 host.
 python3 scripts/measure-startup.py --stage keyframe --expected-attempts 20 host.log
 python3 scripts/measure-startup.py --stage activity --expected-attempts 20 android.log
 python3 scripts/measure-startup.py --stage codec-open --expected-attempts 20 android.log
+python3 scripts/measure-startup.py --stage codec-ready --expected-attempts 20 android.log
 python3 scripts/measure-startup.py --stage decoder --expected-attempts 20 android.log
 ```
 
@@ -528,6 +576,7 @@ python3 scripts/measure-startup.py --stage decoder --expected-attempts 20 androi
 * `capture_to_keyframe_ms` ends at the first encoded keyframe. `paused=true` describes a preconnect. The encoder interval overlaps host startup.
 * Android logs `oyna_activity` at first input when it has an ordered SurfaceView timeline. The four consecutive intervals end at entry to viewer `onCreate`, return from `setContentView`, completion of session setup in `onResume`, and the first `surfaceCreated` callback. Their sum approximates `surface_ms` to rounding precision. These intervals overlap the dial and negotiation.
 * Android logs `oyna_codec_open` once the first input is accepted. `surface_ms` runs from the tap or activity start to the first SurfaceView creation. It is zero for a texture. `configure_ms` totals the configuration and start calls up to first input, including any fallback. `adopted=true` records a component taken from the early allocation. `primed=true` means the current keyframe matched the parameter sets used to configure before arrival.
+* For SurfaceView opens, `oyna_codec_ready` measures dispatch from accepted settings to decoder work, acquisition from the later of settings and surface creation until the worker has both the component and the surface, and readiness from the original tap to the end of successful decoder setup. These intervals overlap. Compare `ready_ms` to video arrival on the same tap. A decoder waiting for in-band headers can be ready before the first video arrives. The presentation endpoint stays unchanged.
 * In `oyna_decoder`, `create_ms` measures the remaining wait for a component from decoder start after negotiation, including worker dispatch. Early allocation can overlap negotiation. Check `adopted=true` on cold opens as well as repeats. A short `create_ms` includes any remaining handoff and size validation time. `surface_wait_ms` is only the additional wait after allocation. `arrival_to_feed_ms` runs from the first accepted keyframe's arrival through input submission. Only the viewer's `oyna_startup` trace measures presentation.
 
 #### Tracing a SurfaceView open with Perfetto

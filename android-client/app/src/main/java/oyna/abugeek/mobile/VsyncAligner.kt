@@ -1,6 +1,5 @@
 package oyna.abugeek.mobile
 
-import android.os.Handler
 import android.os.HandlerThread
 import android.view.Choreographer
 
@@ -23,11 +22,6 @@ import android.view.Choreographer
  * target is more than [HYSTERESIS_PERCENT] of a refresh away from it.
  */
 class VsyncAligner(refreshRateHz: Float) {
-    private val thread = HandlerThread(
-        "oyna-vsync",
-        android.os.Process.THREAD_PRIORITY_DISPLAY,
-    ).also { it.start() }
-
     @Volatile
     private var vsyncNs = 0L
 
@@ -56,9 +50,12 @@ class VsyncAligner(refreshRateHz: Float) {
         }
     }
 
-    init {
-        Handler(thread.looper).post { Choreographer.getInstance().postFrameCallback(callback) }
-    }
+    // Accessing thread.looper in the constructor blocks the first layout.
+    private val thread = object : HandlerThread("oyna-vsync", android.os.Process.THREAD_PRIORITY_DISPLAY) {
+        override fun onLooperPrepared() {
+            if (running) Choreographer.getInstance().postFrameCallback(callback)
+        }
+    }.also { it.start() }
 
     /** Leave a refresh for the first picture, then use the next slot
      * instead of waiting out the full Desk jitter target. */

@@ -11,6 +11,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -57,6 +59,7 @@ class VideoDecoder(
     private val source: String? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var formats: Job? = null
     private var job: Job? = null
 
     @Volatile
@@ -145,17 +148,43 @@ class VideoDecoder(
     /** Snaps release times to vsync when the output is a SurfaceView. */
     var vsync: VsyncAligner? = null
 
+    // Layout and the ACK can finish in either order. Observe the validated
+    // format off Main so a traversal cannot delay configuration by a vsync.
+    @Synchronized
     internal fun start(
+        awaitSurface: suspend () -> Surface,
+        sizes: StateFlow<StreamClient.VideoSize?>,
+        frames: ReceiveChannel<StreamClient.Frame>,
+        opening: OpeningDecoder<MediaCodec>? = null,
+    ) {
+        stop()
+        formats = scope.launch {
+            var initial = opening
+            sizes.filterNotNull().collect { size ->
+                synchronized(this@VideoDecoder) {
+                    // Serialize with stop, including a pause between emission
+                    // and dispatch. Only the first format owns the handoff.
+                    if (!isActive) return@collect
+                    telemetry?.configure(size.transport, size.fps)
+                    clock.setFrameRate(size.fps)
+                    startInput(awaitSurface, size.width, size.height, size.fps, size.codec, frames, initial)
+                    initial = null
+                }
+            }
+        }.also { observer -> observer.invokeOnCompletion { opening?.cancel() } }
+    }
+
+    private fun startInput(
         awaitSurface: suspend () -> Surface,
         width: Int,
         height: Int,
         fps: Int,
         codec: VideoCodec,
         frames: ReceiveChannel<StreamClient.Frame>,
-        opening: OpeningDecoder<MediaCodec>? = null,
+        opening: OpeningDecoder<MediaCodec>?,
     ) {
-        stop()
         val requestedNs = System.nanoTime()
+        if (job != null) stopInput()
         // A new session is a new warm-up: the decoder may be a different one,
         // and the phone may be warmer than it was.
         warmUpStartNs = 0L
@@ -199,12 +228,14 @@ class VideoDecoder(
                 val surfaceNs = System.nanoTime()
                 var firstInput = startup?.pending == true
                 var configureNs = 0L
+                var readyNs = 0L
                 fun configureHeaders(headers: Headers?): MediaCodec? {
                     val candidate = prepared
                     prepared = null
                     val before = System.nanoTime()
                     val configured = configure(surface, width, height, fps, codec, headers, candidate, this)
-                    configureNs += System.nanoTime() - before
+                    readyNs = System.nanoTime()
+                    configureNs += readyNs - before
                     return configured
                 }
                 // A cold SurfaceView can configure while capture is starting.
@@ -277,6 +308,7 @@ class VideoDecoder(
                             firstInput = false
                             val feedNs = System.nanoTime()
                             startup?.activityTimings()?.let { Log.i(TAG, it) }
+                            startup?.codecTimings(requestedNs, surfaceNs, readyNs)?.let { Log.i(TAG, it) }
                             Log.i(TAG, "oyna_codec_open surface_us=${startup?.surfaceUs() ?: 0} " +
                                 "configure_us=${configureNs / 1000} adopted=$adopted primed=$primed")
                             Log.i(TAG, "oyna_decoder create_us=${(createdNs - requestedNs) / 1000} " +
@@ -302,7 +334,14 @@ class VideoDecoder(
         }
     }
 
+    @Synchronized
     fun stop() {
+        formats?.cancel()
+        formats = null
+        stopInput()
+    }
+
+    private fun stopInput() {
         job?.cancel()
         job = null
         inFlight.set(0)
@@ -385,6 +424,13 @@ class VideoDecoder(
             val decoder = prepared ?: createDecoder(videoCodec, width, height)
             candidate = decoder
             applyVendorLowLatency(decoder.name, format)
+            // Let the render looper start while the vendor configures its buffers.
+            if (reportRenders) {
+                listener = HandlerThread(
+                    "oyna-render",
+                    android.os.Process.THREAD_PRIORITY_DISPLAY,
+                ).also { it.start() }
+            }
             try {
                 decoder.configure(format, surface, null, 0)
             } catch (error: RuntimeException) {
@@ -392,12 +438,7 @@ class VideoDecoder(
                 format.setInteger(MediaFormat.KEY_OPERATING_RATE, fps)
                 decoder.configure(format, surface, null, 0)
             }
-            if (reportRenders) {
-                val thread = HandlerThread(
-                    "oyna-render",
-                    android.os.Process.THREAD_PRIORITY_DISPLAY,
-                ).also { it.start() }
-                listener = thread
+            if (listener != null) {
                 var firstRender = true
                 decoder.setOnFrameRenderedListener(
                     { source, ptsUs, nanoTime ->
@@ -415,7 +456,7 @@ class VideoDecoder(
                             }
                         }
                     },
-                    Handler(thread.looper),
+                    Handler(listener.looper),
                 )
             }
             decoder.start()
@@ -702,6 +743,12 @@ class VideoDecoder(
             val hint = lastHeaders?.first?.takeIf { it.source == source }
             val codec = hint?.codec ?: request.codec
             if (codec != VideoCodec.H264 && codec != VideoCodec.HEVC) return null
+            // Keep the capabilities used to select this exact component.
+            // The ACK size check then needs no second codec lookup. Lazy
+            // selection runs on the allocation worker, never on the UI.
+            val selected by lazy {
+                DecoderCapabilities.select(codec, request.width, request.height, hardwareOnly = true)
+            }
             return OpeningDecoder(
                 scope, codec, hint?.let { it.width to it.height },
                 create = {
@@ -711,8 +758,7 @@ class VideoDecoder(
                         } else {
                             // The host can crop or scale the requested size. Open only
                             // a hardware component and leave it unconfigured until ACK.
-                            DecoderCapabilities.decoderName(codec, request.width, request.height, hardwareOnly = true)
-                                ?.let { MediaCodec.createByCodecName(it) }
+                            selected?.let { MediaCodec.createByCodecName(it.name) }
                         }
                     } catch (error: Exception) {
                         Log.w(TAG, "early decoder unavailable", error)
@@ -720,11 +766,8 @@ class VideoDecoder(
                     }
                 },
                 release = { decoder -> runCatching { decoder.release() } },
-                supportsSize = { decoder, width, height ->
-                    runCatching {
-                        decoder.codecInfo.getCapabilitiesForType(codec.mime).videoCapabilities
-                            ?.isSizeSupported(width, height) == true
-                    }.getOrDefault(false)
+                supportsSize = { _, width, height ->
+                    runCatching { selected?.video?.isSizeSupported(width, height) == true }.getOrDefault(false)
                 },
             )
         }

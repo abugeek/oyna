@@ -36,6 +36,15 @@ class FirstFrameTrace(tapNs: Long, createdNs: Long, linkTapNs: Long = 0L) {
 
     @Synchronized fun surfaceUs(): Long = if (surface == 0L) 0 else (surface - action.second) / 1000L
 
+    /** Separate dispatch after the ACK from time waiting on the two prerequisites. */
+    @Synchronized fun codecTimings(requested: Long, acquired: Long, ready: Long): String? {
+        if (stream == 0L || surface == 0L || requested < stream ||
+            acquired < maxOf(surface, requested) || ready < acquired
+        ) return null
+        return "oyna_codec_ready dispatch_us=${(requested - stream) / 1000} " +
+            "acquire_us=${(acquired - maxOf(surface, stream)) / 1000} ready_us=${(ready - action.second) / 1000}"
+    }
+
     @Synchronized fun opening(now: Long) { if (open == 0L) open = now }
     @Synchronized fun negotiated(now: Long) { if (stream == 0L) stream = now }
     @Synchronized fun received(now: Long) { if (video == 0L) video = now }

@@ -7,7 +7,9 @@ import android.view.Surface
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -17,6 +19,36 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class FirstPictureTest {
+    @Test
+    fun changedFormatAndStopCancelPendingSurfaceWaits() {
+        val frames = Channel<StreamClient.Frame>(1)
+        val initial = StreamClient.VideoSize(1280, 720, 30, VideoCodec.H264, "test")
+        val sizes = MutableStateFlow<StreamClient.VideoSize?>(initial)
+        val first = CountDownLatch(1)
+        val second = CountDownLatch(2)
+        val cancelled = CountDownLatch(2)
+        val decoder = VideoDecoder(PlaybackClock())
+        try {
+            decoder.start({
+                try {
+                    second.countDown()
+                    first.countDown()
+                    awaitCancellation()
+                } finally {
+                    cancelled.countDown()
+                }
+            }, sizes, frames)
+            assertTrue(first.await(3, TimeUnit.SECONDS))
+            sizes.value = initial.copy(fps = 60)
+            assertTrue(second.await(3, TimeUnit.SECONDS))
+            decoder.stop()
+            assertTrue(cancelled.await(3, TimeUnit.SECONDS))
+        } finally {
+            decoder.stop()
+            frames.close()
+        }
+    }
+
     @Test
     fun coldHardwareCanAcceptASmallerNegotiatedPicture() = runBlocking {
         assumeTrue(DecoderCapabilities.hardwareSupports(VideoCodec.H264, 1280, 720))
@@ -88,10 +120,14 @@ class FirstPictureTest {
             }
             try {
                 val window = CompletableDeferred<Surface>()
-                decoder.start({ window.await() }, 1280, 720, 30, codec, frames)
+                val sizes = MutableStateFlow<StreamClient.VideoSize?>(null)
+                val size = StreamClient.VideoSize(1280, 720, 30, codec, "test")
+                if (it % 2 == 0) sizes.value = size
+                decoder.start({ window.await() }, sizes, frames)
                 // Exercise both orders, including a lone IDR queued before
                 // layout that has no following frame to wake the decoder.
                 if (it != 0) window.complete(surface)
+                if (it % 2 != 0) sizes.value = size
                 Thread.sleep(if (it == 1) 200 else 50)
                 val frame = StreamClient.Frame(data, 1_000L, true, offset = offset)
                 trace.received(frame.arrivedNs)

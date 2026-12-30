@@ -4,6 +4,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FirstFrameTraceTest {
+    @Test fun codecSetupCanRaceLayoutWithoutChangingThePresentationClock() {
+        val trace = FirstFrameTrace(0, 2_000_000, linkTapNs = 1_000_000)
+        trace.negotiated(3_000_000)
+        assertNull(trace.codecTimings(4_000_000, 8_000_000, 9_000_000))
+        trace.surfaceReady(7_000_000)
+        assertEquals("oyna_codec_ready dispatch_us=1000 acquire_us=1000 ready_us=8000",
+            trace.codecTimings(4_000_000, 8_000_000, 9_000_000))
+        assertNull(trace.codecTimings(2_000_000, 8_000_000, 9_000_000))
+        assertNull(trace.codecTimings(4_000_000, 6_000_000, 9_000_000))
+        assertNull(trace.codecTimings(4_000_000, 8_000_000, 7_000_000))
+        assertTrue(trace.pending)
+        assertNull(trace.presented(10_000_000, false))
+    }
+
+    @Test fun codecAcquisitionStartsAfterTheLaterPrerequisite() {
+        val trace = FirstFrameTrace(1_000_000, 2_000_000)
+        trace.surfaceReady(3_000_000)
+        assertNull(trace.codecTimings(6_000_000, 7_000_000, 9_000_000))
+        trace.negotiated(6_000_000)
+        assertEquals("oyna_codec_ready dispatch_us=0 acquire_us=1000 ready_us=8000",
+            trace.codecTimings(6_000_000, 7_000_000, 9_000_000))
+    }
+
     @Test fun activityDurationsUseTheFirstEventsOnTheTapClock() {
         val trace = FirstFrameTrace(1_000_000, 3_000_000)
         trace.contentReady(6_000_000)

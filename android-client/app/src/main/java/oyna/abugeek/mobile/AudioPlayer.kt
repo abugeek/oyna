@@ -34,8 +34,12 @@ class AudioPlayer(
     /** How far ahead of the playout target to write into AudioTrack. */
     private val writeLeadMs: Int = 90,
     /** True on 5/6 GHz Wi-Fi, Ethernet, or USB links where tight 8 ms AAudio prefill is safe. */
-    private val lowJitterLink: Boolean = false,
+    lowJitterLink: () -> Boolean = { false },
 ) {
+    // Reading Wi-Fi state crosses Binder. Only the audio writer needs it,
+    // and a video-only session never opens a track.
+    private val lowJitterLink by lazy(LazyThreadSafetyMode.NONE, lowJitterLink)
+
     private val packets = Channel<StreamClient.AudioPacket>(
         // 96 x 20 ms absorbs a Wi-Fi burst without making the playout queue
         // unbounded. The host heartbeat and sample-count PTS keep this queue
