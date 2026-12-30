@@ -825,7 +825,7 @@ class ConnectActivity : ComponentActivity() {
 
     private fun Intent.prepareDial(host: String, port: Int, code: String? = null) {
         val identity = DeviceCore.opened() ?: return
-        putExtra(ViewerDial.EXTRA_TICKET, ViewerDial.pending.begin(host, port, identity, code))
+        putExtra(ViewerDial.EXTRA_TICKET, ViewerDial.pending.begin(host, port, identity, code, acquireViewerWifi()))
     }
 
     /** [purpose] is a yes/no extra of [MainActivity]: "oneOff" to help someone once, "sendFiles" to pick files first. */

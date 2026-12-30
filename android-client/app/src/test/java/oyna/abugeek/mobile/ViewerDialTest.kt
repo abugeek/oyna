@@ -1,5 +1,9 @@
 package oyna.abugeek.mobile
 
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.DataInputStream
+import java.io.IOException
 import java.net.ServerSocket
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -98,5 +102,39 @@ class ViewerDialTest {
         assertFalse(hint.matches(host, port, ByteArray(32), 1L))
         assertTrue(hint.matches(host, port, fingerprint, 59_999_999_999L))
         assertFalse(hint.matches(host, port, fingerprint, 60_000_000_000L))
+    }
+
+    @Test fun confirmedPinConsumesOnlyTheAuthenticationReply() {
+        val token = ByteArray(32) { it.toByte() }
+        val output = ByteArrayOutputStream()
+        val input = DataInputStream("OPA1\u0001Z".byteInputStream())
+        authenticatePinned(output, input, token)
+        assertArrayEquals("OPA1".toByteArray() + token, output.toByteArray())
+        assertEquals('Z'.code, input.read())
+    }
+
+    @Test fun onlyTheClaimingActivityOwnsTheRadioAfterHandoff() {
+        val pending = PendingViewerDial(scope)
+        var releases = 0
+        val ticket = pending.begin(host, port, null, null, Closeable { releases++ })
+        val dial = requireNotNull(pending.claim(ticket, host, port, null, null))
+        val wifi = requireNotNull(dial.takeWifi())
+        assertNull(dial.takeWifi())
+        dial.discard()
+        assertEquals(0, releases)
+        wifi.close()
+        assertEquals(1, releases)
+
+        val mismatch = pending.begin(host, port, null, null, Closeable { releases++ })
+        assertNull(pending.claim(mismatch, host, port + 1, null, null))
+        assertEquals(2, releases)
+    }
+
+    @Test fun refusedTruncatedAndWrongRepliesNeverCompleteLogin() {
+        for (reply in listOf("OPA1\u0000", "OPA1", "OPA2\u0001")) {
+            assertThrows(IOException::class.java) {
+                authenticatePinned(ByteArrayOutputStream(), DataInputStream(reply.byteInputStream()), ByteArray(32))
+            }
+        }
     }
 }

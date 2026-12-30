@@ -232,8 +232,12 @@ final class AudioPlayback {
 
     func stop() {
         generation += 1
-        player.stop()
-        engine.stop()
+        // prepare() acquires a lease before it can start either node.
+        // Connect also resets the clock on a completely idle audio graph.
+        if lease != nil {
+            player.stop()
+            engine.stop()
+        }
         marks.removeAll(keepingCapacity: true)
         nextFrame = 0
         queue.reset()

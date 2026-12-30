@@ -20,7 +20,9 @@ actor UDPTransport {
     let drops = DatagramDropCounter()
 
     init() throws {
-        listener = try NWListener(using: .udp, on: .any)
+        let parameters = NWParameters.udp
+        parameters.serviceClass = .interactiveVideo
+        listener = try NWListener(using: parameters, on: .any)
         let stream = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(ReceiveQueue.datagramCapacity))
         datagrams = stream.stream
         continuation = stream.continuation
@@ -37,7 +39,7 @@ actor UDPTransport {
         listener.newConnectionHandler = { [weak self] connection in
             Task { await self?.accept(connection, continuation: continuation) }
         }
-        listener.start(queue: DispatchQueue(label: "oyna.abugeek.udp.listener"))
+        listener.start(queue: DispatchQueue(label: "oyna.abugeek.udp.listener", qos: .userInitiated))
         for try await port in ready { return port }
         throw CancellationError()
     }
@@ -45,7 +47,7 @@ actor UDPTransport {
     private func accept(_ connection: NWConnection, continuation: AsyncStream<Data>.Continuation) {
         guard connections.count < 8 else { connection.cancel(); return }
         connections.append(connection)
-        connection.start(queue: DispatchQueue(label: "oyna.abugeek.udp.receive"))
+        connection.start(queue: DispatchQueue(label: "oyna.abugeek.udp.receive", qos: .userInitiated))
         Self.receive(connection, continuation: continuation, drops: drops)
     }
 

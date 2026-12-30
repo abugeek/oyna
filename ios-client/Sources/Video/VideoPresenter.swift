@@ -32,7 +32,18 @@ final class VideoPresenter {
     /// The host PTS of the frame currently on screen, for the metrics overlay.
     private let shownPtsUs = SharedPts()
     private(set) var videoSize: CGSize = .zero
-    var onVideoSizeChanged: ((CGSize) -> Void)?
+    private weak var view: VideoLayerView?
+    private var awaitingLayout: DecodedFrame?
+
+    func attach(_ view: VideoLayerView) {
+        self.view = view
+        view.onReady = { [weak self, weak view] in
+            guard let self, let view, self.view === view, let frame = self.awaitingLayout else { return }
+            self.awaitingLayout = nil
+            self.submit(frame)
+        }
+        view.setVideoSize(videoSize)
+    }
 
     init() {
         layer.framebufferOnly = true
@@ -49,7 +60,6 @@ final class VideoPresenter {
             drawing = LatestFrameQueue { frame, retry in
                 let handler: (@Sendable (CFTimeInterval) -> Void)? = frame.startup.map { trace in
                     { @Sendable time in
-                        if time <= 0, trace.pending { retry?() }
                         if let line = trace.finish(.metal, at: time) { DebugLog.write(line) }
                     }
                 }
@@ -61,6 +71,15 @@ final class VideoPresenter {
                 #if targetEnvironment(simulator)
                 // The simulator SDK has no drawable presentation callback.
                 if let line = frame.startup?.finish(.simulator, at: CACurrentMediaTime()) { DebugLog.write(line) }
+                #else
+                // A discarded drawable may never call its handler. Retry only
+                // while waiting for actual presentation. LatestFrameQueue
+                // drops this request on replacement, reset or retry exhaustion.
+                if let trace = frame.startup, let retry, trace.pending {
+                    DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(50)) {
+                        if trace.pending { retry() }
+                    }
+                }
                 #endif
                 snapshot.update(frame.image.buffer)
                 let isFirst = shown.value.withLock { value in
@@ -95,13 +114,24 @@ final class VideoPresenter {
 
     /// Shows one decoded frame, or a newer one if the display is still busy.
     func display(_ frame: DecodedFrame) throws {
-        guard let drawing else { throw ClientError.message("No Metal device for video.") }
+        guard drawing != nil else { throw ClientError.message("No Metal device for video.") }
         let frameSize = CGSize(
             width: CVPixelBufferGetWidth(frame.image.buffer),
             height: CVPixelBufferGetHeight(frame.image.buffer)
         )
+        // A fast IDR can arrive before SwiftUI has installed the layer.
+        // Retain just the newest decoded image until the view can draw it.
+        awaitingLayout = nil
         prepareSize(frameSize)
-        drawing.submit(frame, retries: frame.startup?.pending == true ? 3 : 0)
+        guard view?.readyForVideo == true else {
+            awaitingLayout = frame
+            return
+        }
+        submit(frame)
+    }
+
+    private func submit(_ frame: DecodedFrame) {
+        drawing?.submit(frame, retries: frame.startup?.pending == true ? 3 : 0)
     }
 
     /// Layout can proceed as soon as the host acknowledges the stream.
@@ -109,7 +139,7 @@ final class VideoPresenter {
     func prepareSize(_ size: CGSize) {
         guard size.width > 0, size.height > 0, size != videoSize else { return }
         videoSize = size
-        onVideoSizeChanged?(size)
+        view?.setVideoSize(size)
     }
 
     /// Host PTS of the frame on screen.
@@ -122,6 +152,7 @@ final class VideoPresenter {
     }
 
     func reset() {
+        awaitingLayout = nil
         drawing?.clear()
         snapshot.update(nil)
         shownPtsUs.value.withLock { $0 = nil }

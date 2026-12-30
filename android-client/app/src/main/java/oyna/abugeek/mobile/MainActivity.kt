@@ -218,7 +218,7 @@ class MainActivity : ComponentActivity() {
     private var udp = true
     private var quality = StreamQuality()
     private var pairingCode: String? = null
-    private var wifiLock: WifiManager.WifiLock? = null
+    private var wifiLock: java.io.Closeable? = null
     private var telemetry: StreamTelemetry? = null
     /** How the link feels, graded in Rust so every app agrees. One per session. */
     private var linkHealth = LinkHealthHandle()
@@ -235,6 +235,7 @@ class MainActivity : ComponentActivity() {
     private var vsyncAligner: VsyncAligner? = null
     private var latencyProbe: LatencyProbe? = null
     private var client: StreamClient? = null
+    private var openingClient: Pair<StreamClient, StreamTelemetry>? = null
     private var pads: ControllerInput? = null
     private val modePolicy = ModePolicyHandle()
     private var mode by mutableStateOf(SessionModeFfi.DESK)
@@ -344,8 +345,6 @@ class MainActivity : ComponentActivity() {
         DeviceCore.skipUnlockForRig =
             (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
                 intent.getBooleanExtra("skipUnlock", false)
-        enableEdgeToEdge()
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         host = intent.getStringExtra("host")?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_HOST
         port = intent.getIntExtra("port", DEFAULT_PORT).takeIf { it in 1..65535 } ?: DEFAULT_PORT
         deviceName = intent.getStringExtra("name")?.trim()?.takeIf { it.isNotEmpty() } ?: host
@@ -361,9 +360,6 @@ class MainActivity : ComponentActivity() {
         // in-place. The receiver's loss watchdog still falls back to TCP when
         // UDP is blocked or collapses. `--ez udp false` forces TCP.
         udp = intent.getBooleanExtra("udp", !emulator)
-        if (is24GhzWifi()) {
-            Log.i("Oyna", "2.4 GHz Wi-Fi association; using ${if (udp) "UDP" else "TCP"} media")
-        }
         // H.264 is the default on Android: many phone HEVC decoders cannot
         // sustain 1080p60 and fall behind the live stream. HEVC remains
         // available in Stream quality or with --ez h264 false for devices
@@ -380,6 +376,12 @@ class MainActivity : ComponentActivity() {
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
         audioRoute = AudioOutputRoute.load(this)
+        if (savedInstanceState == null) claimConfirmedLaunch()
+        enableEdgeToEdge()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (is24GhzWifi()) {
+            Log.i("Oyna", "2.4 GHz Wi-Fi association; using ${if (udp) "UDP" else "TCP"} media")
+        }
         scaleMode = DisplayScaleMode.load(this)
         if (!intent.getBooleanExtra("oneOff", false)) {
             val touch = TouchMode.load(this)
@@ -943,59 +945,44 @@ class MainActivity : ComponentActivity() {
         wifi.connectionInfo.frequency in 2_400..2_500
     }.getOrDefault(false)
 
-    @Suppress("DEPRECATION")
-    private fun acquireWifiLock() {
-        if (wifiLock != null) {
-            return
-        }
-        runCatching {
-            val wifi = applicationContext.getSystemService(WifiManager::class.java)
-            // LOW_LATENCY disables 802.11 power save and background roaming
-            // scans while the activity is foreground with the screen on. On a
-            // 2.4 GHz link a dozing radio lets the AP buffer downlink frames
-            // until the next beacon, which shows up as periodic ~100-300 ms
-            // delivery stalls. HIGH_PERF alone does not disable power save on
-            // every vendor stack (Honor 9X / Android 13 keeps it enabled).
-            wifiLock = wifi.createWifiLock(
-                WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
-                "oyna:stream",
-            ).apply {
-                setReferenceCounted(false)
-                acquire()
-            }
-            Log.i("Oyna", "low-latency Wi-Fi lock acquired")
-        }.onFailure {
-            Log.w("Oyna", "could not acquire Wi-Fi lock", it)
-        }
-    }
-
     private fun releaseWifiLock() {
-        wifiLock?.let {
-            runCatching { if (it.isHeld) it.release() }
-            wifiLock = null
-        }
+        wifiLock?.close()
+        wifiLock = null
     }
 
     private fun revealSession() {
         opening = false
     }
 
-    private fun startSession() {
-        if (!resumedForVideo || sessionStarted) {
-            return
-        }
-        sessionStarted = true
-        pointerKnown = false
-        pendingMousePress = false
-        pendingMouseButtons = 0
-        gamepadButtons = 0
-        acquireWifiLock()
+    // This activity is exported. Only a live, single-use ticket for the exact
+    // endpoint, core and credential may advance negotiation before onResume.
+    private fun claimConfirmedLaunch() {
+        val ticket = intent.getStringExtra(ViewerDial.EXTRA_TICKET) ?: return
+        intent.removeExtra(ViewerDial.EXTRA_TICKET)
+        if (intent.getBooleanExtra("oneOff", false) || intent.getBooleanExtra("sendFiles", false)) return
+        val core = DeviceCore.opened() ?: return
+        val dial = ViewerDial.pending.claim(ticket, host, port, core, pairingCode) ?: return
         val stats = StreamTelemetry()
-        telemetry = stats
-        linkHealth = LinkHealthHandle()
-        linkGrade = LinkGradeFfi.GOOD
+        val stream = createStream(stats, core)
+        wifiLock = dial.takeWifi()
+        val opening = stream to stats
+        openingClient = opening
+        stream.negotiate(dial)
+        // Android can create a viewer without ever resuming it. Release
+        // only this unconsumed launch, even if another session has started.
+        lifecycleScope.launch {
+            delay(ViewerDial.LAUNCH_LIFETIME_MS)
+            if (openingClient === opening) {
+                openingClient = null
+                releaseWifiLock()
+                stream.stop()
+            }
+        }
+    }
+
+    private fun createStream(stats: StreamTelemetry, core: uniffi.oyna_core_ffi.Core?): StreamClient {
         applyPolicyInitialMode()
-        val stream = StreamClient(
+        return StreamClient(
             host = host,
             port = port,
             udp = udp,
@@ -1008,12 +995,31 @@ class MainActivity : ComponentActivity() {
             requestedHeight = quality.height,
             requestedBitrateKbps = quality.bitrateKbps,
             requestedQualityPercent = quality.qualityPercent,
-            deviceCore = runCatching { DeviceCore.get(this) }.getOrNull(),
+            deviceCore = core,
             oneOff = intent.getBooleanExtra("oneOff", false),
             visitorName = DeviceCore.deviceName(this),
             initialAudioRoute = audioRoute,
             startup = startup,
         )
+    }
+
+    private fun startSession() {
+        if (!resumedForVideo || sessionStarted) {
+            return
+        }
+        sessionStarted = true
+        pointerKnown = false
+        pendingMousePress = false
+        pendingMouseButtons = 0
+        gamepadButtons = 0
+        if (wifiLock == null) wifiLock = acquireViewerWifi()
+        val prepared = openingClient
+        openingClient = null
+        val stats = prepared?.second ?: StreamTelemetry()
+        telemetry = stats
+        linkHealth = LinkHealthHandle()
+        linkGrade = LinkGradeFfi.GOOD
+        val stream = prepared?.first ?: createStream(stats, runCatching { DeviceCore.get(this) }.getOrNull())
         val initialJitterMs = when {
             quality.maxJitterMs <= 80 -> 20L
             quality.maxJitterMs <= 180 -> 35L
@@ -1107,9 +1113,7 @@ class MainActivity : ComponentActivity() {
         syncStartPending = true
         stream.setClipboardSync(ClipboardSyncSetting.isOn(this))
         getSystemService(ClipboardManager::class.java)?.addPrimaryClipChangedListener(clipboardListener)
-        val ticket = intent.getStringExtra(ViewerDial.EXTRA_TICKET)
-        intent.removeExtra(ViewerDial.EXTRA_TICKET)
-        stream.start(ticket)
+        stream.start()
         // Socket setup now overlaps controller enumeration and layout.
         // The video channel and state flows retain data until collectors start.
         padLayer.start(this)
@@ -1553,6 +1557,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopSession() {
+        openingClient?.first?.stop()
+        openingClient = null
         if (ink != null) toggleDrawing()
         sessionStarted = false
         vsyncAligner?.stop()

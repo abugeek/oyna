@@ -70,7 +70,7 @@ actor StreamEngine {
         self.settings = settings
         self.reconnecting = reconnecting
         self.oneOff = oneOff
-        transport = try HostTransport(settings: settings, legacyCode: legacyCode, oneOff: oneOff)
+        transport = try HostTransport(settings: settings, legacyCode: legacyCode, oneOff: oneOff, streaming: true)
         quality = QualityController(bitrate: settings.bitrate)
         audioEnabled = settings.audioOutput.playsOnClient
         speakerMuteHost = settings.audioOutput.mutesHost
@@ -123,9 +123,15 @@ actor StreamEngine {
         self.startup?.mark(.open)
         DebugLog.write("engine run start")
         do {
+            // Bind the local receive port while opening the TLS channel. No
+            // peer is contacted over UDP and no media is consumed until the
+            // authenticated session has negotiated its keys and transport.
+            let opened = ContinuousClock.now
+            let listener = settings.udp ? try UDPTransport() : nil
+            self.udp = listener
+            async let boundPort = listener?.open()
             try await transport.open(reconnecting: reconnecting)
-            DebugLog.write("engine transport open")
-            var udpPort: UInt16 = 0
+            let authenticated = ContinuousClock.now
             let sessionID = UInt32.random(in: 1...UInt32.max)
             udpSessionID = sessionID
             if let token = await transport.legacyToken() {
@@ -138,10 +144,10 @@ actor StreamEngine {
             // provide the exporter key. Refuse an unauthenticated transport
             // rather than send a plaintext hello or unsealed UDP (SEC1).
             guard mediaToken != nil else { throw ClientError.insecureHost }
-            if settings.udp {
-                let udp = try UDPTransport()
-                self.udp = udp
-                udpPort = try await udp.open()
+            let udpPort = try await boundPort ?? 0
+            try Task.checkCancellation()
+            guard !closed else { throw CancellationError() }
+            if udpPort != 0 {
                 receiver = try OYN2Receiver(
                     sessionID: sessionID,
                     token: mediaToken,
@@ -155,7 +161,13 @@ actor StreamEngine {
                 // The receiver above is keyed with the session nonce, so the
                 // host has to seal with it too.
                 flags: udpPort != 0 && mediaNonce != nil ? OYN1Packet.helloSessionKeys : 0)])
-            DebugLog.write("hello sent \(settings.width)x\(settings.height)@\(settings.fps)")
+            if self.startup != nil {
+                func elapsedUS(_ end: ContinuousClock.Instant) -> Int64 {
+                    let elapsed = (end - opened).components
+                    return elapsed.seconds * 1_000_000 + elapsed.attoseconds / 1_000_000_000_000
+                }
+                DebugLog.write("oyna_negotiation platform=ios auth_us=\(elapsedUS(authenticated)) hello_us=\(elapsedUS(.now))")
+            }
             let connectedAt = ProcessInfo.processInfo.systemUptime
             lastPacket = connectedAt
             lastVideo = connectedAt
@@ -187,14 +199,10 @@ actor StreamEngine {
                         }
                     } catch { continuation.finish(throwing: error) }
                 }
-                if let udp {
-                    group.addTask {
-                        for await data in udp.datagrams {
-                            if Task.isCancelled { return }
-                            inbox.pushUDP(data)
-                        }
-                    }
-                }
+                // The IDR can beat the TCP ACK. Keep those datagrams in the
+                // listener's bounded AsyncStream until handle() has validated
+                // the ACK and installed the negotiated decoder.
+                var pendingUDP = udp
                 let interval: Duration = udpPort == 0 ? .milliseconds(250) : .milliseconds(5)
                 group.addTask {
                     do {
@@ -220,6 +228,15 @@ actor StreamEngine {
                                 }
                                 for (packet, arrivedAt) in batch.tcp {
                                     try await handle(packet, arrivedAt: arrivedAt, callbacks: callbacks)
+                                }
+                                if let listener = pendingUDP, streamDescription?.transport == 1 {
+                                    pendingUDP = nil
+                                    group.addTask {
+                                        for await data in listener.datagrams {
+                                            if Task.isCancelled { return }
+                                            inbox.pushUDP(data)
+                                        }
+                                    }
                                 }
                             }
                             if !batch.udp.isEmpty, streamDescription?.transport == 1 {

@@ -9,6 +9,12 @@ import UIKit
 final class VideoLayerView: UIView {
     private let metalLayer: CAMetalLayer
     private var videoSize: CGSize = .zero
+    var onReady: (() -> Void)?
+
+    var readyForVideo: Bool {
+        window != nil && metalLayer.superlayer === layer && !bounds.isEmpty &&
+            !metalLayer.bounds.isEmpty
+    }
 
     init(metalLayer: CAMetalLayer) {
         self.metalLayer = metalLayer
@@ -20,6 +26,11 @@ final class VideoLayerView: UIView {
 
     required init?(coder: NSCoder) { fatalError("Use init(metalLayer:).") }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { setNeedsLayout() }
+    }
+
     func setVideoSize(_ size: CGSize) {
         guard size != videoSize else { return }
         videoSize = size
@@ -29,6 +40,9 @@ final class VideoLayerView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // SwiftUI can attach the same layer to a replacement view before
+        // finishing layout of the old one.
+        guard metalLayer.superlayer === layer else { return }
         let targetFrame: CGRect
         if videoSize.width > 0, videoSize.height > 0, bounds.width > 0, bounds.height > 0 {
             targetFrame = AVMakeRect(aspectRatio: videoSize, insideRect: bounds)
@@ -47,5 +61,6 @@ final class VideoLayerView: UIView {
             height: max(1, (targetFrame.height * effectiveScale).rounded())
         )
         CATransaction.commit()
+        if readyForVideo { onReady?() }
     }
 }

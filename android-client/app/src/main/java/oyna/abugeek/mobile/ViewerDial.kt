@@ -1,9 +1,17 @@
 package oyna.abugeek.mobile
 
+import android.content.Context
+import android.net.wifi.WifiManager
+import android.util.Log
+import java.io.Closeable
+import java.io.DataInputStream
+import java.io.IOException
+import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -11,6 +19,32 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.oyna_core_ffi.Core
+import uniffi.oyna_core_ffi.TlsSession
+
+/** Keep the radio awake from a confirmed tap through the stream. An
+ * unclaimed launch releases its lock on the same deadline as its socket. */
+@Suppress("DEPRECATION")
+internal fun Context.acquireViewerWifi(): Closeable? = runCatching {
+    val manager = applicationContext.getSystemService(WifiManager::class.java)
+    val lock = manager.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "oyna:stream")
+    lock.setReferenceCounted(false)
+    lock.acquire()
+    Closeable { runCatching { if (lock.isHeld) lock.release() } }
+}.onFailure { Log.w("Oyna", "could not acquire Wi-Fi lock", it) }.getOrNull()
+
+/** Only a verified pinned channel may carry this exchange. Consume exactly
+ * the five authentication bytes and leave subsequent protocol data alone. */
+internal fun authenticatePinned(stream: OutputStream, input: DataInputStream, token: ByteArray) {
+    require(token.size == 32)
+    val magic = "OPA1".toByteArray(Charsets.US_ASCII)
+    stream.write(magic + token)
+    stream.flush()
+    val reply = ByteArray(5)
+    input.readFully(reply)
+    if (!reply.contentEquals(magic + 1.toByte())) throw IOException("paired authentication rejected")
+}
+
+internal class DialHandshake(val session: TlsSession, val pinnedAccepted: Boolean = false)
 
 /** One confirmed launch. Never issue HELLO or change the trust store before adoption. */
 internal class ViewerDial(
@@ -19,7 +53,11 @@ internal class ViewerDial(
     private val port: Int,
     private val core: Core?,
     private val code: String?,
+    wifi: Closeable? = null,
 ) {
+    private val launchWifi = AtomicReference(wifi)
+    fun takeWifi(): Closeable? = launchWifi.getAndSet(null)
+
     val ticket = UUID.randomUUID().toString()
     val socket = Socket()
     val openedNs = System.nanoTime()
@@ -29,8 +67,19 @@ internal class ViewerDial(
         connected.await()
         when {
             core == null -> null
-            code == null -> CoreTls.connect(core, socket, pairing = false)
-            else -> CoreTls.connectLegacy(core, socket, code)
+            code == null -> DialHandshake(CoreTls.connect(core, socket, pairing = false))
+            else -> {
+                val session = CoreTls.connectLegacy(core, socket, code)
+                // A confirmed repeat link can finish the non-mutating OPA1
+                // exchange during activity creation. Only the owner can start
+                // a stream or attempt an identity upgrade.
+                val key = PairingKey.parse(code)
+                val direct = key != null && pinnedLogin.matches(host, port, key.fingerprint)
+                if (direct) {
+                    authenticatePinned(TlsOutput(socket, session), DataInputStream(TlsInput(socket, session)), key.token)
+                }
+                DialHandshake(session, pinnedAccepted = direct)
+            }
         }
     }
 
@@ -41,10 +90,13 @@ internal class ViewerDial(
         connected.cancel()
         handshake.cancel()
         runCatching { socket.close() }
+        takeWifi()?.close()
     }
 
     companion object {
+        const val LAUNCH_LIFETIME_MS = 1_500L
         const val EXTRA_TICKET = "oyna.viewerDial"
+        val pinnedLogin = PinnedLoginHint()
         val pending = PendingViewerDial(CoroutineScope(SupervisorJob() + Dispatchers.IO))
 
         fun connect(socket: Socket, host: String, port: Int) {
@@ -56,11 +108,19 @@ internal class ViewerDial(
 }
 
 /** The viewer activity is exported. An endpoint alone must never claim another launch. */
-internal class PendingViewerDial(private val scope: CoroutineScope, private val lifetimeMs: Long = 1_500) {
+internal class PendingViewerDial(
+    private val scope: CoroutineScope,
+    private val lifetimeMs: Long = ViewerDial.LAUNCH_LIFETIME_MS,
+) {
     private var pending: ViewerDial? = null
 
-    fun begin(host: String, port: Int, core: Core?, code: String?): String {
-        val dial = ViewerDial(scope, host, port, core, code)
+    fun begin(host: String, port: Int, core: Core?, code: String?, wifi: Closeable? = null): String {
+        val dial = try {
+            ViewerDial(scope, host, port, core, code, wifi)
+        } catch (error: Exception) {
+            wifi?.close()
+            throw error
+        }
         val previous = synchronized(this) { pending.also { pending = dial } }
         scope.launch {
             previous?.discard()

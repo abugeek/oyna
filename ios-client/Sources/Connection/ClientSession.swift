@@ -265,7 +265,9 @@ final class ClientSession {
         audioFailure = nil
         errorMessage = nil
         let id = generation
-        connectionTask = Task {
+        // Start the first attempt in the Connect action, before SwiftUI
+        // schedules the next layout. Network work runs on the engine actor.
+        connectionTask = Task.immediate(priority: .userInitiated) {
             var attempt = settings
             var retries = 0
             var usedFallback = false
@@ -1192,10 +1194,12 @@ final class ClientSession {
         connectionTask?.cancel()
         connectionTask = nil
         engine = nil
-        Task { @concurrent in await oldEngine?.close() }
-        Task { @concurrent in
-            do { try await Task.sleep(for: .milliseconds(250)); await oldEngine?.close() }
-            catch { return }
+        if let oldEngine {
+            Task { @concurrent in await oldEngine.close() }
+            Task { @concurrent in
+                do { try await Task.sleep(for: .milliseconds(250)); await oldEngine.close() }
+                catch { return }
+            }
         }
         isConnected = false
         isConnecting = false

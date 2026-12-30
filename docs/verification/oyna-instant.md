@@ -131,6 +131,42 @@ The Rust Mac host prepares and immediately releases a small H.264 session once i
 
 The Swift Mac host emits `oyna_host_startup` for a live stream. Its local clock starts after authentication. The total ends at the successful HELLO acknowledgement and includes display lookup, encoder creation, capture setup and other preparation. The capture interval ends when the first fresh complete image or successful capture start permits the acknowledgement. Never subtract timestamps from different devices.
 
+### Mobile negotiation and first video
+
+Use one fresh log per platform, action and transport. Keep both `oyna_negotiation` and `oyna_startup` lines. For an iPhone diagnostic run, extract only the latest batch between the startup rig markers. The file accumulates previous runs. The first command measures negotiation work. The second checks the actual presentation budget. Use `--origin link` for the Android confirmation button or `--origin card` for a paired device card.
+
+```sh
+python3 scripts/measure-startup.py --negotiation --expected-attempts 20 viewer.log
+python3 scripts/measure-startup.py --origin connect --expected-attempts 20 --budget-ms 300 viewer.log
+```
+
+The negotiation timer starts when the viewer opens its connection. Android reports how far into the dial the viewer begins using it (`claim_ms`). Both platforms report when the stream can use authenticated TLS (`auth_ready_ms`). These milestones overlap. The next column measures the time from usable authentication through sending HELLO. Android also reports the time from that send through reading the ACK. A dash means the platform does not emit the milestone. An attempt can finish negotiation and fail to present. Keep missing presentations in the attempt count.
+
+On Android a confirmed repeat link can finish pinned OPA1 authentication during activity creation. Only a fresh launch ticket matching the endpoint, device runtime and credential can start negotiation before resume. The existing low-latency Wi-Fi lock starts at confirmation and follows that ticket to the stream. An abandoned launch releases it on expiry. The stream waits for resume before processing the ACK and delivering media. One-off visits and file picking keep the regular lifecycle. The first stream request always follows authentication.
+
+On iOS the engine starts on the Connect action and can bind the local UDP port during TLS setup. The listener's bounded datagram queue holds packets that beat the TCP ACK. The engine starts reading those packets after the ACK selects UDP and installs a decoder. If the view is still laying out, only the latest decoded frame waits for the layer. Retries use the existing limit and generation check. Only a Metal presentation timestamp completes the trace.
+
+For a separate ordering check, an isolated Rust test host delayed TCP ACK writes by 320 ms. All six iPhone UDP attempts presented. The host logged the first keyframe before releasing the ACK in every case. The median interval from accepted ACK to video was 67.9 ms. The delay itself exceeds the entire budget, so keep this test out of normal timing batches.
+
+#### Physical phone measurements
+
+Both debug clients used Wi-Fi and a temporary pinned link to a release Rust host on a Mac, with view-only H.264 at 1114 × 720, 30 fps and no audio. Android starts at link confirmation and ends at the surface render callback. iOS starts at Connect and ends at Metal presentation. Each row includes all attempts on the final build for that transport. These runs do not cover paired device cards, the Windows host or desktop viewers.
+
+| Client and media | Under 300 ms | Median total (ms) | p95 total (ms) | Median negotiation (ms) | Median wait for video (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| HONOR Android UDP | 0/20 | 368.1 | 450.3 | 81.3 | 157.9 |
+| HONOR Android TCP | 0/20 | 398.5 | 551.7 | 94.2 | 171.1 |
+| iPhone 15 Pro Max UDP | 22/40 | 271.2 | 492.0 | 72.2 | 159.3 |
+| iPhone 15 Pro Max TCP | 14/20 | 271.1 | 340.8 | 57.1 | 159.3 |
+
+All 100 opens presented, but every p95 exceeded the budget. Android UDP spent a further 42.9 ms decoding and 60.1 ms awaiting presentation at the median. The host's median capture-to-keyframe interval in that run was 133.2 ms, including 29.1 ms encoding. Host intervals overlap client waits. Do not add the two clocks or sum stage medians to estimate the total.
+
+The initial complete TCP batches had median/p95 totals of 387.9/450.5 ms on Android and 272.2/367.6 ms on iOS. Android TCP negotiation improved from 115.4 to 94.2 ms at the median, but total latency regressed. During those runs the host's p95 capture-to-keyframe interval rose from 145.9 to 221.6 ms. The iPhone's p95 setup interval fell from 43.5 to 2.8 ms.
+
+The immediately preceding Android build took the Wi-Fi lock at resume. Moving it to confirmation cost about 4 ms before dialing. UDP median negotiation fell from 124.4 to 81.3 ms and median total from 417.1 to 368.1 ms. TCP median total fell from 415.4 to 398.5 ms. These were sequential runs with variable host load. One iOS UDP batch overlapped a Gradle build on the host (9/20 under budget, median 323.9 ms). The isolated repeat reached 13/20 with a median of 260.4 ms.
+
+Two earlier iOS baseline runs stopped after 0/1 and 4/5 presentations. An intermediate Android run lost USB after two presentations in three attempts. Keep those separate from complete batches. Android logcat also omitted one final UDP negotiation diagnostic. All 20 presentation records still contained the full stage timings.
+
 ### First video delivery and warm opens
 
 The Rust host reports `capture_to_keyframe_us`, `encode_us` and encoded bytes on `oyna_host_startup`. The second interval runs from the frame's capture timestamp to encoded output, including any queueing. It is part of the capture interval. The separate `oyna_first_tcp_video` line measures the first keyframe packet write and flush on the host. Its byte count includes framing. Only the viewer can measure arrival, decoding and presentation.

@@ -12,6 +12,7 @@ import OynaStreamCore
 actor HostTransport {
     private static let pinnedLogin = PinnedLoginHint()
     private let settings: ConnectionSettings
+    private let streaming: Bool
     private var connection: NWConnection
     private var sequence: UInt32 = 0
     private var timedOut = false
@@ -23,20 +24,25 @@ actor HostTransport {
     private var pinnedLegacyToken: Data?
     private var prefetchedRaw = Data()
 
-    init(settings: ConnectionSettings, legacyCode: String? = nil, oneOff: Bool = false) throws {
+    init(settings: ConnectionSettings, legacyCode: String? = nil, oneOff: Bool = false,
+         streaming: Bool = false) throws {
         guard settings.isValid, NWEndpoint.Port(rawValue: UInt16(settings.port)) != nil else {
             throw ClientError.message("Enter a host and a port from 1 to 65535.")
         }
         self.settings = settings
+        self.streaming = streaming
         self.paired = settings.paired
         self.legacyCode = legacyCode
         self.oneOff = oneOff
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
-        self.connection = Self.makeConnection(settings: settings, parameters: NWParameters(tls: nil, tcp: tcp))
+        self.connection = Self.makeConnection(settings: settings, parameters: NWParameters(tls: nil, tcp: tcp),
+                                              streaming: streaming)
     }
 
-    private static func makeConnection(settings: ConnectionSettings, parameters: NWParameters) -> NWConnection {
+    private static func makeConnection(settings: ConnectionSettings, parameters: NWParameters,
+                                       streaming: Bool) -> NWConnection {
+        if streaming { parameters.serviceClass = .interactiveVideo }
         let port = NWEndpoint.Port(rawValue: UInt16(settings.port))!
         if let name = settings.serviceName {
             return NWConnection(
@@ -150,7 +156,8 @@ actor HostTransport {
 
     private func openPinnedLegacyOPA1(credential: Data) async throws {
         connection.cancel()
-        connection = Self.makeConnection(settings: settings, parameters: TLSParameters.paired(key: credential))
+        connection = Self.makeConnection(settings: settings, parameters: TLSParameters.paired(key: credential),
+                                         streaming: streaming)
         timedOut = false
         try await waitReady()
         let token = Data(credential.suffix(32))
@@ -262,7 +269,7 @@ actor HostTransport {
             default: break
             }
         }
-        connection.start(queue: DispatchQueue(label: "oyna.abugeek.ios.tcp"))
+        connection.start(queue: DispatchQueue(label: "oyna.abugeek.ios.tcp", qos: streaming ? .userInitiated : .default))
         for try await _ in states {
             return
         }

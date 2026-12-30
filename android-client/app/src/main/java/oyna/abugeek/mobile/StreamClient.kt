@@ -2,6 +2,7 @@ package oyna.abugeek.mobile
 
 import android.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -560,22 +561,36 @@ class StreamClient(
     @Volatile
     private var trustJob: Job? = null
 
-    fun start(launchTicket: String? = null) {
+    // A confirmed launch may send HELLO while Android builds the view.
+    // No stream callbacks, trust sync, input or media until onResume.
+    private val resumed = CompletableDeferred<Unit>()
+
+    internal fun negotiate(dial: ViewerDial) {
+        check(!oneOff && dial.matches(host, port, deviceCore, pairingCode))
+        check(job == null)
+        begin(dial)
+    }
+
+    fun start() {
+        resumed.complete(Unit)
+        if (job == null) begin(null)
+    }
+
+    private fun begin(dial: ViewerDial?) {
         Log.i(TAG, "start $host:$port")
-        if (job?.isActive == true) {
-            return
-        }
         val startNs = System.nanoTime()
         _failure.value = null
         job = scope.launch {
             val writer = launch { writerLoop() }
             try {
-                connectionLoop(launchTicket, startNs)
+                connectionLoop(dial, startNs)
             } finally {
                 writer.cancel()
                 closeSocket()
             }
         }
+        // A stop can cancel the launch before its first coroutine poll.
+        if (dial != null) job?.invokeOnCompletion { dial.discard() }
     }
 
     fun stop() {
@@ -1016,15 +1031,16 @@ class StreamClient(
         }
     }
 
-    private suspend fun connectionLoop(launchTicket: String?, startNs: Long) {
-        var ticket = launchTicket
+    private suspend fun connectionLoop(launch: ViewerDial?, startNs: Long) {
+        var pending = launch
         while (currentCoroutineContext().isActive) {
             // The radio is gone (ENETUNREACH while Wi-Fi reassociates): retrying
             // sooner costs nothing and rejoins the moment the route returns.
             var unreachable = false
             try {
-                val first = ticket
-                ticket = null
+                val first = pending
+                pending = null
+                if (first == null) resumed.await()
                 connectOnce(first, startNs)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1130,7 +1146,7 @@ class StreamClient(
         }
     }
 
-    private suspend fun connectOnce(ticket: String?, startNs: Long) {
+    private suspend fun connectOnce(dial: ViewerDial?, startNs: Long) {
         if (pairingInvalid) {
             throw IOException("invalid pairing code")
         }
@@ -1141,10 +1157,9 @@ class StreamClient(
             // plaintext protocol is the only thing left, so refuse (SEC1).
             throw HostTooOldException()
         }
-        val dial = if (ticket != null && !oneOff) {
-            ViewerDial.pending.claim(ticket, host, port, deviceCore, pairingCode)
-        } else null
-        startup?.opening(dial?.openedNs ?: startNs)
+        val openedNs = dial?.openedNs ?: startNs
+        startup?.opening(openedNs)
+        val claimedNs = System.nanoTime()
         suspend fun openRaw(warm: ViewerDial?): Socket {
             val raw = warm?.socket ?: Socket()
             socket = raw
@@ -1179,14 +1194,15 @@ class StreamClient(
                 val raw = openRaw(dial)
                 upgraded = try {
                     val code = pairingCode ?: ""
-                    val session = dial?.handshake?.await() ?: CoreTls.connectLegacy(core, raw, code)
-                    if (pinnedLogin.matches(host, port, pairing.fingerprint)) {
-                        // Already pinned by startLegacySession. Send OPA1 on
-                        // this connection instead of opening a second one.
-                        authenticatePairing(TlsOutput(raw, session), DataInputStream(TlsInput(raw, session)))
-                        session
-                    } else {
-                        CoreTls.upgradeLegacy(session, core, raw, code, pairing.token)
+                    val ready = dial?.handshake?.await()
+                    val session = ready?.session ?: CoreTls.connectLegacy(core, raw, code)
+                    when {
+                        ready?.pinnedAccepted == true -> session
+                        ViewerDial.pinnedLogin.matches(host, port, pairing.fingerprint) -> {
+                            authenticatePinned(TlsOutput(raw, session), DataInputStream(TlsInput(raw, session)), pairing.token)
+                            session
+                        }
+                        else -> CoreTls.upgradeLegacy(session, core, raw, code, pairing.token)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -1207,8 +1223,8 @@ class StreamClient(
                 secure.startHandshake()
                 socket = secure
                 input = DataInputStream(BufferedInputStream(secure.inputStream))
-                authenticatePairing(secure.outputStream, input)
-                if (core != null) pinnedLogin.record(host, port, pairing.fingerprint)
+                authenticatePinned(secure.outputStream, input, pairing.token)
+                if (core != null) ViewerDial.pinnedLogin.record(host, port, pairing.fingerprint)
                 candidate = secure
             }
         } else {
@@ -1216,7 +1232,7 @@ class StreamClient(
             val core = deviceCore ?: throw HostTooOldException()
             val raw = openRaw(dial)
             val secure = try {
-                dial?.handshake?.await() ?: CoreTls.connect(core, raw, pairing = false)
+                dial?.handshake?.await()?.session ?: CoreTls.connect(core, raw, pairing = false)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -1261,6 +1277,7 @@ class StreamClient(
             candidate = socket ?: throw IOException("stream closed during TLS setup")
             input = DataInputStream(BufferedInputStream(TlsInput(candidate, secure)))
         }
+        val authenticatedNs = System.nanoTime()
         val activeTls = deviceTls
         tlsSession = activeTls
         synchronized(lock) {
@@ -1315,10 +1332,13 @@ class StreamClient(
             stream.flush()
         }
 
+        val helloNs = System.nanoTime()
         // Wait patiently while the host's person answers the consent prompt
         // (Windows waits 25s, macOS waits 60s, one-off waits 120s).
         candidate.soTimeout = 150_000
         val reply = readPacket(input)
+        val ackNs = System.nanoTime()
+        resumed.await()
         Log.i(TAG, "ack kind=${reply.kind} size=${reply.payload.size}")
         if (reply.kind != TYPE_ACK) {
             throw IOException("host did not acknowledge hello")
@@ -1339,6 +1359,11 @@ class StreamClient(
                 }
             }
             throw IOException("host rejected hello (status $lastAckStatus)")
+        }
+        if (startup?.pending == true) {
+            Log.i(TAG, "oyna_negotiation platform=android claim_us=${(claimedNs - openedNs) / 1000} " +
+                "auth_us=${(authenticatedNs - openedNs) / 1000} hello_us=${(helloNs - openedNs) / 1000} " +
+                "ack_us=${(ackNs - openedNs) / 1000}")
         }
         candidate.soTimeout = 15_000
         if (lastUdpTransport) {
@@ -1537,21 +1562,6 @@ class StreamClient(
         secure.soTimeout = 15_000
         secure.tcpNoDelay = true
         return secure
-    }
-
-    private fun authenticatePairing(stream: OutputStream, input: DataInputStream) {
-        val key = pairing ?: throw IOException("pairing key missing")
-        val message = ByteArray(36)
-        MAGIC_OPA1.copyInto(message, 0)
-        key.token.copyInto(message, 4)
-        stream.write(message)
-        stream.flush()
-        val reply = ByteArray(5)
-        input.readFully(reply)
-        if (!reply.copyOfRange(0, 4).contentEquals(MAGIC_OPA1) || reply[4].toInt() != 1) {
-            throw IOException("paired authentication rejected")
-        }
-        Log.i(TAG, "OPA1 pairing authenticated")
     }
 
     private fun applyAck(payload: ByteArray): Boolean {
@@ -2313,9 +2323,6 @@ class StreamClient(
         /** TLS alerts a host sends to a device it does not trust yet. */
         private val REFUSED_ALERTS = listOf("AccessDenied", "BadCertificate", "CertificateUnknown", "UnknownCA")
         private val MAGIC = byteArrayOf('O'.code.toByte(), 'Y'.code.toByte(), 'N'.code.toByte(), '1'.code.toByte())
-        private val pinnedLogin = PinnedLoginHint()
-        private val MAGIC_OPA1 =
-            byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '1'.code.toByte())
         private const val HEADER_SIZE = 16
         private const val TYPE_HELLO = 1
         private const val TYPE_ACK = 2
