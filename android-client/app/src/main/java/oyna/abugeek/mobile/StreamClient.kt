@@ -63,6 +63,17 @@ import uniffi.oyna_core_ffi.TlsSession
 import uniffi.oyna_viewer_ffi.ModeSourceFfi
 import uniffi.oyna_viewer_ffi.SessionModeFfi
 
+/** Keep the original deadline for first video, active media and NACK copies.
+ * After a quiet interval the remaining work is feedback and liveness checks. */
+internal object UdpPoll {
+    const val ACTIVE_MS = 3
+    private const val QUIET_MS = 25
+    private const val QUIET_AFTER_NS = 150_000_000L
+
+    fun timeoutMs(hasVideo: Boolean, silenceNs: Long, resendPending: Boolean): Int =
+        if (hasVideo && !resendPending && silenceNs >= QUIET_AFTER_NS) QUIET_MS else ACTIVE_MS
+}
+
 /**
  * OYN1 TCP client for the OynaStream host.
  *
@@ -1158,7 +1169,7 @@ class StreamClient(
         try {
             val datagram = DatagramSocket()
             udpSocket = datagram
-            datagram.soTimeout = 3
+            datagram.soTimeout = UdpPoll.ACTIVE_MS
             datagram.receiveBufferSize = UDP_RECEIVE_BUFFER
             runCatching { datagram.trafficClass = 0xB8 }
             val session = Random.nextInt(1, Int.MAX_VALUE)
@@ -1806,6 +1817,9 @@ class StreamClient(
         var lastKeepalive = 0L
         var lastAudioLog = System.nanoTime()
         var lastDatagramAt = System.nanoTime()
+        var timeoutMs = UdpPoll.ACTIVE_MS
+        var hasVideo = false
+        var adaptiveTimeout = true
         var firstDatagramAt = 0L
         var sawDatagram = false
         var qualityWindowStart = 0L
@@ -1859,6 +1873,7 @@ class StreamClient(
                         } else {
                             if ((readyFlags and 1) != 0) {
                                 receivedFrames = drainUdpFrames(receiver)
+                                if (receivedFrames > 0) hasVideo = true
                                 qualityFrames += receivedFrames
                             }
                             if ((readyFlags and 2) != 0) {
@@ -1867,11 +1882,8 @@ class StreamClient(
                         }
                     }
                 } catch (_: SocketTimeoutException) {
-                    // Poll/report below keeps the FEC receiver and sender alive;
-                    // drain any frames released by a reorder-grace expiry.
-                    receivedFrames = drainUdpFrames(receiver)
-                    qualityFrames += receivedFrames
-                    drainUdpAudio(receiver)
+                    // The poll below releases expired reorder entries and drains
+                    // both queues. Don't cross JNI twice on every quiet tick.
                 } catch (error: IOException) {
                     if (!currentCoroutineContext().isActive) {
                         break
@@ -1983,13 +1995,15 @@ class StreamClient(
                     closeSocket()
                     return
                 }
-                if (now - lastPoll >= 3_000_000L) {
+                if (now - lastPoll >= UdpPoll.ACTIVE_MS * 1_000_000L) {
                     if (receiver.poll()) {
                         udpKeyframeRequests++
                         lostFrames.incrementAndGet()
                         requestKeyframe()
                     }
-                    qualityFrames += drainUdpFrames(receiver)
+                    val released = drainUdpFrames(receiver)
+                    if (released > 0) hasVideo = true
+                    qualityFrames += released
                     drainUdpAudio(receiver)
                     val uplinkAddress = hostAddress
                     if (uplinkAddress != null && udpSourcePort != 0 && now - lastKeepalive >= 500_000_000L) {
@@ -2023,6 +2037,19 @@ class StreamClient(
                         }
                     }
                     lastPoll = now
+                }
+                // A datagram wakes receive() immediately regardless of SO_TIMEOUT.
+                // Restore the repair cadence before waiting for its next fragment.
+                val nextTimeout = UdpPoll.timeoutMs(hasVideo, now - lastDatagramAt, uplinkResends.isNotEmpty())
+                if (adaptiveTimeout && nextTimeout != timeoutMs) {
+                    try {
+                        socket.soTimeout = nextTimeout
+                        timeoutMs = nextTimeout
+                    } catch (error: java.net.SocketException) {
+                        if (socket.isClosed) break
+                        adaptiveTimeout = false
+                        Log.w(TAG, "could not change UDP poll interval", error)
+                    }
                 }
                 if (now - lastAudioLog >= 10_000_000_000L) {
                     logUdpAudio(receiver)

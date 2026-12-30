@@ -141,6 +141,30 @@ With the rebuilt Mac host under build and test load, the Wi-Fi route was absent 
 
 In a separate connected session the Mac showed a still panel, with audio off. After five seconds of settling, a fresh host process transferred 232,924 bytes out and 23,624 bytes in over 60 seconds, or 34.2 kbit/s combined. Process CPU averaged 0.68% of one logical core for the Mac host and 81.5% for the Android debug viewer. Samples used five-second deltas of macOS process time, Android process ticks and host network byte counters. Reject intervals with decreasing byte counters. This measures an open, visible stream. Disconnected standby, other viewers and long-run battery drain remain unverified. The phone was externally powered throughout the sample.
 
+#### Windows decoder startup and Android idle CPU
+
+These comparisons used `88f67e54` as the baseline and temporary paired identities over the LAN. The Windows PC had an RTX 5070. Each attempt launched a new Release WinUI process and used the normal device connection with HEVC over encrypted UDP. The test entry point skipped navigation and started the timer at `OpenDevice`. Each row includes 20 DXGI presentations. The decoder interval runs from encoded video arrival through the first D3D11 output texture. It includes any wait for the UI, device setup and queued input. Each timing column gives median / p95 in ms.
+
+| Source | Viewer | Video to decoded | Connect to Present return | Under 300 ms |
+| --- | --- | ---: | ---: | ---: |
+| Replayed 1280 × 720 clip | Baseline | 155.1 / 205.8 | 208.4 / 272.5 | 20/20 |
+| Same clip | Early creation | 97.2 / 147.5 | 153.4 / 216.9 | 20/20 |
+| Live 1114 × 720 Mac desktop | Baseline | 82.0 / 164.6 | 242.2 / 344.8 | 16/20 |
+| Same desktop | Early creation | 48.8 / 55.5 | 205.0 / 241.6 | 19/20 |
+
+The viewer starts composition and decoder setup on a worker when the first negotiated format arrives. The UI owns attachment, resizing and fallback to the popup surface. Closing or renegotiating discards any unclaimed presenter. Capture exclusion keeps its window-bound setup. The previous 739.9 ms baseline did not reproduce in this comparison. The slowest updated live attempt took 415.7 ms, including 302.8 ms before the first video arrived.
+
+The HONOR X8 ran an isolated Android debug build with H.264 over encrypted UDP, 30 fps, audio off and no controller. Each still-screen session used a fresh Mac host, five seconds of settling and 12 five-second samples of Android process and main-thread CPU ticks. The table reports fractions of a single logical core and combined host network traffic. The main thread is included in the process total.
+
+| Viewer | Process CPU | Main thread CPU | kbit/s |
+| --- | ---: | ---: | ---: |
+| Baseline | 79.33% | 44.00% | 4.26 |
+| Updated | 20.87% | 1.62% | 7.46 |
+
+The updated run had one extra burst of video. No bandwidth or battery saving is inferred. The Android viewer stops polling absent controllers, starts pointer repeats on stick motion, samples vsync while frames are arriving and uses a 25 ms socket timeout after 150 ms of silence. Incoming packets wake the socket immediately. Startup, active media and pending NACK copies keep the 3 ms timeout. After the still panel closed, decoded frames reached the display again. Four additional authenticated Android opens failed during Mac capture startup before this final sample and provided no usable idle data.
+
+In a separate run on the updated Android build, all 20 paired device card taps reached the first Surface render callback. The median was 249.2 ms and p95 was 366.3 ms. Only 15 of 20 taps finished under 300 ms. This test starts at the tap, while the Windows timings above start at the native connection call.
+
 ### Live first-frame checks
 
 For a paired device, start a fresh log, click the device card 20 times, and close each session after the first frame. Keep a separate count of failed opens. On Windows use the WinUI log above with a matching native presenter. For Android use the device log, for example `adb logcat -T 1 -s Oyna:I`. Filter to timing lines before sharing. Run each condition separately.

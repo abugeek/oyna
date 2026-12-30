@@ -5,6 +5,33 @@ namespace Oyna.WinUI.Tests;
 public class StartupFramesTests
 {
     [Fact]
+    public void OnlyTheUiCanTakeTheReadySurfaceOnce()
+    {
+        var creation = new TaskCompletionSource<IntPtr>();
+        var opening = new OpeningPresenter(creation.Task, _ => Assert.Fail("adopted presenter destroyed"));
+        Assert.Equal(IntPtr.Zero, opening.Take());
+        creation.SetResult(new IntPtr(42));
+        Assert.Equal(new IntPtr(42), opening.Take());
+        Assert.Equal(IntPtr.Zero, opening.Take());
+        opening.Discard();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CloseOrRenegotiateReleasesUnattachedSurface(bool closeFirst)
+    {
+        var creation = new TaskCompletionSource<IntPtr>();
+        var released = new TaskCompletionSource<IntPtr>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var opening = new OpeningPresenter(creation.Task, released.SetResult);
+        if (closeFirst) opening.Discard();
+        creation.SetResult(new IntPtr(42));
+        opening.Discard();
+        Assert.Equal(IntPtr.Zero, opening.Take());
+        Assert.Equal(new IntPtr(42), await released.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
     public void CallbackStorageCanBeReusedBeforePresenterStarts()
     {
         var data = new byte[] { 42 };

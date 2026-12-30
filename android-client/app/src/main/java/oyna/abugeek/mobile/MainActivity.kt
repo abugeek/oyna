@@ -1383,13 +1383,24 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    // Repeat a held stick as pointer motion. A neutral stick, or a session
+    // with no controller, needs no animation-rate timer.
+    private fun updateGamepadMotion() {
+        if (!gamepadPointerActive(gamepadX, gamepadY) && !gamepadScrollActive(gamepadScroll)) {
+            gamepadJob?.cancel()
+            gamepadJob = null
+            return
+        }
+        if (gamepadJob?.isActive == true) return
         gamepadJob = lifecycleScope.launch {
             while (isActive) {
                 delay(16)
-                val active = client ?: continue
+                val active = client ?: break
                 val x = gamepadX
                 val y = gamepadY
-                if (abs(x) > 0.18f || abs(y) > 0.18f) {
+                if (gamepadPointerActive(x, y)) {
                     val dx = (x * GAMEPAD_SENSITIVITY).roundToInt()
                     val dy = (y * GAMEPAD_SENSITIVITY).roundToInt()
                     if (dx != 0 || dy != 0) {
@@ -1398,7 +1409,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val scroll = gamepadScroll
-                if (abs(scroll) > 0.25f) {
+                if (gamepadScrollActive(scroll)) {
                     val now = System.currentTimeMillis()
                     if (now - lastGamepadScrollAt >= 50) {
                         lastGamepadScrollAt = now
@@ -3068,6 +3079,7 @@ class MainActivity : ComponentActivity() {
                 MotionEvent.AXIS_Z,
             ).map { event.getAxisValue(it) }
             gamepadScroll = scrollAxes.maxBy { abs(it) }
+            updateGamepadMotion()
             return true
         }
         return super.onGenericMotionEvent(event)

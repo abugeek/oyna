@@ -617,6 +617,7 @@ class VideoDecoder(
         }
         buffer.put(frame.data, frame.offset, frame.length)
         recordArrival(frame.ptsUs, frame.arrivedNs)
+        vsync?.onVideoInput()
         decoder.queueInputBuffer(index, 0, frame.length, frame.ptsUs, 0)
         inFlight.incrementAndGet()
         telemetry?.onFed(frame.ptsUs)
