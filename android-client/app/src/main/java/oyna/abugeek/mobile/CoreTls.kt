@@ -71,19 +71,17 @@ internal object CoreTls {
     private const val BUFFER = 16 * 1024
     private const val SCAN_ANSWER_TIMEOUT_MS = 120_000
 
-    fun connect(core: Core, socket: Socket, pairing: Boolean): TlsSession {
-        val session = core.startClientSession(pairing)
-        try {
-            pump(socket, session)
-        } catch (error: Exception) {
-            throw IOException("TLS handshake: ${error.message}", error)
-        }
-        return session
-    }
+    fun connect(core: Core, socket: Socket, pairing: Boolean): TlsSession =
+        finishClient(socket, core.startClientSession(pairing))
 
     /** Opens a one-off session with a host outside the trusted group. */
-    fun connectOnce(core: Core, socket: Socket): TlsSession {
-        val session = core.startOneOffSession()
+    fun connectOnce(core: Core, socket: Socket): TlsSession =
+        finishClient(socket, core.startOneOffSession())
+
+    fun connectLegacy(core: Core, socket: Socket, code: String): TlsSession =
+        finishClient(socket, core.startLegacySession(code))
+
+    fun finishClient(socket: Socket, session: TlsSession): TlsSession {
         try {
             pump(socket, session)
         } catch (error: Exception) {
@@ -92,30 +90,12 @@ internal object CoreTls {
         return session
     }
 
-    fun connectLegacy(core: Core, socket: Socket, code: String): TlsSession {
-        val session = core.startLegacySession(code)
-        pump(socket, session)
-        return session
-    }
-
-    /** Send the pairing token and upgrade only after the viewer owns the connection. */
-    fun upgradeLegacy(
-        session: TlsSession,
-        core: Core,
-        socket: Socket,
-        code: String,
-        token: ByteArray,
-    ): TlsSession {
-        val input = TlsInput(socket, session)
-        val output = TlsOutput(socket, session)
-        val magic = byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '2'.code.toByte())
-        output.write(magic + token)
-        output.flush()
-        val reply = ByteArray(5)
-        readFully(input, reply)
-        if (!reply.copyOfRange(0, 4).contentEquals(magic) || reply[4].toInt() != 1) {
-            throw IOException("the host refused the pairing token")
-        }
+    /** Only the claiming viewer may exchange identities after OPA2 acceptance. */
+    fun completeLegacyUpgrade(login: DialHandshake, core: Core, code: String): TlsSession {
+        check(login.proof == PinnedProof.UPGRADE)
+        val session = login.session
+        val input = TlsInput(login.socket, session)
+        val output = TlsOutput(login.socket, session)
         val binding = session.upgradeBinding()
         val fingerprint = core.legacyFingerprint(code)
         val hello = core.createUpgradeHello(UpgradeRole.VIEWER, fingerprint, binding)
@@ -123,15 +103,6 @@ internal object CoreTls {
         val hostHello = readFrame(input)
         core.completeUpgrade(UpgradeRole.HOST, fingerprint, binding, hostHello)
         return session
-    }
-
-    private fun readFully(input: InputStream, buffer: ByteArray) {
-        var offset = 0
-        while (offset < buffer.size) {
-            val read = input.read(buffer, offset, buffer.size - offset)
-            if (read < 0) throw EOFException("connection closed")
-            offset += read
-        }
     }
 
     fun accept(

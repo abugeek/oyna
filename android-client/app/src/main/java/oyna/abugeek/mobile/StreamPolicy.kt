@@ -33,6 +33,20 @@ data class PolicyCapabilities(
     val hevc: PolicyCodecCapability,
 ) {
     companion object {
+        // Only hardware decoder limits are process-wide. Refresh display
+        // capabilities on every launch and retry unsuccessful codec queries.
+        private val decoders = mutableMapOf<VideoCodec, PolicyCodecCapability>()
+
+        @Synchronized private fun decoder(codec: VideoCodec): PolicyCodecCapability =
+            decoders[codec] ?: DecoderCapabilities.limits(codec).toPolicy().also {
+                if (it.available) decoders[codec] = it
+            }
+
+        internal fun prepareDecoders() {
+            decoder(VideoCodec.H264)
+            decoder(VideoCodec.HEVC)
+        }
+
         fun current(context: Context): PolicyCapabilities {
             val displayHz = runCatching {
                 val manager = context.getSystemService(DisplayManager::class.java)
@@ -41,8 +55,8 @@ data class PolicyCapabilities(
                     ?.maxOfOrNull { it.refreshRate.roundToInt() }
                 maxSupported ?: display?.mode?.refreshRate?.roundToInt() ?: 60
             }.getOrDefault(60).coerceIn(30, 120)
-            val h264 = DecoderCapabilities.limits(VideoCodec.H264).toPolicy()
-            val hevc = DecoderCapabilities.limits(VideoCodec.HEVC).toPolicy()
+            val h264 = decoder(VideoCodec.H264)
+            val hevc = decoder(VideoCodec.HEVC)
             // The Android quality matrix measured H.264 as the best
             // quality-per-bit default at 1080p60; many vendor HEVC decoders
             // fall behind at the same size. Automatic mode starts on H.264.

@@ -20,7 +20,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import java.io.Closeable
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.oyna_core_ffi.Core
@@ -419,20 +421,43 @@ class ConnectActivity : ComponentActivity() {
         confirmLink(host, launch, scanned)
     }
 
+    private var linkWifi: Closeable? = null
+
+    private fun releaseLinkWifi(lock: Closeable?) {
+        if (lock != null && linkWifi === lock) {
+            linkWifi = null
+            lock.close()
+        }
+    }
+
     internal fun confirmLink(host: String, launch: Intent, scanned: String?) {
+        val code = launch.getStringExtra("pairing")?.trim()
+        val key = if (scanned == null) PairingKey.parse(code) else null
+        val port = launch.getIntExtra("port", RememberedDevices.DEFAULT_PORT)
+        // Only wake the local radio for a recently verified repeat link.
+        // Even DNS and TCP must wait until the person presses Connect.
+        releaseLinkWifi(linkWifi)
+        val radio = if (key != null && ViewerDial.pinnedLogin.matches(host, port, key.fingerprint)) {
+            acquireViewerWifi()
+        } else null
+        if (radio != null) {
+            linkWifi = radio
+            lifecycleScope.launch {
+                delay(ViewerDial.LAUNCH_LIFETIME_MS)
+                releaseLinkWifi(radio)
+            }
+        }
         OynaDialog(this)
             .setTitle(getString(R.string.link_open_title, host))
             .setMessage(if (scanned != null) R.string.link_open_pair_body else R.string.link_open_body)
             .setPositiveButton(R.string.link_open_connect) { _, _ ->
                 launch.putExtra(FirstFrameTrace.EXTRA_LINK_TAP_NS, System.nanoTime())
-                val code = launch.getStringExtra("pairing")?.trim()
-                if (scanned == null && PairingKey.parse(code) != null) {
-                    launch.prepareDial(host, launch.getIntExtra("port", RememberedDevices.DEFAULT_PORT), code)
-                }
+                if (key != null) launch.prepareDial(host, port, code)
                 scanned?.let(ScannedHere::mark)
                 startActivity(launch)
             }
             .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener { releaseLinkWifi(radio) }
             .show()
     }
 
@@ -467,12 +492,14 @@ class ConnectActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        releaseLinkWifi(linkWifi)
         visible = false
         discovery.stop()
         super.onStop()
     }
 
     override fun onDestroy() {
+        releaseLinkWifi(linkWifi)
         thisDevice.dispose()
         super.onDestroy()
     }
@@ -828,7 +855,11 @@ class ConnectActivity : ComponentActivity() {
         // A confirmed stream replaces the card immediately. Let the new
         // SurfaceView latch without competing with a window transition.
         addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
-        putExtra(ViewerDial.EXTRA_TICKET, ViewerDial.pending.begin(host, port, identity, code, acquireViewerWifi()))
+        val wifi = linkWifi.also { linkWifi = null } ?: acquireViewerWifi()
+        putExtra(ViewerDial.EXTRA_TICKET, ViewerDial.pending.begin(host, port, identity, code, wifi))
+        lifecycleScope.launch(Dispatchers.Default) {
+            if (StreamQuality.load(applicationContext).automaticQuality) PolicyCapabilities.prepareDecoders()
+        }
     }
 
     /** [purpose] is a yes/no extra of [MainActivity]: "oneOff" to help someone once, "sendFiles" to pick files first. */

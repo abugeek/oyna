@@ -84,7 +84,7 @@ adb shell am instrument -w \
   oyna.abugeek.android.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-On Android a paired card tap or a confirmed pinned link can start TCP and TLS while the viewer activity opens. The tap still starts the timer. The viewer must claim the single-use launch ticket within 1.5 seconds with the same endpoint, identity and pairing mode. The viewer alone sends the pairing token and HELLO. Scanned links, one-off access and file selection keep their existing flow. A failed device handshake still requires device TLS.
+On Android a paired card tap or a confirmed pinned link can start TCP and TLS while the viewer activity opens. The tap still starts the timer. The viewer must claim the single-use launch ticket within 1.5 seconds with the same endpoint, identity and pairing mode. The confirmed dial can prove the token on a verified TLS channel. Only the claiming viewer can exchange identities or send HELLO. Scanned links, one-off access and file selection keep their existing flow. A failed device handshake still requires device TLS.
 
 After negotiation Android can prepare MediaCodec using the last successfully decoded H.264 or HEVC headers for that endpoint, codec, geometry and frame rate. The process keeps one hint of at most 4 KiB. It checks the current keyframe's parameter sets before queuing any video. Different headers require a fresh decoder. The first picture skips backlog dropping and removes the opening cover without a transition. The timing endpoint is still the MediaCodec surface timestamp or texture update.
 
@@ -144,11 +144,46 @@ python3 scripts/measure-startup.py --origin connect --expected-attempts 20 --bud
 
 The negotiation timer starts when the viewer opens its connection. Android reports how far into the dial the viewer begins using it (`claim_ms`). Both platforms report when the stream can use authenticated TLS (`auth_ready_ms`). These milestones overlap. The next column measures the time from usable authentication through sending HELLO. Android also reports the time from that send through reading the ACK. A dash means the platform does not emit the milestone. An attempt can finish negotiation and fail to present. Keep missing presentations in the attempt count.
 
-On Android a confirmed repeat link can finish pinned OPA1 authentication during activity creation. Only a fresh launch ticket matching the endpoint, device runtime and credential can start negotiation before resume. The existing low-latency Wi-Fi lock starts at confirmation and follows that ticket to the stream. An abandoned launch releases it on expiry. The stream waits for resume before processing the ACK and delivering media. One-off visits and file picking keep the regular lifecycle. The first stream request always follows authentication.
+On Android, save the `oyna_dial` lines alongside the negotiation and presentation records. For confirmed card and link launches, run the following command.
+
+```sh
+python3 scripts/measure-startup.py --stage dial --expected-attempts 20 android.log
+```
+
+The dial reports independent durations on the phone's clock. Dispatch ends when the TCP worker starts. TCP includes address resolution and connect. TLS measures the remaining work after TCP connects, since the core prepares ClientHello concurrently. Proof covers the token exchange. Adoption covers the remaining wait for the viewer and any identity exchange or key setup. The record is emitted after a successful ACK. A missing record can indicate an unsuccessful dial or a different connection path. Keep every attempt in the presentation budget.
+
+* `path=device` uses trusted-device TLS and has no token step.
+* `path=upgrade` tries the OPA2 token on a pinned channel. An older host can close the connection at this point. Proof then includes a fresh TCP connection, fresh pin verification and OPA1 authentication. No identity data is sent until the viewer claims the launch and the host has explicitly accepted OPA2.
+* `path=pinned` uses OPA1 directly for a recent successful fallback to the same host, port and fingerprint. The hint expires after 60 seconds, and a hit never renews it. Each open verifies both the certificate and the token.
+
+If the first TCP connect to a site-local or link-local address times out after 150 ms, the confirmed dial closes it and retries the same resolved address once with the remainder of the four-second connect budget. Only the connected socket carries TLS. A refusal or TLS error cannot trigger this TCP retry. The dial line records `redial=true` when the retry connects. This flag is independent of a fresh connection for OPA1.
+
+A repeat link can wake the local Wi-Fi radio for up to 1.5 seconds while the confirmation is visible. Dismissal, replacement or leaving the screen releases an unused lock. DNS, TCP and TLS still start only on confirmation. The launch hands its lock to the stream or releases it on expiry. Android requests expedited handling for the initial TCP socket until the ACK. Automatic quality probes hardware decoder limits on a worker during launch, caches successful results in memory and checks the display again for every stream.
+
+Only a fresh ticket matching the endpoint, device runtime and credential can start stream negotiation before resume. Expiry also closes any replacement socket. The viewer waits for resume before processing the ACK and delivering media. One-off visits and file picking keep the regular lifecycle. The first stream request always follows authentication.
 
 On iOS the engine starts on the Connect action and can bind the local UDP port during TLS setup. The listener's bounded datagram queue holds packets that beat the TCP ACK. The engine starts reading those packets after the ACK selects UDP and installs a decoder. If the view is still laying out, only the latest decoded frame waits for the layer. Retries use the existing limit and generation check. Only a Metal presentation timestamp completes the trace.
 
 For a separate ordering check, an isolated Rust test host delayed TCP ACK writes by 320 ms. All six iPhone UDP attempts presented. The host logged the first keyframe before releasing the ACK in every case. The median interval from accepted ACK to video was 67.9 ms. The delay itself exceeds the entire budget, so keep this test out of normal timing batches.
+
+#### Android connection measurements on the HONOR X8
+
+The Android 13 phone used a temporary pinned link over 2.4 GHz Wi-Fi to a release Rust Mac host. Each batch includes the first open and 19 repeats. The phone clicked Connect and checked both first presentation and the disconnect control on every open. Both debug builds used UDP, view-only H.264 at 1114 × 720 and 30 fps, without audio. The reference was `465efe3f`. Replay used a fixed two-second synthetic clip to remove live capture and encoding. It has different arrival timing. These measurements leave trusted device cards and the Windows host unverified.
+
+Values are median / nearest-rank p95. Authentication and negotiation start at dial. Total time starts at the confirmation click and ends at the MediaCodec surface timestamp.
+
+| Condition | Authentication ready (ms) | Negotiation (ms) | Click to first frame (ms) | Under 300 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Live, reference | 62.6 / 1041.5 | 108.9 / 1138.7 | 451.7 / 1385.4 | 0/20 |
+| Live, updated | 65.6 / 174.1 | 102.4 / 341.2 | 412.7 / 1052.1 | 5/20 |
+| Replay, reference | 63.1 / 1121.3 | 88.0 / 1136.7 | 300.4 / 1280.8 | 10/20 |
+| Replay, updated | 72.5 / 146.4 | 93.0 / 167.7 | 274.4 / 349.5 | 15/20 |
+
+In the consecutive live runs, median authentication increased by 3.0 ms while its p95 fell. The first open reached usable authentication in 224.0 ms on the reference and 163.8 ms on the updated build. Twelve updated opens were already at or above 300 ms at decoder output. The updated p95 from HELLO to ACK was 265.3 ms. The Mac's capture-to-keyframe time changed from 175.5 / 516.6 ms to 158.9 / 468.1 ms. These intervals overlap work on the phone. Host load and Wi-Fi varied, so the batches cannot isolate the effect of a particular change.
+
+An earlier build without the TCP retry took 1,109 and 3,034 ms to connect on two live opens. That batch had a 2,093.7 ms total p95, up from 700.7 ms in the preceding reference batch. An earlier replay with that build reached 15/20 below budget with a 349.7 ms p95. The replay reference above preceded that run. USB disconnected during a separate radio experiment after eight presentations. That incomplete batch is excluded from the table.
+
+All 40 updated live and replay opens logged `redial=false`. The timeout and replacement logic passed deterministic socket tests, but these runs did not exercise the retry on the phone. The phone also passed a loopback test that cancelled a recent pinned link without contacting the listener.
 
 #### Capture and Android decoder diagnostics
 

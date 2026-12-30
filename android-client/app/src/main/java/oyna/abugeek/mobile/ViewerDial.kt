@@ -9,6 +9,7 @@ import java.io.IOException
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -32,11 +33,18 @@ internal fun Context.acquireViewerWifi(): Closeable? = runCatching {
     Closeable { runCatching { if (lock.isHeld) lock.release() } }
 }.onFailure { Log.w("Oyna", "could not acquire Wi-Fi lock", it) }.getOrNull()
 
+internal enum class PinnedProof { PINNED, UPGRADE }
+
 /** Only a verified pinned channel may carry this exchange. Consume exactly
  * the five authentication bytes and leave subsequent protocol data alone. */
-internal fun authenticatePinned(stream: OutputStream, input: DataInputStream, token: ByteArray) {
+internal fun authenticatePinned(
+    stream: OutputStream,
+    input: DataInputStream,
+    token: ByteArray,
+    proof: PinnedProof = PinnedProof.PINNED,
+) {
     require(token.size == 32)
-    val magic = "OPA1".toByteArray(Charsets.US_ASCII)
+    val magic = (if (proof == PinnedProof.UPGRADE) "OPA2" else "OPA1").toByteArray(Charsets.US_ASCII)
     stream.write(magic + token)
     stream.flush()
     val reply = ByteArray(5)
@@ -44,7 +52,12 @@ internal fun authenticatePinned(stream: OutputStream, input: DataInputStream, to
     if (!reply.contentEquals(magic + 1.toByte())) throw IOException("paired authentication rejected")
 }
 
-internal class DialHandshake(val session: TlsSession, val pinnedAccepted: Boolean = false)
+internal class DialHandshake(val socket: Socket, val session: TlsSession, val proof: PinnedProof? = null)
+
+internal fun provePinned(socket: Socket, session: TlsSession, key: PairingKey, proof: PinnedProof): DialHandshake {
+    authenticatePinned(TlsOutput(socket, session), DataInputStream(TlsInput(socket, session)), key.token, proof)
+    return DialHandshake(socket, session, proof)
+}
 
 /** One confirmed launch. Never issue HELLO or change the trust store before adoption. */
 internal class ViewerDial(
@@ -59,28 +72,79 @@ internal class ViewerDial(
     fun takeWifi(): Closeable? = launchWifi.getAndSet(null)
 
     val ticket = UUID.randomUUID().toString()
-    val socket = Socket()
+    private val firstSocket = Socket()
+    private val activeSocket = AtomicReference<Socket?>(firstSocket)
     val openedNs = System.nanoTime()
-    val connected = scope.async { connect(socket, host, port) }
-    // Keep TCP errors separate from TLS errors for the normal retry/trust UI.
+    private var workerNs = 0L
+    private var connectedNs = 0L
+    private var verifiedNs = 0L
+    private var acceptedNs = 0L
+    private var direct = false
+    private var redial = false
+    val connected = scope.async {
+        workerNs = System.nanoTime()
+        val raw = connectLaunch(firstSocket, InetSocketAddress(host, port), ::replaceSocket)
+        connectedNs = System.nanoTime()
+        redial = raw !== firstSocket
+        raw
+    }
+    // The core can build ClientHello while TCP connects. The stream awaits
+    // connected first, so a failed dial is still reported as a TCP error.
     val handshake = scope.async {
-        connected.await()
-        when {
-            core == null -> null
-            code == null -> DialHandshake(CoreTls.connect(core, socket, pairing = false))
-            else -> {
-                val session = CoreTls.connectLegacy(core, socket, code)
-                // A confirmed repeat link can finish the non-mutating OPA1
-                // exchange during activity creation. Only the owner can start
-                // a stream or attempt an identity upgrade.
-                val key = PairingKey.parse(code)
-                val direct = key != null && pinnedLogin.matches(host, port, key.fingerprint)
-                if (direct) {
-                    authenticatePinned(TlsOutput(socket, session), DataInputStream(TlsInput(socket, session)), key.token)
-                }
-                DialHandshake(session, pinnedAccepted = direct)
+        if (core == null) return@async null
+        val session = if (code == null) core.startClientSession(false) else core.startLegacySession(code)
+        val socket = connected.await()
+        CoreTls.finishClient(socket, session)
+        verifiedNs = System.nanoTime()
+        if (code == null) return@async DialHandshake(socket, session)
+        val key = requireNotNull(PairingKey.parse(code))
+        direct = pinnedLogin.matches(host, port, key.fingerprint)
+        // The five-byte token reply cannot change trust. Keep the identity
+        // exchange and the stream request behind the single-use claim.
+        val login = if (direct) {
+            provePinned(socket, session, key, PinnedProof.PINNED)
+        } else {
+            try {
+                provePinned(socket, session, key, PinnedProof.UPGRADE)
+            } catch (_: IOException) {
+                // Older hosts close on OPA2. Verify a fresh TLS connection
+                // and prove OPA1 while the viewer is still starting.
+                val retry = replaceSocket(socket)
+                connect(retry, host, port)
+                provePinned(retry, CoreTls.connectLegacy(core, retry, code), key, PinnedProof.PINNED)
             }
         }
+        acceptedNs = System.nanoTime()
+        login
+    }
+
+    // Expiry can race either retry. A discarded dial must never
+    // publish a replacement or leave a blocked connect behind.
+    internal fun replaceSocket(socket: Socket): Socket {
+        val retry = Socket()
+        if (!activeSocket.compareAndSet(socket, retry)) {
+            retry.close()
+            throw IOException("dial closed")
+        }
+        socket.close()
+        return retry
+    }
+
+    fun replaced(socket: Socket): Boolean = activeSocket.get() !== socket
+
+    // Read only after handshake.await(). Durations are on the dial's
+    // worker, independent of when the activity claims a completed handshake.
+    fun timings(authenticatedNs: Long): String? {
+        if (verifiedNs == 0L || (code != null && acceptedNs == 0L)) return null
+        val path = when {
+            code == null -> "device"
+            direct -> "pinned"
+            else -> "upgrade"
+        }
+        val done = if (acceptedNs == 0L) verifiedNs else acceptedNs
+        return "oyna_dial dispatch_us=${(workerNs - openedNs) / 1000} tcp_us=${(connectedNs - workerNs) / 1000} " +
+            "tls_us=${(verifiedNs - connectedNs) / 1000} proof_us=${(done - verifiedNs) / 1000} " +
+            "adopt_us=${(authenticatedNs - done) / 1000} redial=$redial path=$path"
     }
 
     fun matches(host: String, port: Int, core: Core?, code: String?): Boolean =
@@ -89,7 +153,7 @@ internal class ViewerDial(
     fun discard() {
         connected.cancel()
         handshake.cancel()
-        runCatching { socket.close() }
+        runCatching { activeSocket.getAndSet(null)?.close() }
         takeWifi()?.close()
     }
 
@@ -99,10 +163,36 @@ internal class ViewerDial(
         val pinnedLogin = PinnedLoginHint()
         val pending = PendingViewerDial(CoroutineScope(SupervisorJob() + Dispatchers.IO))
 
+        private const val CONNECT_MS = 4_000
+        private const val LAN_FIRST_MS = 150
+
         fun connect(socket: Socket, host: String, port: Int) {
             socket.tcpNoDelay = true
-            socket.connect(InetSocketAddress(host, port), 4_000)
+            socket.connect(InetSocketAddress(host, port), CONNECT_MS)
             socket.soTimeout = 15_000
+        }
+
+        // A lost LAN SYN can otherwise wait seconds for retransmission. Retry
+        // the same resolved address once, before either socket carries TLS.
+        // A refusal, a remote destination or a TLS timeout never takes this path.
+        internal fun connectLaunch(first: Socket, target: InetSocketAddress, replace: (Socket) -> Socket): Socket {
+            val local = target.address?.let { it.isSiteLocalAddress || it.isLinkLocalAddress } == true
+            fun open(socket: Socket, timeout: Int): Socket {
+                socket.tcpNoDelay = true
+                runCatching { socket.trafficClass = 0xB8 }
+                socket.connect(target, timeout)
+                socket.soTimeout = 15_000
+                return socket
+            }
+            if (!local) return open(first, CONNECT_MS)
+            val start = System.nanoTime()
+            return try {
+                open(first, LAN_FIRST_MS)
+            } catch (timeout: SocketTimeoutException) {
+                val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+                if (elapsed >= CONNECT_MS) throw timeout
+                open(replace(first), CONNECT_MS - elapsed.toInt())
+            }
         }
     }
 }

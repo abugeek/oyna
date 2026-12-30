@@ -31,6 +31,8 @@ STAGES = {
     "keyframe": ("oyna_host_startup", ("capture_to_keyframe", "encode"),
                  r" bytes=[0-9]{1,15} paused=(true|false) codec=[0-9]{1,3}"),
     "decoder": ("oyna_decoder", ("create", "surface_wait", "arrival_to_feed"), ""),
+    "dial": ("oyna_dial", ("dispatch", "tcp", "tls", "proof", "adopt"),
+             r"(?: redial=(?:true|false))? path=(device|pinned|upgrade)"),
 }
 
 
@@ -51,7 +53,7 @@ def collect_stage(lines, stage):
         if stage == "capture" and values[0] > values[1]:
             rejected += 1
             continue
-        group = {"capture": "fallback", "keyframe": "paused"}.get(stage)
+        group = {"capture": "fallback", "keyframe": "paused", "dial": "path"}.get(stage)
         key = f"{group}={match.groups()[-1]}" if group else "android"
         groups[key].append(values)
     return groups, rejected
@@ -135,7 +137,7 @@ def main():
     detail.add_argument("--negotiation", action="store_true",
                         help="Summarize mobile negotiation milestones separately from presentation")
     detail.add_argument("--stage", choices=STAGES,
-                        help="Report host capture setup, first keyframe or Android decoder diagnostics")
+                        help="Report host capture setup, first keyframe or Android dial or decoder diagnostics")
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args()
     if args.expected_attempts is not None and args.expected_attempts < 1:
@@ -179,6 +181,15 @@ def main():
         assert collect_stage([host, setup], "keyframe") == ({"paused=false": [[90, 30]]}, 0)
         decode = "oyna_decoder create_us=30 surface_wait_us=0 arrival_to_feed_us=3"
         assert collect_stage([decode, decode + " extra"], "decoder") == ({"android": [[30, 0, 3]]}, 1)
+        dial = "oyna_dial dispatch_us=1 tcp_us=223 tls_us=71 proof_us=19 adopt_us=3 path=pinned"
+        groups, rejected = collect_stage([
+            "log: " + dial, dial.replace("path=pinned", "redial=true path=upgrade"),
+            dial.replace("path=pinned", "redial=false path=device"), dial.replace("path", "redial=x path"),
+            dial.replace("pinned", "unknown"), dial + " extra", dial.replace("223", "-1"),
+            dial.replace("223", "1" * 16), dial.replace("proof_us=19 ", ""), decode,
+        ], "dial")
+        assert rejected == 6
+        assert groups == {f"path={path}": [[1, 223, 71, 19, 3]] for path in ("pinned", "upgrade", "device")}
         print("Startup log checks passed")
         return 0
     with fileinput.input(args.logs, encoding="utf-8", errors="replace") as lines:

@@ -1161,9 +1161,9 @@ class StreamClient(
         startup?.opening(openedNs)
         val claimedNs = System.nanoTime()
         suspend fun openRaw(warm: ViewerDial?): Socket {
-            val raw = warm?.socket ?: Socket()
+            val raw = warm?.connected?.await() ?: Socket()
             socket = raw
-            if (warm != null) warm.connected.await() else ViewerDial.connect(raw, host, port)
+            if (warm == null) ViewerDial.connect(raw, host, port)
             return raw
         }
         val candidate: Socket
@@ -1188,43 +1188,52 @@ class StreamClient(
             candidate = raw
             input = DataInputStream(BufferedInputStream(TlsInput(candidate, secure)))
         } else if (pairing != null) {
-            var upgraded: TlsSession? = null
+            val key = pairing
+            var pinned: TlsSession? = null
             val core = deviceCore
             if (core != null) {
                 val raw = openRaw(dial)
-                upgraded = try {
-                    val code = pairingCode ?: ""
-                    val ready = dial?.handshake?.await()
-                    val session = ready?.session ?: CoreTls.connectLegacy(core, raw, code)
-                    when {
-                        ready?.pinnedAccepted == true -> session
-                        ViewerDial.pinnedLogin.matches(host, port, pairing.fingerprint) -> {
-                            authenticatePinned(TlsOutput(raw, session), DataInputStream(TlsInput(raw, session)), pairing.token)
-                            session
+                val code = pairingCode ?: ""
+                pinned = try {
+                    val login = dial?.handshake?.await() ?: run {
+                        val session = CoreTls.connectLegacy(core, raw, code)
+                        val direct = ViewerDial.pinnedLogin.matches(host, port, key.fingerprint)
+                        val proof = if (direct) PinnedProof.PINNED else PinnedProof.UPGRADE
+                        provePinned(raw, session, key, proof)
+                    }
+                    socket = login.socket
+                    when (checkNotNull(login.proof)) {
+                        PinnedProof.UPGRADE -> CoreTls.completeLegacyUpgrade(login, core, code)
+                        PinnedProof.PINNED -> {
+                            if (login.socket !== raw) ViewerDial.pinnedLogin.record(host, port, key.fingerprint)
+                            login.session
                         }
-                        else -> CoreTls.upgradeLegacy(session, core, raw, code, pairing.token)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    Log.i(TAG, "long-code upgrade unavailable; using the pinned connection", error)
+                    val retried = dial?.replaced(raw) == true
+                    dial?.discard()
                     runCatching { raw.close() }
                     socket = null
+                    // Never make a third attempt after a failed fresh OPA1 login.
+                    if (retried) throw error
+                    Log.i(TAG, "core login unavailable; using platform pinned TLS", error)
                     null
                 }
             }
-            if (upgraded != null) {
-                deviceTls = upgraded
+            if (pinned != null) {
+                deviceTls = pinned
                 candidate = socket ?: throw IOException("stream closed during TLS setup")
-                input = DataInputStream(BufferedInputStream(TlsInput(candidate, upgraded)))
+                input = DataInputStream(BufferedInputStream(TlsInput(candidate, pinned)))
             } else {
                 val raw = openRaw(null)
                 val secure = createPinnedSocket(raw)
                 secure.startHandshake()
                 socket = secure
                 input = DataInputStream(BufferedInputStream(secure.inputStream))
-                authenticatePinned(secure.outputStream, input, pairing.token)
-                if (core != null) ViewerDial.pinnedLogin.record(host, port, pairing.fingerprint)
+                authenticatePinned(secure.outputStream, input, key.token)
+                if (core != null) ViewerDial.pinnedLogin.record(host, port, key.fingerprint)
                 candidate = secure
             }
         } else {
@@ -1338,6 +1347,7 @@ class StreamClient(
         candidate.soTimeout = 150_000
         val reply = readPacket(input)
         val ackNs = System.nanoTime()
+        if (dial != null && activeTls != null) runCatching { candidate.trafficClass = 0 }
         resumed.await()
         Log.i(TAG, "ack kind=${reply.kind} size=${reply.payload.size}")
         if (reply.kind != TYPE_ACK) {
@@ -1361,6 +1371,7 @@ class StreamClient(
             throw IOException("host rejected hello (status $lastAckStatus)")
         }
         if (startup?.pending == true) {
+            dial?.timings(authenticatedNs)?.let { Log.i(TAG, it) }
             Log.i(TAG, "oyna_negotiation platform=android claim_us=${(claimedNs - openedNs) / 1000} " +
                 "auth_us=${(authenticatedNs - openedNs) / 1000} hello_us=${(helloNs - openedNs) / 1000} " +
                 "ack_us=${(ackNs - openedNs) / 1000}")
