@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQoS, DispatchQueue, DispatchTime, GlobalQueueIdentifier};
 
-use super::SessionConfig;
+use super::{DISPLAY_LOOKUP_TTL, SessionConfig};
 use crate::encoder::PreparedEncoder;
+use crate::sys;
 
 const STANDBY_TTL: Duration = Duration::from_secs(3);
 
@@ -25,6 +26,7 @@ struct Offer {
     started: Instant,
     session: SessionConfig,
     encoder: Option<PreparedEncoder>,
+    display: Option<((u32, u32), sys::ContentRequest)>,
 }
 
 impl Offer {
@@ -34,6 +36,31 @@ impl Offer {
 }
 
 impl Standby {
+    /// Leave the encoder in place until the negotiated format is known.
+    /// The lookup can have at most one consumer and must have enough
+    /// lifetime left for the entire greeting window.
+    pub(super) fn take_display(
+        &self,
+        id: u32,
+        pixels: (u32, u32),
+        menu_bar: bool,
+    ) -> Option<sys::ContentRequest> {
+        let (size, request) = {
+            let mut slot = self.0.try_lock().ok()?;
+            let offer = slot.as_mut()?;
+            if offer.session.display_id != id
+                || offer.started.elapsed() >= STANDBY_TTL.saturating_sub(DISPLAY_LOOKUP_TTL)
+            {
+                return None;
+            }
+            offer.display.take()?
+        };
+        if size != pixels {
+            return None;
+        }
+        request.try_ready(id, menu_bar)
+    }
+
     pub(super) fn take(&self, session: SessionConfig) -> Option<PreparedEncoder> {
         let mut slot = self.0.try_lock().ok()?;
         let offer = slot.as_ref()?;
@@ -60,6 +87,7 @@ impl Standby {
                 started,
                 session,
                 encoder: None,
+                display: None,
             });
         }
         let queue = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
@@ -85,6 +113,11 @@ impl Standby {
             if weak.strong_count() == 0 || started.elapsed() >= STANDBY_TTL {
                 return;
             }
+            // Only prefetch metadata for the same authorized main display.
+            // Do not retain a stream, a filter or a frame across connections.
+            let display = sys::main_display_pixels()
+                .filter(|_| sys::main_display_id() == Some(session.display_id))
+                .map(|size| (size, sys::request_content()));
             let encoder = PreparedEncoder::prepare(
                 session.codec,
                 session.width,
@@ -100,6 +133,7 @@ impl Standby {
             {
                 if encoder.is_some() {
                     offer.encoder = encoder;
+                    offer.display = display;
                 } else {
                     *slot = None;
                 }
@@ -145,6 +179,7 @@ mod tests {
             started: Instant::now(),
             session,
             encoder: None,
+            display: None,
         };
         assert!(ready.matches(session, Duration::ZERO));
         assert!(!ready.matches(session, STANDBY_TTL));
@@ -188,6 +223,42 @@ mod tests {
     }
 
     #[test]
+    fn invalid_or_unfinished_display_offers_leave_the_encoder_slot_intact() {
+        let standby = Standby::default();
+        let session = settings();
+        let pixels = (1920, 1080);
+        let install = |age| {
+            *standby.0.lock().unwrap() = Some(Offer {
+                started: Instant::now().checked_sub(age).unwrap(),
+                session,
+                encoder: None,
+                display: Some((pixels, sys::ContentRequest::disconnected())),
+            });
+        };
+        let has_display = || {
+            standby
+                .0
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .display
+                .is_some()
+        };
+        install(STANDBY_TTL.saturating_sub(DISPLAY_LOOKUP_TTL));
+        assert!(standby.take_display(1, pixels, false).is_none());
+        assert!(has_display());
+        install(Duration::ZERO);
+        assert!(standby.take_display(2, pixels, false).is_none());
+        assert!(has_display());
+        assert!(standby.take_display(1, (800, 600), false).is_none());
+        assert!(!has_display());
+        install(Duration::ZERO);
+        assert!(standby.take_display(1, pixels, false).is_none());
+        assert!(!has_display());
+    }
+
+    #[test]
     fn a_preparing_or_locked_slot_does_not_block_and_stale_expiry_is_harmless() {
         let standby = Standby::default();
         let started = Instant::now();
@@ -198,6 +269,7 @@ mod tests {
                 started,
                 session,
                 encoder: None,
+                display: None,
             });
             assert!(standby.take(session).is_none());
         }

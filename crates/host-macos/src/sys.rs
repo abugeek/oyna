@@ -61,7 +61,7 @@ use objc2_core_video::{
 };
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
-    SCCaptureResolutionType, SCContentFilter, SCRunningApplication, SCScreenshotManager,
+    SCCaptureResolutionType, SCContentFilter, SCDisplay, SCRunningApplication, SCScreenshotManager,
     SCShareableContent, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamFrameInfoStatus,
     SCStreamOutput, SCWindow,
 };
@@ -257,10 +257,17 @@ fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
 
 /// A single ScreenCaptureKit query. The capture thread can configure
 /// VideoToolbox while the framework resolves the current display list.
-#[derive(Debug)]
-pub(crate) struct ContentRequest(
-    std::sync::mpsc::Receiver<Result<Retained<SCShareableContent>, String>>,
-);
+pub(crate) struct ContentRequest {
+    receiver: std::sync::mpsc::Receiver<Result<Retained<SCShareableContent>, String>>,
+    ready: Option<Retained<SCShareableContent>>,
+}
+
+// The listing can include private window titles.
+impl std::fmt::Debug for ContentRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ContentRequest").finish_non_exhaustive()
+    }
+}
 
 // SAFETY: ScreenCaptureKit delivers this immutable listing on its own
 // callback queue. The sole receiver transfers a retained snapshot to one
@@ -269,8 +276,32 @@ pub(crate) struct ContentRequest(
 unsafe impl Send for ContentRequest {}
 
 impl ContentRequest {
+    #[cfg(test)]
+    pub(crate) fn disconnected() -> Self {
+        Self {
+            receiver: std::sync::mpsc::channel().1,
+            ready: None,
+        }
+    }
+
+    /// Never block the next session on speculative work or reuse an
+    /// error. The menu bar host must still be able to exclude its windows.
+    pub(crate) fn try_ready(mut self, id: u32, require_own_app: bool) -> Option<Self> {
+        let content = self.receiver.try_recv().ok()?.ok()?;
+        if (require_own_app && own_application(&content).is_none())
+            || find_display(&content, id).is_none()
+        {
+            return None;
+        }
+        self.ready = Some(content);
+        Some(self)
+    }
+
     fn wait(self) -> Result<Retained<SCShareableContent>, String> {
-        self.0
+        if let Some(content) = self.ready {
+            return Ok(content);
+        }
+        self.receiver
             .recv_timeout(Duration::from_secs(10))
             .map_err(|error| format!("shareable content lookup: {error}"))?
     }
@@ -299,7 +330,10 @@ pub(crate) fn request_content() -> ContentRequest {
             &handler,
         );
     }
-    ContentRequest(receiver)
+    ContentRequest {
+        receiver,
+        ready: None,
+    }
 }
 
 /// The refresh rate a display scans out at, or `0` when it does not report one.
@@ -454,18 +488,25 @@ impl CaptureOutput {
     }
 }
 
+fn find_display(
+    content: &SCShareableContent,
+    display_id: CGDirectDisplayID,
+) -> Option<Retained<SCDisplay>> {
+    // SAFETY: The content object is alive for this function and the array
+    // it returns is retained for as long as `displays`.
+    let displays = unsafe { content.displays() };
+    (0..displays.count())
+        .map(|index| displays.objectAtIndex(index))
+        // SAFETY: `display` is a live SCDisplay from the array above.
+        .find(|display| unsafe { display.displayID() } == display_id)
+}
+
 fn video_filter(
     content: &SCShareableContent,
     display_id: CGDirectDisplayID,
 ) -> Result<Retained<SCContentFilter>, String> {
-    // SAFETY: The content object is alive for this function and the array
-    // it returns is retained for as long as `displays`.
-    let displays = unsafe { content.displays() };
-    let display = (0..displays.count())
-            .map(|index| displays.objectAtIndex(index))
-            // SAFETY: `display` is a live SCDisplay from the array above.
-            .find(|display| unsafe { display.displayID() } == display_id)
-            .ok_or_else(|| format!("display {display_id} is no longer available"))?;
+    let display = find_display(content, display_id)
+        .ok_or_else(|| format!("display {display_id} is no longer available"))?;
 
     // Oyna's own windows (the "who is watching" notice, consent and
     // pairing prompts) are for the person at this Mac, so the stream

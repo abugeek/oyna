@@ -127,7 +127,9 @@ OYNA_FILE_KEYSTORE=1 OYNA_LIVE_VIEWER=1 OYNA_RIG_KEY_FILE="$RIG_KEY_FILE" \
 
 For device TLS, replace `OYNA_RIG_KEY_FILE` with `OYNA_RIG_DEVICE_DIR` pointing to a dedicated, previously paired, file-backed test identity. The test works on a disposable copy. Keep production identities out of this rig. On AC power, set `OYNA_RIG_WARMUP_MS=100` or `500` to start preconnect that many milliseconds before the timed open. This interval starts after any UI hover delay. Omit it for immediate connections. The `standby_completed` lines report the result of each speculative call. Keep misses in the distribution and check the host log for extra handshakes. These samples have origin `connect`.
 
-The Rust Mac host warms VideoToolbox and ScreenCaptureKit once after the Screen Recording permission check. It creates and discards an encoder and a stream with no outputs. This launch warmup never starts capture or submits pixels. During main-display negotiation the host requests a fresh display list in parallel with permission and geometry checks. Capture can take that lookup once for the same main display within 250 ms. Display changes, expiry and resize use a new lookup.
+The Rust Mac host warms VideoToolbox and ScreenCaptureKit once after the Screen Recording permission check. It creates and discards an encoder and a stream with no outputs. This launch warmup never starts capture or submits pixels. For admitted, encrypted sessions other than one-off visits, the host can prepare main-display metadata while waiting for the greeting. This requires an existing Screen Recording grant. Only an authorized stream can start capture or request a still. The greeting lookup expires after 250 ms, including on disconnect and audio-only requests. Without a usable lookup, the host requests a fresh list during display negotiation or capture startup.
+
+When the host prepares a reconnect encoder, it also requests one display list after capture stops. The next greeting can take a completed result once if the main display ID and pixel dimensions match, permission still holds and more than 250 ms remain in the three-second slot. The menu bar host also checks that the listing includes its own application so it can exclude its windows. The lookup never reuses a frame, filter or stream. Resize still requests a fresh list.
 
 The engine sends the ACK and starts native capture without waiting for the display's advertised maximum refresh rate. It probes the selected output on a blocking worker after any requested refresh switch. Capabilities still carry the result and precede TCP video. The viewer can activate a standby while the probe is running.
 
@@ -158,7 +160,7 @@ The dial reports independent durations on the phone's clock. Dispatch ends when 
 * `path=upgrade` tries the OPA2 token on a pinned channel. An older host can close the connection at this point. Proof then includes a fresh TCP connection, fresh pin verification and OPA1 authentication. No identity data is sent until the viewer claims the launch and the host has explicitly accepted OPA2.
 * `path=pinned` uses OPA1 directly for a recent successful fallback to the same host, port and fingerprint. The hint expires after 60 seconds, and a hit never renews it. Each open verifies both the certificate and the token.
 
-If the first TCP connect to a site-local or link-local address times out after 150 ms, the confirmed dial closes it and retries the same resolved address once with the remainder of the four-second connect budget. Only the connected socket carries TLS. A refusal or TLS error cannot trigger this TCP retry. The dial line records `redial=true` when the retry connects. This flag is independent of a fresh connection for OPA1.
+On confirmation Android dispatches TCP before acquiring any missing Wi-Fi lock. For site-local and link-local addresses the first connect has a 150 ms timeout. A successful first connect in 25 ms or less shortens that to 75 ms for the same resolved address and port for 15 seconds. A slower first connect or timeout clears the hint. It changes only the timeout and supplies neither a destination nor credentials. On timeout the dial closes the socket and retries the same address once with the remainder of the four-second budget. Only the connected socket carries TLS. A refusal or TLS error cannot trigger this TCP retry. The dial line records `redial=true` when the retry connects. This flag is independent of a fresh connection for OPA1.
 
 A repeat link can wake the local Wi-Fi radio for up to 1.5 seconds while the confirmation is visible. Dismissal, replacement or leaving the screen releases an unused lock. DNS, TCP and TLS still start only on confirmation. The launch hands its lock to the stream or releases it on expiry. Android requests expedited handling for the initial TCP socket until the ACK. Automatic quality probes hardware decoder limits on a worker during launch, caches successful results in memory and checks the display again for every stream.
 
@@ -167,6 +169,30 @@ Only a fresh ticket matching the endpoint, device runtime and credential can sta
 On iOS the engine starts on the Connect action and can bind the local UDP port during TLS setup. The listener's bounded datagram queue holds packets that beat the TCP ACK. The engine starts reading those packets after the ACK selects UDP and installs a decoder. If the view is still laying out, only the latest decoded frame waits for the layer. Retries use the existing limit and generation check. Only a Metal presentation timestamp completes the trace.
 
 For a separate ordering check, an isolated Rust test host delayed TCP ACK writes by 320 ms. All six iPhone UDP attempts presented. The host logged the first keyframe before releasing the ACK in every case. The median interval from accepted ACK to video was 67.9 ms. The delay itself exceeds the entire budget, so keep this test out of normal timing batches.
+
+#### Android LAN dials and ScreenCaptureKit display lookup
+
+These measurements use the real Connect button on a USB-attached HONOR X8 over 2.4 GHz Wi-Fi. The Android debug app opens a confirmed pinned TLS link to a release Rust Mac host and presents a real desktop at 1114 × 720, H.264, 30 fps, UDP, view-only, with audio and refresh switching off. The clock starts on confirmation and ends at the first MediaCodec surface presentation. The TCP measurement includes address resolution and socket configuration. These runs do not cover a paired-card tap.
+
+The first comparison used ten opens per batch in reference, update, update, reference order with three extra CPU workers. The update overlapped the display request with the greeting and changed Android dial timing. It did not yet prepare a display list at disconnect. Median remaining lookup wait fell from 41.4 to 26.6 ms and p95 from 434.0 to 266.8 ms. Median TCP time rose from 14.8 to 18.1 ms. Median click to frame fell from 526.4 to 436.8 ms and p95 from 1270.4 to 1042.5 ms, but the count below 300 ms fell from 4/20 to 2/20. System load rose sharply during the third batch. Neither build retried TCP in these 40 opens.
+
+A separate experiment started a screenshot immediately before the live stream. It reached 10/16 below budget compared with 7/16 for the normal fallback. Median capture to keyframe increased from 88.8 to 105.3 ms and median live startup from 69.7 to 115.6 ms. The host keeps the existing fallback. Four of these 32 opens retried TCP, taking 84.1 to 201.3 ms including the retry.
+
+The final comparison ran the reconnect build, reference, reference and reconnect build in ten-open batches. Each started a new host and reinstalled the matching viewer. All 40 taps presented. There were no added CPU workers in this comparison. Background load varied, with a median of 40 runnable processes during the reference and 61.5 during the update. Each cell shows median / p95 milliseconds unless labeled otherwise.
+
+| Measurement | Reference (`5daf63f4`) | Reconnect build |
+| --- | ---: | ---: |
+| Taps below 300 ms | 9/20 | 6/20 |
+| Click to surface | 334.6 / 678.1 | 333.3 / 617.2 |
+| TCP | 17.5 / 89.4 | 17.0 / 100.3 |
+| Negotiation including authentication | 87.8 / 237.1 | 92.2 / 248.5 |
+| Mac display list wait | 23.350 / 61.085 | 0.000 / 0.001 |
+| Mac capture to first keyframe | 108.0 / 345.6 | 78.5 / 135.2 |
+| Android wait for video | 116.7 / 365.1 | 95.1 / 123.8 |
+| Android decode | 28.7 / 91.1 | 53.0 / 95.3 |
+| Android presentation | 46.3 / 132.1 | 66.2 / 130.3 |
+
+All 18 updated reconnects took a completed display lookup. The longest remaining lookup wait was 4 µs. The reference retried TCP once at 161.7 ms total dial time. The update retried twice at 85 and 111 ms. The TCP tail did not reliably improve. All 18 updated reconnects received video before 300 ms, 15 decoded before the deadline and 6 presented in time. The two first opens took 631 and 617 ms. Host timestamps and Android timestamps have separate clocks. Do not sum the stage percentiles or interpret these small samples as a guarantee.
 
 #### VideoToolbox callbacks and rapid reconnects
 
@@ -289,6 +315,7 @@ All 40 updated live and replay opens logged `redial=false`. The timeout and repl
 Use the Rust Mac host log for capture, encoder preparation, submission, callback and keyframe timing. Use Android logcat for the decoder. These are independent distributions. A resolution change can start capture again during the same connection, so use one fixed configuration when checking an attempt count.
 
 ```sh
+python3 scripts/measure-startup.py --stage lookup --expected-attempts 20 host.log
 python3 scripts/measure-startup.py --stage capture --expected-attempts 20 host.log
 python3 scripts/measure-startup.py --stage prepare --expected-attempts 20 host.log
 python3 scripts/measure-startup.py --stage submit --expected-attempts 20 host.log
@@ -297,6 +324,7 @@ python3 scripts/measure-startup.py --stage keyframe --expected-attempts 20 host.
 python3 scripts/measure-startup.py --stage decoder --expected-attempts 20 android.log
 ```
 
+* `oyna_display_lookup` reports `lead_ms` from assigning the lookup to this connection until opening capture. A new lookup at open has zero lead. `early=true` means the greeting lookup was adopted. `standby=true` identifies a completed display list prepared at disconnect. Lead can overlap other work and does not measure time saved.
 * `content_wait_ms` is the remaining wait for the display list once the encoder is prepared. It is included in `filter_ready_ms`, which ends when the live stream is ready to start. `live_ms` covers starting the stream and checking for the first image. `fallback=true` means the host requested a still. The live frame can still win.
 * `oyna_vt_prepare` reports the time spent acquiring the initial encoder on the capture thread. `standby=true` means the session adopted a prepared encoder. The synthetic submission runs before the click and produces no viewer or first-frame records.
 * `oyna_vt_startup` reports `submit_ms` in the analyzer. It measures from the first accepted image's local capture timestamp to return from the VideoToolbox submission call. It includes any work before that call. The encoder can deliver output asynchronously, even before the call returns. Compare it with `encode_ms` on the same Mac. A resize or encoder switch can create another submission record.

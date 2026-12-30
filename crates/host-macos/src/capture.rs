@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use dispatch2::{DispatchQoS, DispatchQueue, DispatchTime, GlobalQueueIdentifier};
 use oyna_host_engine::{
     CaptureConfig, CaptureHandle, CaptureTarget, DisplayInfo, DisplaySource, FrameSink,
 };
@@ -49,7 +50,7 @@ pub struct MacDisplaySource {
     stats: Arc<CaptureStats>,
     codecs: OnceLock<CodecSet>,
     /// At most one metadata lookup, never pixels or a running stream.
-    pending: Mutex<Option<PendingDisplay>>,
+    pending: Arc<Mutex<Option<PendingDisplay>>>,
     /// Only fresh, unbound encoders for a rapid reconnect.
     standby: Arc<Standby>,
     show_cursor: bool,
@@ -69,10 +70,34 @@ struct PendingDisplay {
     id: u32,
     started: Instant,
     request: sys::ContentRequest,
+    early: bool,
+    standby: bool,
+}
+
+impl PendingDisplay {
+    fn new(id: u32, early: bool, prepare: impl FnOnce() -> Option<sys::ContentRequest>) -> Self {
+        let started = Instant::now();
+        let prepared = prepare();
+        Self {
+            id,
+            started,
+            standby: prepared.is_some(),
+            request: prepared.unwrap_or_else(sys::request_content),
+            early,
+        }
+    }
+}
+
+const DISPLAY_LOOKUP_TTL: Duration = Duration::from_millis(250);
+
+fn expire_display(slot: &Mutex<Option<PendingDisplay>>, started: Instant) {
+    if let Ok(mut pending) = slot.lock() {
+        pending.take_if(|entry| entry.early && entry.started == started);
+    }
 }
 
 fn can_adopt_display(requested: u32, current: u32, age: Duration) -> bool {
-    requested == current && age < Duration::from_millis(250)
+    requested == current && age < DISPLAY_LOOKUP_TTL
 }
 
 impl Default for MacDisplaySource {
@@ -80,7 +105,7 @@ impl Default for MacDisplaySource {
         Self {
             stats: Arc::new(CaptureStats::default()),
             codecs: OnceLock::new(),
-            pending: Mutex::new(None),
+            pending: Arc::default(),
             standby: Arc::default(),
             // The Swift CLI streams the cursor unless `--no-cursor` is given.
             show_cursor: true,
@@ -168,17 +193,56 @@ impl DisplaySource for MacDisplaySource {
         })
     }
 
+    fn prepare_display(&self, index: usize) {
+        if index != 0 {
+            return;
+        }
+        let Some(id) = sys::main_display_id() else {
+            return;
+        };
+        let Some(pixels) = sys::main_display_pixels() else {
+            return;
+        };
+        // The menu bar host supplies a pause flag and owns private windows.
+        let early = PendingDisplay::new(id, true, || {
+            self.standby.take_display(id, pixels, self.pause.is_some())
+        });
+        let started = early.started;
+        if let Ok(mut slot) = self.pending.lock() {
+            *slot = Some(early);
+        }
+        // A disconnected viewer or an audio-only greeting may never call
+        // display(). Don't retain a content listing for the life of the host.
+        let weak = Arc::downgrade(&self.pending);
+        let queue = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
+            DispatchQoS::UserInitiated,
+        ));
+        let when = DispatchTime::try_from(DISPLAY_LOOKUP_TTL).unwrap_or(DispatchTime::NOW);
+        if queue
+            .after(when, move || {
+                if let Some(slot) = weak.upgrade() {
+                    expire_display(&slot, started);
+                }
+            })
+            .is_err()
+        {
+            expire_display(&self.pending, started);
+        }
+    }
+
     fn display(&self, index: usize) -> Result<DisplayInfo, String> {
-        // Start a fresh listing while Core Graphics checks the current
-        // permission and geometry. Only an authorized open can create a
-        // stream or request a still. A changed main display gets a new query.
+        // Keep the existing overlap with the current Core Graphics checks
+        // when no eligible greeting lookup was available.
         let pending = (index == 0)
             .then(sys::main_display_id)
             .flatten()
-            .map(|id| PendingDisplay {
-                id,
-                started: Instant::now(),
-                request: sys::request_content(),
+            .and_then(|id| {
+                let ready = self.pending.lock().is_ok_and(|slot| {
+                    slot.as_ref().is_some_and(|entry| {
+                        entry.early && can_adopt_display(entry.id, id, entry.started.elapsed())
+                    })
+                });
+                (!ready).then(|| PendingDisplay::new(id, false, || None))
             });
         let info = displays::display_info(index)?;
         if let Some(lookup) = pending
@@ -246,7 +310,18 @@ impl DisplaySource for MacDisplaySource {
                 config.display_index == 0
                     && can_adopt_display(entry.id, display_id, entry.started.elapsed())
             });
-        let content = pending.map_or_else(sys::request_content, |entry| entry.request);
+        let (content, lead_us, early, standby) = pending.map_or_else(
+            || (sys::request_content(), 0, false, false),
+            |entry| {
+                (
+                    entry.request,
+                    entry.started.elapsed().as_micros() as u64,
+                    entry.early,
+                    entry.standby,
+                )
+            },
+        );
+        tracing::info!(lead_us, early, standby, "oyna_display_lookup");
         let session = SessionConfig {
             display_id,
             codec,
@@ -1095,6 +1170,21 @@ mod tests {
         *shared.last_frame.lock().unwrap() = Some((live, 4));
         delegate.prime(&still, 3);
         assert_eq!(shared.last_frame.lock().unwrap().as_ref().unwrap().1, 4);
+    }
+
+    #[test]
+    fn earlier_greeting_expiry_cannot_discard_a_replacement() {
+        use super::{PendingDisplay, expire_display, sys};
+        let lookup = PendingDisplay::new(5, true, || Some(sys::ContentRequest::disconnected()));
+        let started = lookup.started;
+        let slot = std::sync::Mutex::new(Some(lookup));
+        expire_display(
+            &slot,
+            started.checked_sub(Duration::from_millis(1)).unwrap(),
+        );
+        assert!(slot.lock().unwrap().is_some());
+        expire_display(&slot, started);
+        assert!(slot.lock().unwrap().is_none());
     }
 
     #[test]

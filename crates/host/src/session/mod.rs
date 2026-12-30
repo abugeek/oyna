@@ -112,6 +112,9 @@ pub(crate) async fn serve_client_with_continuity<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    if initial_hello.is_none() && keys.token.is_some() && !access.one_off() {
+        backends.display.prepare_display(config.monitor);
+    }
     let local_client =
         peer.ip().is_loopback() || oyna_bonjour_discovery::get_local_ip_set().contains(&peer.ip());
     if local_client {

@@ -256,6 +256,10 @@ impl DisplaySource for LimitedSize {
         self.display.display_name()
     }
 
+    fn prepare_display(&self, index: usize) {
+        self.display.prepare_display(index);
+    }
+
     fn display(&self, index: usize) -> Result<DisplayInfo, String> {
         let native = self.display.display(index)?;
         let (width, height) =
@@ -340,6 +344,10 @@ impl DisplaySource for FixedCodec {
             );
             CodecSet::EMPTY
         }
+    }
+
+    fn prepare_display(&self, index: usize) {
+        self.display.prepare_display(index);
     }
 
     fn display(&self, index: usize) -> Result<DisplayInfo, String> {

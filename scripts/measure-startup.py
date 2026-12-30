@@ -27,6 +27,7 @@ NEGOTIATION = re.compile(
 # A stage is always measured on one clock, in one line. In particular, a
 # capture reconfiguration may emit setup without a new viewer opening.
 STAGES = {
+    "lookup": ("oyna_display_lookup", ("lead",), r" early=(true|false) standby=(true|false)"),
     "capture": ("oyna_capture_setup", ("content_wait", "filter_ready", "live"), r" fallback=(true|false)"),
     "keyframe": ("oyna_host_startup", ("capture_to_keyframe", "encode"),
                  r" bytes=[0-9]{1,15} paused=(true|false) codec=[0-9]{1,3}"),
@@ -55,6 +56,13 @@ def collect_stage(lines, stage):
         values = list(map(int, match.groups()[:len(columns)]))
         if stage == "capture" and values[0] > values[1]:
             rejected += 1
+            continue
+        if stage == "lookup":
+            early, standby = match.groups()[-2:]
+            if standby == "true" and early != "true":
+                rejected += 1
+                continue
+            groups[f"early={early} standby={standby}"].append(values)
             continue
         group = {"capture": "fallback", "keyframe": "paused", "prepare": "standby", "dial": "path"}.get(stage)
         key = f"{group}={match.groups()[-1]}" if group else ("android" if stage == "decoder" else "macos")
@@ -140,7 +148,7 @@ def main():
     detail.add_argument("--negotiation", action="store_true",
                         help="Summarize mobile negotiation milestones separately from presentation")
     detail.add_argument("--stage", choices=STAGES,
-                        help="Report host capture, VideoToolbox, first keyframe or Android dial or decoder diagnostics")
+                        help="Report display lookup, capture, VideoToolbox, first keyframe, Android dial or decoder timings")
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args()
     if args.expected_attempts is not None and args.expected_attempts < 1:
@@ -176,6 +184,11 @@ def main():
         ])
         assert rejected == 5
         assert groups == {"android": [[300, 400, 15, 225]], "ios": [[None, 700, 21, None]]}
+        lookup = "oyna_display_lookup lead_us=11200 early=true standby=false"
+        assert collect_stage([lookup, lookup.replace("false", "true"), lookup + " extra",
+                              lookup.replace("11200", "-1"),
+                              lookup.replace("true standby=false", "false standby=true")], "lookup") == (
+            {"early=true standby=false": [[11200]], "early=true standby=true": [[11200]]}, 3)
         setup = "oyna_capture_setup content_wait_us=15 filter_ready_us=25 live_us=60 fallback=false"
         groups, rejected = collect_stage([setup, setup.replace("false", "true"),
                                            setup.replace("25", "5"), "oyna_capture_setup partial"], "capture")

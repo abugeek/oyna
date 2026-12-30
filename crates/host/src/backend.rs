@@ -158,6 +158,11 @@ pub trait CaptureHandle: Send {
 
 /// Displays and hardware encoders on this machine.
 pub trait DisplaySource: Send + Sync {
+    /// Optionally start a bounded metadata lookup for an admitted viewer
+    /// while its greeting is in flight. Must not start capture, prompt for
+    /// permission, or change a display. The next request can still be audio.
+    fn prepare_display(&self, _index: usize) {}
+
     /// Codecs this machine can hardware-encode. The result is cached by the
     /// backend: the engine calls it once per session and once for mDNS.
     fn codecs(&self) -> CodecSet;

@@ -61,6 +61,54 @@ class ViewerDialTest {
         }
     }
 
+    @Test fun onlyAFastRecentConnectShortensTheNextAttemptForThatEndpoint() {
+        val recent = RecentLanConnect()
+        val a = InetSocketAddress("192.168.1.20", port)
+        val now = 25_000_000L
+        assertEquals(150, recent.budgetMs(a, now))
+        recent.record(a, 0, now)
+        assertEquals(75, recent.budgetMs(a, now))
+        assertEquals(150, recent.budgetMs(a, now - 1))
+        assertEquals(150, recent.budgetMs(a, now + 15_000_000_000L))
+        assertEquals(150, recent.budgetMs(InetSocketAddress(a.address, port xor 1), now))
+        assertEquals(150, recent.budgetMs(InetSocketAddress("192.168.1.21", port), now))
+        recent.record(a, 0, now + 1)
+        assertEquals(150, recent.budgetMs(a, now + 1))
+    }
+
+    @Test fun quickLanRetryKeepsTheSameTargetAndClearsTheHint() {
+        val recent = RecentLanConnect()
+        val address = InetSocketAddress("192.168.1.20", port)
+        val now = System.nanoTime()
+        recent.record(address, now - 1, now)
+        Attempt(SocketTimeoutException()).use { first ->
+            Attempt().use { retry ->
+                val result = ViewerDial.connectLaunch(first, address, recent) {
+                    it.close()
+                    retry
+                }
+                assertSame(retry, result)
+                assertTrue(first.isClosed)
+                assertSame(address, retry.target)
+                assertEquals(75, first.budget)
+                assertTrue(retry.budget in 1..4_000)
+                assertEquals(150, recent.budgetMs(address, System.nanoTime()))
+            }
+        }
+    }
+
+    @Test fun confirmedTcpCanStartWhileTheRadioLockIsBeingAcquired() {
+        val pending = PendingViewerDial(scope)
+        var releases = 0
+        val ticket = pending.begin(host, port, null, null) {
+            server.accept().close()
+            Closeable { releases++ }
+        }
+        val dial = requireNotNull(pending.claim(ticket, host, port, null, null))
+        dial.discard()
+        assertEquals(1, releases)
+    }
+
     @Test fun refusalRemoteTimeoutAndFailedRetryAreTerminalForThisDial() {
         val local = InetSocketAddress("10.0.0.1", port)
         Attempt(ConnectException()).use { first ->

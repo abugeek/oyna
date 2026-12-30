@@ -66,9 +66,8 @@ internal class ViewerDial(
     private val port: Int,
     private val core: Core?,
     private val code: String?,
-    wifi: Closeable? = null,
+    private val launchWifi: AtomicReference<Closeable?> = AtomicReference(null),
 ) {
-    private val launchWifi = AtomicReference(wifi)
     fun takeWifi(): Closeable? = launchWifi.getAndSet(null)
 
     val ticket = UUID.randomUUID().toString()
@@ -83,7 +82,7 @@ internal class ViewerDial(
     private var redial = false
     val connected = scope.async {
         workerNs = System.nanoTime()
-        val raw = connectLaunch(firstSocket, InetSocketAddress(host, port), ::replaceSocket)
+        val raw = connectLaunch(firstSocket, InetSocketAddress(host, port), recentLan, ::replaceSocket)
         connectedNs = System.nanoTime()
         redial = raw !== firstSocket
         raw
@@ -164,7 +163,7 @@ internal class ViewerDial(
         val pending = PendingViewerDial(CoroutineScope(SupervisorJob() + Dispatchers.IO))
 
         private const val CONNECT_MS = 4_000
-        private const val LAN_FIRST_MS = 150
+        private val recentLan = RecentLanConnect()
 
         fun connect(socket: Socket, host: String, port: Int) {
             socket.tcpNoDelay = true
@@ -175,7 +174,12 @@ internal class ViewerDial(
         // A lost LAN SYN can otherwise wait seconds for retransmission. Retry
         // the same resolved address once, before either socket carries TLS.
         // A refusal, a remote destination or a TLS timeout never takes this path.
-        internal fun connectLaunch(first: Socket, target: InetSocketAddress, replace: (Socket) -> Socket): Socket {
+        internal fun connectLaunch(
+            first: Socket,
+            target: InetSocketAddress,
+            recent: RecentLanConnect? = null,
+            replace: (Socket) -> Socket,
+        ): Socket {
             val local = target.address?.let { it.isSiteLocalAddress || it.isLinkLocalAddress } == true
             fun open(socket: Socket, timeout: Int): Socket {
                 socket.tcpNoDelay = true
@@ -187,13 +191,44 @@ internal class ViewerDial(
             if (!local) return open(first, CONNECT_MS)
             val start = System.nanoTime()
             return try {
-                open(first, LAN_FIRST_MS)
+                val budget = recent?.budgetMs(target, start) ?: RecentLanConnect.DEFAULT_MS
+                open(first, budget).also { recent?.record(target, start, System.nanoTime()) }
             } catch (timeout: SocketTimeoutException) {
+                recent?.forget(target)
                 val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
                 if (elapsed >= CONNECT_MS) throw timeout
                 open(replace(first), CONNECT_MS - elapsed.toInt())
             }
         }
+    }
+}
+
+/** Only change when a confirmed LAN launch retries TCP. A quick connection
+ * to the same resolved address and port is useful for a short time. The
+ * hint carries no credentials and never supplies an address for a dial. */
+internal class RecentLanConnect {
+    private class Sample(val target: InetSocketAddress, val finishedNs: Long)
+    private val last = AtomicReference<Sample?>(null)
+
+    fun budgetMs(target: InetSocketAddress, nowNs: Long): Int {
+        val sample = last.get() ?: return DEFAULT_MS
+        return if (sample.target == target && nowNs - sample.finishedNs in 0L until 15_000_000_000L) {
+            75
+        } else DEFAULT_MS
+    }
+
+    fun record(target: InetSocketAddress, startNs: Long, finishedNs: Long) {
+        if (finishedNs - startNs in 0L..25_000_000L) last.set(Sample(target, finishedNs))
+        else forget(target)
+    }
+
+    fun forget(target: InetSocketAddress) {
+        val sample = last.get() ?: return
+        if (sample.target == target) last.compareAndSet(sample, null)
+    }
+
+    companion object {
+        const val DEFAULT_MS = 150
     }
 }
 
@@ -204,12 +239,30 @@ internal class PendingViewerDial(
 ) {
     private var pending: ViewerDial? = null
 
-    fun begin(host: String, port: Int, core: Core?, code: String?, wifi: Closeable? = null): String {
+    fun begin(
+        host: String,
+        port: Int,
+        core: Core?,
+        code: String?,
+        wifi: Closeable? = null,
+        acquireWifi: () -> Closeable? = { null },
+    ): String {
+        val radio = AtomicReference(wifi)
         val dial = try {
-            ViewerDial(scope, host, port, core, code, wifi)
+            ViewerDial(scope, host, port, core, code, radio)
         } catch (error: Exception) {
             wifi?.close()
             throw error
+        }
+        // Dispatch the confirmed TCP connect before the Wi-Fi service call.
+        // Neither a claim nor expiry can see this ticket until the radio is set.
+        if (wifi == null) {
+            try {
+                radio.set(acquireWifi())
+            } catch (error: Exception) {
+                dial.discard()
+                throw error
+            }
         }
         val previous = synchronized(this) { pending.also { pending = dial } }
         scope.launch {

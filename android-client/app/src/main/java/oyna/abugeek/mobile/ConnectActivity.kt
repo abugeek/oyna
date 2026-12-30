@@ -855,8 +855,9 @@ class ConnectActivity : ComponentActivity() {
         // A confirmed stream replaces the card immediately. Let the new
         // SurfaceView latch without competing with a window transition.
         addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
-        val wifi = linkWifi.also { linkWifi = null } ?: acquireViewerWifi()
-        putExtra(ViewerDial.EXTRA_TICKET, ViewerDial.pending.begin(host, port, identity, code, wifi))
+        val wifi = linkWifi.also { linkWifi = null }
+        val ticket = ViewerDial.pending.begin(host, port, identity, code, wifi) { acquireViewerWifi() }
+        putExtra(ViewerDial.EXTRA_TICKET, ticket)
         lifecycleScope.launch(Dispatchers.Default) {
             if (StreamQuality.load(applicationContext).automaticQuality) PolicyCapabilities.prepareDecoders()
         }

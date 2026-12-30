@@ -95,6 +95,7 @@ struct FakeState {
     immediate_frame: Option<tokio::sync::Notify>,
     finish_open: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
     finish_refresh: Option<Mutex<std::sync::mpsc::Receiver<u16>>>,
+    prepared_displays: AtomicUsize,
     codec_probes: AtomicUsize,
     opened: AtomicUsize,
     keyframes: AtomicUsize,
@@ -116,6 +117,10 @@ struct FakeState {
 struct FakeDisplay(Arc<FakeState>);
 
 impl DisplaySource for FakeDisplay {
+    fn prepare_display(&self, _index: usize) {
+        self.0.prepared_displays.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn codecs(&self) -> CodecSet {
         self.0.codec_probes.fetch_add(1, Ordering::Relaxed);
         CodecSet::EMPTY.with(Codec::H264)
@@ -1306,6 +1311,44 @@ impl crate::backend::AudioSource for WaitingAudio {
             .recv_timeout(Duration::from_secs(10))
             .expect("video released audio");
         Err("no audio".into())
+    }
+}
+
+#[tokio::test]
+async fn only_encrypted_non_one_off_sessions_prepare_metadata_before_hello() {
+    for (encrypted, one_off, expected) in [(false, false, 0), (true, true, 0), (true, false, 1)] {
+        let state = Arc::new(FakeState::default());
+        let backends = test_backends(&state, FakePrompter::control());
+        let (client, host_side) = tokio::io::duplex(1024);
+        let config = test_config();
+        let mut access = ViewerAccess::new(true, Instant::now());
+        if one_off {
+            access.mark_one_off();
+        }
+        let server = crate::session::serve_client(
+            host_side,
+            peer(),
+            &config,
+            &backends,
+            access,
+            MediaKeys {
+                token: encrypted.then_some(&[1_u8; 32]),
+                ..MediaKeys::default()
+            },
+            None,
+        );
+        // Poll up to the pending greeting read without relying on timers.
+        tokio::pin!(server);
+        tokio::select! {
+            biased;
+            result = &mut server => panic!("session finished without a greeting: {result:?}"),
+            () = std::future::ready(()) => {}
+        }
+        assert_eq!(state.prepared_displays.load(Ordering::Relaxed), expected);
+        assert_eq!(state.opened.load(Ordering::Relaxed), 0);
+        drop(client);
+        assert!(server.await.is_err());
+        assert_eq!(state.opened.load(Ordering::Relaxed), 0);
     }
 }
 
