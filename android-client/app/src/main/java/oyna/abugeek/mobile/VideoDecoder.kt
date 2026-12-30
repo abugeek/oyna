@@ -495,6 +495,10 @@ class VideoDecoder(
                         val targetNs = clock.videoTargetNanos(info.presentationTimeUs, readyNs, arrivedNs)
                         val pending = inFlight.updateAndGet { if (it > 0) it - 1 else 0 }
                         val lateNs = readyNs - targetNs
+                        val aligner = vsync
+                        val openingSlot = if (!awaitingPicture && !immediateRelease && reportRenders &&
+                            clock.mode != SessionModeFfi.GAME && startup?.pending == true
+                        ) aligner?.startupTarget(firstReleaseNs, readyNs, decoded == 1L) else null
                         val stale = !awaitingPicture && pending >= CATCH_UP_DROP_QUEUE && lateNs > CATCH_UP_DROP_LATE_NS
                         if (stale) {
                             // A standing backlog (e.g. startup configure burst or Wi-Fi hiccup)
@@ -520,7 +524,7 @@ class VideoDecoder(
                             }
                             vsync?.reset()
                             telemetry?.onReleased(info.presentationTimeUs, readyNs, readyNs)
-                        } else if (lateNs > CATCH_UP_ASAP_LATE_NS) {
+                        } else if (openingSlot == null && lateNs > CATCH_UP_ASAP_LATE_NS) {
                             // Frame is materially past its display target: present ASAP without
                             // advancing a future vsync slot so SurfaceFlinger shows the newest
                             // frame on the very next refresh and drains any remaining queue.
@@ -528,13 +532,9 @@ class VideoDecoder(
                             vsync?.reset()
                             telemetry?.onReleased(info.presentationTimeUs, targetNs, readyNs)
                         } else {
-                            val aligner = vsync
-                            val followUp = decoded == 1L && reportRenders && startup?.pending == true
-                            val target = if (followUp && aligner != null) {
-                                aligner.firstFollowUpTarget(firstReleaseNs, readyNs, targetNs)
-                            } else targetNs
+                            val target = openingSlot ?: targetNs
                             val releaseNs = aligner?.align(target, readyNs) ?: maxOf(target, readyNs)
-                            if (followUp) {
+                            if (openingSlot != null && decoded == 1L) {
                                 traceStartup("Oyna.nextRelease") { decoder.releaseOutputBuffer(index, releaseNs) }
                             } else {
                                 decoder.releaseOutputBuffer(index, releaseNs)

@@ -1,33 +1,30 @@
 package oyna.abugeek.mobile
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class StartupPacingTest {
     private val first = 1_000_000_000L
     private val period = 16_666_667L
 
-    @Test fun earlyFollowUpGetsAnIndependentDisplaySlot() {
-        val delayed = first + 72_000_000
+    @Test fun rapidFollowUpsGetSeparateSlotsEvenAfterALateDecode() {
         for (hz in listOf(60, 90, 120)) {
             val interval = 1_000_000_000L / hz
-            assertEquals(first + 2 * interval, limitStartupTarget(first, first, delayed, interval))
+            val slot = first + 2 * interval
+            assertEquals(slot, startupSlot(first, first, interval, second = true))
+            assertEquals(slot, startupSlot(first, first + 1, interval, second = false))
+            assertNull(startupSlot(first, slot, interval, second = false))
         }
-    }
-
-    @Test fun neverPushesAnEarlierTargetLater() {
-        val target = first + period
-        assertEquals(target, limitStartupTarget(first, first + 1, target, period))
     }
 
     @Test fun aFollowUpAlreadyPastItsSlotCanGoImmediately() {
         val ready = first + 50_000_000
-        assertEquals(ready, limitStartupTarget(first, ready, ready + period, period))
+        assertEquals(ready, startupSlot(first, ready, period, second = true))
     }
 
     @Test fun aRealGapKeepsNormalPlaybackTiming() {
-        val target = first + 130_000_000
-        assertEquals(target, limitStartupTarget(first, first + 80_000_000, target, period))
-        assertEquals(target, limitStartupTarget(first, first - 1, target, period))
+        assertNull(startupSlot(first, first + 80_000_000, period, second = true))
+        assertNull(startupSlot(first, first - 1, period, second = true))
     }
 }

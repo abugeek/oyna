@@ -62,8 +62,8 @@ class VsyncAligner(refreshRateHz: Float) {
 
     /** Leave a refresh for the first picture, then use the next slot
      * instead of waiting out the full Desk jitter target. */
-    fun firstFollowUpTarget(firstNs: Long, readyNs: Long, targetNs: Long): Long =
-        limitStartupTarget(firstNs, readyNs, targetNs, periodNs)
+    fun startupTarget(firstNs: Long, readyNs: Long, second: Boolean): Long? =
+        startupSlot(firstNs, readyNs, periodNs, second)
 
     /** Returns the release time for a frame intended to be shown at [targetNs]. */
     fun align(targetNs: Long, nowNs: Long = System.nanoTime()): Long {
@@ -119,10 +119,13 @@ class VsyncAligner(refreshRateHz: Float) {
     }
 }
 
-// A second untimed buffer can displace the IDR. A full playout delay
-// can leave it waiting for a surface buffer return. Cap only early
-// targets and let the usual aligner choose and remember the actual slot.
-internal fun limitStartupTarget(firstNs: Long, readyNs: Long, targetNs: Long, periodNs: Long): Long {
-    if (readyNs - firstNs !in 0L until 80_000_000L) return targetNs
-    return minOf(targetNs, maxOf(readyNs, firstNs + 2 * periodNs))
+// Reserve a full refresh for the opening buffer even if decoding is late.
+// A burst can include more than one follow-up. Keep them on the aligner's
+// ordered slots until the first slot is safe, then resume regular playback.
+internal fun startupSlot(firstNs: Long, readyNs: Long, periodNs: Long, second: Boolean): Long? {
+    val elapsed = readyNs - firstNs
+    if (elapsed !in 0L until 80_000_000L) return null
+    val gap = 2 * periodNs
+    if (!second && elapsed >= gap) return null
+    return maxOf(readyNs, firstNs + gap)
 }

@@ -22,6 +22,10 @@ class FirstFrameTrace(tapNs: Long, createdNs: Long, linkTapNs: Long = 0L) {
     @Synchronized fun received(now: Long) { if (video == 0L) video = now }
     @Synchronized fun ready(now: Long) { if (decoded == 0L) decoded = now }
 
+    /** The controls timeout can coincide with the first decode on a busy link. */
+    @Synchronized fun pictureInFlight(now: Long): Boolean =
+        pending && video != 0L && now - video in 0L until 100_000_000L
+
     @Synchronized fun presented(now: Long, texture: Boolean): String? {
         if (!pending || decoded == 0L || now < decoded) return null
         pending = false

@@ -4,6 +4,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FirstFrameTraceTest {
+    @Test fun onlyAnUnpresentedRecentPictureCanDelayControls() {
+        val trace = FirstFrameTrace(0, 1_000_000)
+        assertFalse(trace.pictureInFlight(5_000_000))
+        trace.received(10_000_000)
+        assertFalse(trace.pictureInFlight(9_999_999))
+        assertTrue(trace.pictureInFlight(10_000_000))
+        trace.received(90_000_000)
+        assertTrue(trace.pictureInFlight(109_999_999))
+        assertFalse(trace.pictureInFlight(110_000_000))
+        trace.ready(110_000_000)
+        assertTrue(trace.pending)
+    }
+
+    @Test fun renderEndsTheGracePeriod() {
+        val trace = FirstFrameTrace(0, 1_000_000)
+        trace.received(2_000_000)
+        trace.ready(3_000_000)
+        assertTrue(trace.pictureInFlight(3_000_000))
+        trace.presented(4_000_000, false)
+        assertFalse(trace.pictureInFlight(4_000_001))
+    }
+
     @Test fun linkConfirmationIncludesLaunchWithoutCountingAsACard() {
         val trace = FirstFrameTrace(0, 2_000_000, linkTapNs = 1_000_000)
         trace.opening(3_000_000)

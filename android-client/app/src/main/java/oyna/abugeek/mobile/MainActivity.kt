@@ -100,6 +100,15 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    private val openingTimeout = Runnable {
+        // Allow a single grace period only when a picture has arrived.
+        // If the decoder stalls the next callback mounts unconditionally.
+        if (!controlsMounted && surfaceView is SurfaceView && startup.pictureInFlight(System.nanoTime())) {
+            root.postDelayed(mountControls, 80)
+        } else {
+            mountControls.run()
+        }
+    }
     /** What the person calls the other device; never its address (§3). */
     private var deviceName by mutableStateOf("")
     private var serviceName: String? = null
@@ -977,17 +986,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun deferControls() {
+        root.removeCallbacks(openingTimeout)
         root.removeCallbacks(mountControls)
-        root.postDelayed(mountControls, 300)
+        root.postDelayed(openingTimeout, 300)
     }
 
     private fun revealSession() {
         traceStartup("Oyna.reveal") { openingCurtain.visibility = View.INVISIBLE }
         if (!controlsMounted && surfaceView is SurfaceView) {
-            // Give the reveal its own traversal. Inflating Compose in the
-            // same draw can keep an opaque window over an already queued IDR.
             deferControls()
-            root.doOnPreDraw { it.post(mountControls) }
+            // The redraw can still be waiting for SurfaceFlinger when
+            // pre-draw returns. Keep the controls off the UI thread until
+            // the render report, with a short fallback for a lone picture.
+            root.doOnPreDraw { it.postDelayed(mountControls, 80) }
         }
     }
 
@@ -1097,7 +1108,14 @@ class MainActivity : ComponentActivity() {
             onKeyframeNeeded = { stream.requestKeyframe() },
             onDecoderUnsupported = { runOnUiThread { handleDecoderUnsupported() } },
             onFirstFrame = { runOnUiThread { if (client === stream) revealSession() } },
-            onFirstRender = { runOnUiThread { restoreVideoCadence() } },
+            onFirstRender = {
+                runOnUiThread {
+                    if (client === stream) {
+                        restoreVideoCadence()
+                        if (!controlsMounted && openingCurtain.visibility == View.INVISIBLE) root.post(mountControls)
+                    }
+                }
+            },
             onShape = { wide -> runOnUiThread { if (client === stream) shapePicture(wide) } },
             onWarmUp = { codec, width, height, fps -> recordDecodeWarmUp(codec, width, height, fps) },
         )
@@ -3557,6 +3575,7 @@ class MainActivity : ComponentActivity() {
             getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
         }
         networkKey = null
+        root.removeCallbacks(openingTimeout)
         root.removeCallbacks(mountControls)
         root.removeCallbacks(hideStatus)
         root.removeCallbacks(showUnreachable)
