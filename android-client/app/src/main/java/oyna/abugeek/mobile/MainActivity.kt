@@ -8,6 +8,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.SurfaceTexture
 import android.hardware.display.DisplayManager
+import android.media.MediaCodec
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -257,6 +258,7 @@ class MainActivity : ComponentActivity() {
     private var vsyncAligner: VsyncAligner? = null
     private var latencyProbe: LatencyProbe? = null
     private var client: StreamClient? = null
+    private var openingDecoder: OpeningDecoder<MediaCodec>? = null
     private var openingClient: Pair<StreamClient, StreamTelemetry>? = null
     private var pads: ControllerInput? = null
     private val modePolicy = ModePolicyHandle()
@@ -401,9 +403,6 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) claimConfirmedLaunch()
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (is24GhzWifi()) {
-            Log.i("Oyna", "2.4 GHz Wi-Fi association; using ${if (udp) "UDP" else "TCP"} media")
-        }
         scaleMode = DisplayScaleMode.load(this)
         if (!intent.getBooleanExtra("oneOff", false)) {
             val touch = TouchMode.load(this)
@@ -437,7 +436,11 @@ class MainActivity : ComponentActivity() {
         surfaceView = if (intent.getBooleanExtra("textureView", false)) {
             AspectTextureView(this)
         } else {
-            AspectSurfaceView(this)
+            AspectSurfaceView(this).apply {
+                // Fit the first layout to the previous successful picture.
+                // The negotiated size still wins, including after rotation.
+                openingDecoder?.let { prepareLayout(it.width, it.height) }
+            }
         }
         if (intent.getBooleanExtra("latencyProbe", false)) {
             latencyProbe = LatencyProbe(surfaceView)
@@ -581,6 +584,7 @@ class MainActivity : ComponentActivity() {
             }
             is SurfaceView -> view.holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {
+                    startup.surfaceReady(System.nanoTime())
                     surface.value = holder.surface
                     startSession()
                 }
@@ -1016,12 +1020,17 @@ class MainActivity : ComponentActivity() {
         val opening = stream to stats
         openingClient = opening
         stream.negotiate(dial)
+        if (!intent.getBooleanExtra("textureView", false)) {
+            openingDecoder = VideoDecoder.prepareOpening(lifecycleScope, "$host:$port")
+        }
         // Android can create a viewer without ever resuming it. Release
         // only this unconsumed launch, even if another session has started.
         lifecycleScope.launch {
             delay(ViewerDial.LAUNCH_LIFETIME_MS)
             if (openingClient === opening) {
                 openingClient = null
+                openingDecoder?.cancel()
+                openingDecoder = null
                 releaseWifiLock()
                 stream.stop()
             }
@@ -1141,10 +1150,14 @@ class MainActivity : ComponentActivity() {
             quality.maxJitterMs <= 180 -> 35
             else -> 60
         }
+        val on24Ghz = is24GhzWifi()
+        if (on24Ghz) {
+            Log.i("Oyna", "2.4 GHz Wi-Fi association; using ${if (udp) "UDP" else "TCP"} media")
+        }
         val player = AudioPlayer(
             clock,
             writeLeadMs = audioLeadMs,
-            lowJitterLink = !is24GhzWifi(),
+            lowJitterLink = !on24Ghz,
         ).also { it.start() }
         client = stream
         // The pad layer owns the shared mapping: it reads InputDevice, hands
@@ -1177,13 +1190,21 @@ class MainActivity : ComponentActivity() {
         stream.setClipboardSync(ClipboardSyncSetting.isOn(this))
         getSystemService(ClipboardManager::class.java)?.addPrimaryClipChangedListener(clipboardListener)
         stream.start()
-        // Socket setup now overlaps controller enumeration and layout.
-        // The video channel and state flows retain data until collectors start.
-        padLayer.start(this)
-        pads = padLayer
+        fun startPads() {
+            if (client !== stream) return
+            padLayer.start(this)
+            pads = padLayer
+            loadTouchLayout()
+            updateTouchPadVisibility()
+        }
+        // Device enumeration and vibrator lookups need Binder. Let the
+        // first layout publish the Surface before doing that work.
+        if (prepared != null && surfaceView is SurfaceView && !lowLatency) {
+            root.doOnPreDraw { it.post { startPads() } }
+        } else {
+            startPads()
+        }
         startModeClock()
-        loadTouchLayout()
-        updateTouchPadVisibility()
         decoder = videoDecoder
         audioPlayer = player
         clipboardFetchPending = false
@@ -1220,6 +1241,7 @@ class MainActivity : ComponentActivity() {
                         size.fps,
                         size.codec,
                         stream.framesChannel,
+                        openingDecoder.also { openingDecoder = null },
                     )
                     // A slow negotiation can put the opening timeout right
                     // on top of the first draw. Extend once, only for video.
@@ -1630,6 +1652,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopSession() {
+        openingDecoder?.cancel()
+        openingDecoder = null
         openingClient?.first?.stop()
         openingClient = null
         if (ink != null) toggleDrawing()
@@ -1992,7 +2016,7 @@ class MainActivity : ComponentActivity() {
             active.physicalCount == 0 &&
             touchPad.hasLayout
         if (wanted) {
-            if (active?.attachTouchPad() != null) {
+            if (active.attachTouchPad() != null) {
                 touchPad.showControls(true)
             }
         } else {
@@ -3700,11 +3724,21 @@ class MainActivity : ComponentActivity() {
             isFocusableInTouchMode = true
         }
 
+        fun prepareLayout(width: Int, height: Int) {
+            // Only use a bounded size that already produced a picture on
+            // this phone. Never allocate a fixed surface from a new ACK.
+            if (!canSizeOpeningSurface(width, height)) return
+            aspectWidth = width
+            aspectHeight = height
+            holder.setFixedSize(width, height)
+        }
+
         fun setVideoAspect(width: Int, height: Int) {
             if (width <= 0 || height <= 0) return
             if (aspectWidth == width && aspectHeight == height) return
             aspectWidth = width
             aspectHeight = height
+            holder.setSizeFromLayout()
             requestLayout()
         }
 

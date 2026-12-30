@@ -129,3 +129,6 @@ internal fun startupSlot(firstNs: Long, readyNs: Long, periodNs: Long, second: B
     if (!second && elapsed >= gap) return null
     return maxOf(readyNs, firstNs + gap)
 }
+
+internal fun protectOpeningSlot(alignedNs: Long, openingNs: Long?): Long =
+    if (openingNs == null) alignedNs else maxOf(alignedNs, openingNs)

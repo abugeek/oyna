@@ -18,6 +18,14 @@ class StartupPacingTest {
         }
     }
 
+    @Test fun steadyStateLeadCannotShortenTheOpeningSlot() {
+        val opening = first + 2 * period
+        val early = opening - period / 2
+        assertEquals(opening, protectOpeningSlot(early, opening))
+        assertEquals(opening + period, protectOpeningSlot(opening + period, opening))
+        assertEquals(early, protectOpeningSlot(early, null))
+    }
+
     @Test fun aFollowUpAlreadyPastItsSlotCanGoImmediately() {
         val ready = first + 50_000_000
         assertEquals(ready, startupSlot(first, ready, period, second = true))

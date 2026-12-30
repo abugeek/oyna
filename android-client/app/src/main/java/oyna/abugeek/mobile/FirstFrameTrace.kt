@@ -10,12 +10,19 @@ class FirstFrameTrace(tapNs: Long, createdNs: Long, linkTapNs: Long = 0L) {
         recent(linkTapNs, createdNs) -> "link" to linkTapNs
         else -> "activity" to createdNs
     }
+    private var surface = 0L
     private var open = 0L
     private var stream = 0L
     private var video = 0L
     private var decoded = 0L
     @Volatile var pending = true
         private set
+
+    @Synchronized fun surfaceReady(now: Long) {
+        if (surface == 0L) surface = now
+    }
+
+    @Synchronized fun surfaceUs(): Long = if (surface == 0L) 0 else (surface - action.second) / 1000L
 
     @Synchronized fun opening(now: Long) { if (open == 0L) open = now }
     @Synchronized fun negotiated(now: Long) { if (stream == 0L) stream = now }

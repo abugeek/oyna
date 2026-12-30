@@ -86,7 +86,9 @@ adb shell am instrument -w \
 
 On Android a paired card tap or a confirmed pinned link can start TCP and TLS while the viewer activity opens. The tap still starts the timer. The viewer must claim the single-use launch ticket within 1.5 seconds with the same endpoint, identity and pairing mode. The confirmed dial can prove the token on a verified TLS channel. Only the claiming viewer can exchange identities or send HELLO. Scanned links, one-off access and file selection keep their existing flow. A failed device handshake still requires device TLS.
 
-After negotiation Android can prepare MediaCodec using the last successfully decoded H.264 or HEVC headers for that endpoint, codec, geometry and frame rate. The process keeps one hint of at most 4 KiB. It checks the current keyframe's parameter sets before queuing any video. Different headers require a fresh decoder. The first picture skips backlog dropping and removes the opening cover without a transition. The timing endpoint is still the MediaCodec surface timestamp or texture update.
+After a confirmed launch claims its ticket, Android can allocate one unconfigured MediaCodec while negotiation proceeds. Only the previous successful H.264 or HEVC format at the same endpoint supplies a hint. A matching codec and dimensions let the decoder take the component once. Allocation failure, a format change or expiry takes the regular path. A cancelled opening releases even a late allocation. The handoff has a 1.5-second lifetime. TextureView and unconfirmed launches skip this allocation.
+
+After negotiation Android can configure MediaCodec using the last successfully decoded H.264 or HEVC headers for that endpoint, codec, geometry and frame rate. The process keeps one hint of at most 4 KiB. It checks the current keyframe's parameter sets before queuing any video. Different headers require a fresh decoder. The first picture skips backlog dropping and removes the opening cover without a transition. The timing endpoint is still the MediaCodec surface timestamp or texture update.
 
 The Mac viewer can start a standby connection after 120 ms of hovering over a nearby My Device with a current preview. The Rust viewer declines on battery, expires a ready connection after three seconds and compares both the complete request and the identity runtime on click. Windows hands the standby off before activating the window, so a focus change from the click cannot cancel it. On both platforms include the immediate click case where no standby was available. Keep the pointer off the card for more than three seconds before each such trial.
 
@@ -169,6 +171,44 @@ Only a fresh ticket matching the endpoint, device runtime and credential can sta
 On iOS the engine starts on the Connect action and can bind the local UDP port during TLS setup. The listener's bounded datagram queue holds packets that beat the TCP ACK. The engine starts reading those packets after the ACK selects UDP and installs a decoder. If the view is still laying out, only the latest decoded frame waits for the layer. Retries use the existing limit and generation check. Only a Metal presentation timestamp completes the trace.
 
 For a separate ordering check, an isolated Rust test host delayed TCP ACK writes by 320 ms. All six iPhone UDP attempts presented. The host logged the first keyframe before releasing the ACK in every case. The median interval from accepted ACK to video was 67.9 ms. The delay itself exceeds the entire budget, so keep this test out of normal timing batches.
+
+#### Android decoder and first display slot on the HONOR X8
+
+Each ten-open batch started a new release Mac host, reinstalled the Android 13 debug viewer and included the first launch. The test pressed Connect on a temporary pinned TLS link and checked the disconnect control after presentation. The desktop was live at 1114 × 720, H.264, 30 fps, view-only with audio and refresh switching off. The reference was `c0df6666`. These results cover confirmed links. Paired-card taps remain unverified.
+
+The 2.4 GHz LAN comparison used UDP video and ran update, reference, reference, update. Values are median / nearest-rank p95 in milliseconds unless marked otherwise.
+
+| Measurement | Reference | Updated |
+| --- | ---: | ---: |
+| Click to surface | 347.6 / 816.6 | 309.1 / 566.9 |
+| Taps below 300 ms | 8/20 | 9/20 |
+| First released and rendered PTS matched | 13/20 | 19/20 |
+| Negotiation | 113.1 / 321.4 | 124.4 / 246.5 |
+| First video after negotiation | 112.1 / 324.7 | 97.5 / 191.9 |
+| Remaining wait for MediaCodec | 27.8 / 44.5 | 2.9 / 35.8 |
+| Additional surface wait | 0.2 / 8.5 | 0.1 / 34.5 |
+| Video arrival to decoded output | 31.9 / 74.0 | 27.7 / 93.9 |
+| Output to presentation | 46.4 / 133.0 | 43.7 / 52.7 |
+| Video arrival to presentation | 79.6 / 161.0 | 73.9 / 150.0 |
+
+All 18 updated reconnects took a component and validated the cached headers against the new keyframe. Their median remaining component wait was 2.1 ms. The surface became available 106.3 ms after the tap at the median. Configuration took 33.2 ms. The reconnect median was 301.5 ms with p95 of 413.2 ms. The two first launches took 734 and 567 ms. Of the 11 misses, three were already late at video arrival, one more at decoded output and seven during presentation. A matching PTS identifies the callback for the released picture and cannot establish visibility through every layer of the window.
+
+Network and Mac load varied. The median TCP interval rose from 10.7 to 31.3 ms, while median Mac capture to keyframe fell from 98.5 to 83.6 ms. Earlier allocation overlaps negotiation, so the component wait excludes work already completed. Faster allocation also exposes more of the wait for a window. Keep the full tap-to-presentation measurement as the budget check.
+
+A separate USB comparison used a temporary ADB reverse forward and TCP video to reduce Wi-Fi variation. Both sides used the same live desktop and verified TLS. The order was reference, update, update, reference with ten taps each. The transport change prevents a direct comparison with the LAN totals.
+
+| USB measurement | Reference | Updated |
+| --- | ---: | ---: |
+| All taps below 300 ms | 9/20 | 18/20 |
+| All clicks to surface | 308.2 / 450.7 | 257.1 / 463.9 |
+| Reconnects below 300 ms | 9/18 | 18/18 |
+| Reconnect click to surface | 302.0 / 425.3 | 256.0 / 277.4 |
+| First released and rendered PTS matched | 5/20 | 20/20 |
+| Video arrival to presentation | 142.8 / 164.0 | 78.5 / 156.7 |
+
+The updated first launches took 503 and 464 ms. Both missed the target, and the combined USB p95 rose. These samples support an improvement on warm Android launches while leaving the LAN and first-launch targets open.
+
+The final build moved expiry off the allocation worker so a stalled vendor call cannot keep the handoff open. A separate ten-tap LAN check of that build reached 9/10 below 300 ms. The first launch took 549.5 ms. All nine reconnects were between 224.9 and 290.0 ms with a median of 257.0 ms. All ten first rendered PTS values matched. Median TCP time was 8.8 ms, down from 31.3 ms in the updated LAN comparison, so keep this check separate.
 
 #### Android LAN dials and ScreenCaptureKit display lookup
 
@@ -321,6 +361,7 @@ python3 scripts/measure-startup.py --stage prepare --expected-attempts 20 host.l
 python3 scripts/measure-startup.py --stage submit --expected-attempts 20 host.log
 python3 scripts/measure-startup.py --stage callback --expected-attempts 20 host.log
 python3 scripts/measure-startup.py --stage keyframe --expected-attempts 20 host.log
+python3 scripts/measure-startup.py --stage codec-open --expected-attempts 20 android.log
 python3 scripts/measure-startup.py --stage decoder --expected-attempts 20 android.log
 ```
 
@@ -330,7 +371,8 @@ python3 scripts/measure-startup.py --stage decoder --expected-attempts 20 androi
 * `oyna_vt_startup` reports `submit_ms` in the analyzer. It measures from the first accepted image's local capture timestamp to return from the VideoToolbox submission call. It includes any work before that call. The encoder can deliver output asynchronously, even before the call returns. Compare it with `encode_ms` on the same Mac. A resize or encoder switch can create another submission record.
 * `oyna_vt_output` measures the interval from the capture timestamp to entry into the first usable keyframe callback (`callback_ms`), followed by sample processing through Annex-B assembly (`assembly_ms`). Callback time includes encoder work and callback scheduling. Submission overlaps that interval. Never add submission and callback times or subtract percentiles to infer queueing time.
 * `capture_to_keyframe_ms` ends at the first encoded keyframe. `paused=true` describes a preconnect. The encoder interval overlaps host startup.
-* Android allocates MediaCodec after negotiation and can wait for the surface before configuring. `create_ms` includes worker dispatch. `surface_wait_ms` is only the additional wait after allocation. `arrival_to_feed_ms` runs from the first accepted keyframe's arrival through input submission. Only the viewer's `oyna_startup` trace measures presentation.
+* Android logs `oyna_codec_open` once the first input is accepted. `surface_ms` runs from the tap or activity start to the first SurfaceView creation. It is zero for a texture. `configure_ms` totals the configuration and start calls up to first input, including any fallback. `adopted=true` records a component taken from the early allocation. `primed=true` means the current keyframe matched the parameter sets used to configure before arrival.
+* In `oyna_decoder`, `create_ms` measures the remaining wait for a component from decoder start after negotiation, including worker dispatch. Early allocation can overlap negotiation. `surface_wait_ms` is only the additional wait after allocation. `arrival_to_feed_ms` runs from the first accepted keyframe's arrival through input submission. Only the viewer's `oyna_startup` trace measures presentation.
 
 #### Tracing a SurfaceView open with Perfetto
 
@@ -347,7 +389,9 @@ The query starts at MediaCodec output release. It looks for events within one se
 
 On the HONOR, one trace showed a 511 ms gap before the next buffer, with the first transaction callback already complete at 18 ms. Another showed control composition starting during release. The reveal request waited 78 ms. Releasing several pictures immediately sometimes displaced the first one. Clearing the cover at input submission could expose an empty surface.
 
-Android releases the first SurfaceView output at its local ready time. During initial Desk playback the next output targets two panel periods after the first release, or its own ready time if later. The aligner reserves separate slots for further outputs in the same burst. This applies even if the normal playout clock would request an immediate catch-up. Stale frames can still be dropped. The override ends on the render report or after 80 ms. Game mode, immediate release and TextureView keep their existing pacing.
+Android releases the first SurfaceView output at its local ready time. During initial Desk playback the next output targets two panel periods after the first release, or its own ready time if later. The aligner reserves separate slots for further outputs in the same burst. Its steady-state early release cannot shorten the opening reservation. This applies even if the normal playout clock would request an immediate catch-up. Stale frames can still be dropped. The override ends on the render report or after 80 ms. Game mode, immediate release and TextureView keep their existing pacing.
+
+On a confirmed SurfaceView reconnect the first layout can use a previously displayed size up to 1920 × 1080 or its portrait equivalent. A size change restores layout-based sizing. Initial Desk controller enumeration runs after pre-draw, provided the same session is active.
 
 On confirmed SurfaceView launches the opening curtain is hidden at first output release. The app schedules controls on the render callback once the curtain is hidden, with an 80 ms fallback after pre-draw. The separate 300 ms timeout on launch, initial format and reveal keeps controls available without a draw. If a picture arrived in the last 100 ms and has yet to present, that timeout allows one additional 80 ms. Later packets cannot renew it. Errors mount controls immediately. The live test checks the disconnect action on every open.
 

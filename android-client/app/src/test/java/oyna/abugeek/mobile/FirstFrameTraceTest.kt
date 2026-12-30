@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FirstFrameTraceTest {
+    @Test fun firstSurfaceUsesTheTapOriginAndIsNotAPresentation() {
+        val trace = FirstFrameTrace(0, 2_000_000, linkTapNs = 1_000_000)
+        assertEquals(0L, trace.surfaceUs())
+        trace.surfaceReady(5_000_000)
+        trace.surfaceReady(8_000_000)
+        assertEquals(4_000L, trace.surfaceUs())
+        assertTrue(trace.pending)
+    }
+
     @Test fun onlyAnUnpresentedRecentPictureCanDelayControls() {
         val trace = FirstFrameTrace(0, 1_000_000)
         assertFalse(trace.pictureInFlight(5_000_000))

@@ -142,13 +142,14 @@ class VideoDecoder(
     /** Snaps release times to vsync when the output is a SurfaceView. */
     var vsync: VsyncAligner? = null
 
-    fun start(
+    internal fun start(
         awaitSurface: suspend () -> Surface,
         width: Int,
         height: Int,
         fps: Int,
         codec: VideoCodec,
         frames: ReceiveChannel<StreamClient.Frame>,
+        opening: OpeningDecoder<MediaCodec>? = null,
     ) {
         stop()
         val requestedNs = System.nanoTime()
@@ -179,7 +180,9 @@ class VideoDecoder(
             var prepared: MediaCodec? = null
             var active: MediaCodec? = null
             try {
-                prepared = try {
+                prepared = opening?.take(codec, width, height)
+                val adopted = prepared != null
+                if (prepared == null) prepared = try {
                     createDecoder(codec, width, height)
                 } catch (error: Exception) {
                     Log.w(TAG, "decoder pre-open failed, retrying at keyframe", error)
@@ -192,12 +195,17 @@ class VideoDecoder(
                 if (!isActive) return@launch
                 val surfaceNs = System.nanoTime()
                 var firstInput = startup?.pending == true
-                var warmed: MediaCodec? = null
-                if (previous != null && isActive) {
+                var configureNs = 0L
+                fun configureHeaders(headers: Headers): MediaCodec? {
                     val candidate = prepared
                     prepared = null
-                    warmed = configure(surface, width, height, fps, codec, previous, candidate, this)
+                    val before = System.nanoTime()
+                    val configured = configure(surface, width, height, fps, codec, headers, candidate, this)
+                    configureNs += System.nanoTime() - before
+                    return configured
                 }
+                var warmed = previous?.let { configureHeaders(it) }
+                var primed = false
                 var configureFailures = 0
                 var waitingForKeyframe = false
                 while (isActive) {
@@ -210,12 +218,12 @@ class VideoDecoder(
                         val headers = headersFor(codec, frame)
                         if (warmed != null && headers != null && headers.matches(previous)) {
                             active = warmed
+                            primed = true
                         } else {
                             if (warmed != null) releaseCodec(warmed)
                             if (headers != null && isActive) {
-                                val candidate = prepared
-                                prepared = null
-                                active = configure(surface, width, height, fps, codec, headers, candidate, this)
+                                active = configureHeaders(headers)
+                                primed = false
                             }
                         }
                         warmed = null
@@ -252,6 +260,8 @@ class VideoDecoder(
                         } else if (firstInput) {
                             firstInput = false
                             val feedNs = System.nanoTime()
+                            Log.i(TAG, "oyna_codec_open surface_us=${startup?.surfaceUs() ?: 0} " +
+                                "configure_us=${configureNs / 1000} adopted=$adopted primed=$primed")
                             Log.i(TAG, "oyna_decoder create_us=${(createdNs - requestedNs) / 1000} " +
                                 "surface_wait_us=${(surfaceNs - createdNs) / 1000} " +
                                 "arrival_to_feed_us=${(feedNs - frame.arrivedNs) / 1000}")
@@ -268,7 +278,10 @@ class VideoDecoder(
                 prepared?.let { runCatching { it.release() } }
             }
         }.also { worker ->
-            worker.invokeOnCompletion { inputDispatcher.close() }
+            worker.invokeOnCompletion {
+                opening?.cancel()
+                inputDispatcher.close()
+            }
         }
     }
 
@@ -282,12 +295,6 @@ class VideoDecoder(
         }
         releaseCodec()
     }
-
-    private fun createDecoder(codec: VideoCodec, width: Int, height: Int): MediaCodec =
-        runCatching {
-            DecoderCapabilities.decoderName(codec, width, height, hardwareOnly = false)
-                ?.let { MediaCodec.createByCodecName(it) }
-        }.getOrNull() ?: MediaCodec.createDecoderByType(codec.mime)
 
     private data class DecoderFormat(
         val source: String,
@@ -533,7 +540,10 @@ class VideoDecoder(
                             telemetry?.onReleased(info.presentationTimeUs, targetNs, readyNs)
                         } else {
                             val target = openingSlot ?: targetNs
-                            val releaseNs = aligner?.align(target, readyNs) ?: maxOf(target, readyNs)
+                            val aligned = aligner?.align(target, readyNs) ?: maxOf(target, readyNs)
+                            // The steady-state aligner releases ahead of vsync.
+                            // Do not subtract that lead from the first picture's slot.
+                            val releaseNs = protectOpeningSlot(aligned, openingSlot)
                             if (openingSlot != null && decoded == 1L) {
                                 traceStartup("Oyna.nextRelease") { decoder.releaseOutputBuffer(index, releaseNs) }
                             } else {
@@ -632,6 +642,29 @@ class VideoDecoder(
 
     companion object {
         @Volatile private var lastHeaders: Pair<DecoderFormat, Headers>? = null
+
+        internal fun prepareOpening(scope: CoroutineScope, source: String): OpeningDecoder<MediaCodec>? {
+            val hint = lastHeaders?.first?.takeIf { it.source == source } ?: return null
+            return OpeningDecoder(
+                scope, hint.codec, hint.width, hint.height,
+                create = {
+                    try {
+                        createDecoder(hint.codec, hint.width, hint.height)
+                    } catch (error: Exception) {
+                        Log.w(TAG, "early decoder unavailable", error)
+                        null
+                    }
+                },
+                release = { decoder -> runCatching { decoder.release() } },
+            )
+        }
+
+        private fun createDecoder(codec: VideoCodec, width: Int, height: Int): MediaCodec =
+            runCatching {
+                DecoderCapabilities.decoderName(codec, width, height, hardwareOnly = false)
+                    ?.let { MediaCodec.createByCodecName(it) }
+            }.getOrNull() ?: MediaCodec.createDecoderByType(codec.mime)
+
         private const val TAG = "Oyna"
         private const val ARRIVAL_RING_SIZE = 64
         /** Long enough to ride out a decoder hiccup, short enough to resync quickly. */

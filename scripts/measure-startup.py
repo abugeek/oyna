@@ -34,6 +34,8 @@ STAGES = {
     "prepare": ("oyna_vt_prepare", ("prepare",), r" standby=(true|false)"),
     "submit": ("oyna_vt_startup", ("submit",), ""),
     "callback": ("oyna_vt_output", ("callback", "assembly"), ""),
+    "codec-open": ("oyna_codec_open", ("surface", "configure"),
+                   r" adopted=(true|false) primed=(true|false)"),
     "decoder": ("oyna_decoder", ("create", "surface_wait", "arrival_to_feed"), ""),
     "dial": ("oyna_dial", ("dispatch", "tcp", "tls", "proof", "adopt"),
              r"(?: redial=(?:true|false))? path=(device|pinned|upgrade)"),
@@ -56,6 +58,10 @@ def collect_stage(lines, stage):
         values = list(map(int, match.groups()[:len(columns)]))
         if stage == "capture" and values[0] > values[1]:
             rejected += 1
+            continue
+        if stage == "codec-open":
+            adopted, primed = match.groups()[-2:]
+            groups[f"adopted={adopted} primed={primed}"].append(values)
             continue
         if stage == "lookup":
             early, standby = match.groups()[-2:]
@@ -203,6 +209,10 @@ def main():
         output = "oyna_vt_output callback_us=43000 assembly_us=21"
         assert collect_stage([output, output + " extra", output.replace("21", "-1"),
                               output.split(" assembly")[0], submit], "callback") == ({"macos": [[43000, 21]]}, 3)
+        opening = "oyna_codec_open surface_us=80000 configure_us=30000 adopted=true primed=false"
+        assert collect_stage([opening, opening.replace("false", "true"), opening + " extra",
+                              opening.replace("80000", "-1"), opening.replace("true", "yes")], "codec-open") == (
+            {"adopted=true primed=false": [[80000, 30000]], "adopted=true primed=true": [[80000, 30000]]}, 3)
         decode = "oyna_decoder create_us=30 surface_wait_us=0 arrival_to_feed_us=3"
         assert collect_stage([decode, decode + " extra"], "decoder") == ({"android": [[30, 0, 3]]}, 1)
         dial = "oyna_dial dispatch_us=1 tcp_us=223 tls_us=71 proof_us=19 adopt_us=3 path=pinned"
