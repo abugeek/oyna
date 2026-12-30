@@ -956,9 +956,12 @@ fn start_with_fallback(
     delegate: &dyn CaptureDelegate,
     request: impl FnOnce(),
 ) -> Result<(), String> {
+    // A still shares WindowServer with live startup. Avoid starting a
+    // second capture when the first display transaction is just late.
     const HEAD_START: Duration = Duration::from_millis(80);
+    const PENDING_LIMIT: Duration = Duration::from_millis(160);
     let started = std::time::Instant::now();
-    match result.recv_timeout(HEAD_START) {
+    match result.recv_timeout(PENDING_LIMIT) {
         Ok(None) => {
             if !delegate.wait_for_image(HEAD_START.saturating_sub(started.elapsed())) {
                 request();
@@ -1016,6 +1019,24 @@ mod capture_start_tests {
         tx.send(Some("denied".to_string())).unwrap();
         let err = start_with_fallback(&rx, &Live(false), || panic!("failed start")).unwrap_err();
         assert_eq!(err, "denied");
+    }
+
+    #[test]
+    fn live_image_during_a_pending_start_suppresses_the_still_but_not_the_error() {
+        struct Pending(std::sync::mpsc::Sender<Option<String>>);
+        impl CaptureDelegate for Pending {
+            fn sample(&self, _: SCStreamOutputType, _: &CMSampleBuffer) {}
+            fn stopped(&self, _: &str) {}
+            fn wait_for_image(&self, timeout: Duration) -> bool {
+                assert!(timeout.is_zero());
+                self.0.send(Some("start failed".into())).unwrap();
+                true
+            }
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let error = start_with_fallback(&rx, &Pending(tx), || panic!("already live")).unwrap_err();
+        assert_eq!(error, "start failed");
     }
 
     #[test]

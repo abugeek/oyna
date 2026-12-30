@@ -419,6 +419,12 @@ struct FrameSignatures {
 }
 
 impl FrameSignatures {
+    // The first live picture has no reference. Leave its surface entirely
+    // to VideoToolbox. The next picture establishes the comparison baseline.
+    fn duplicate(&mut self, force: bool, read: impl FnOnce(&mut [u8]) -> bool) -> bool {
+        self.sent_us != 0 && read(self.prepare()) && self.unchanged(force)
+    }
+
     fn prepare(&mut self) -> &mut [u8] {
         self.scratch.resize(SIGNATURE_WIDTH * SIGNATURE_HEIGHT, 0);
         &mut self.scratch
@@ -559,11 +565,12 @@ impl sys::CaptureDelegate for FrameDelegate {
             return;
         };
         let now_us = sys::monotonic_now_us();
+        let first = signatures.sent_us == 0;
         let send =
             self.shared.force_keyframe.load(Ordering::Relaxed) || signatures.catch_up_due(now_us);
-        let unchanged =
-            sys::pixel_buffer_signature::<SIGNATURE_WIDTH>(&buffer, signatures.prepare())
-                && signatures.unchanged(send);
+        let unchanged = signatures.duplicate(send, |out| {
+            sys::pixel_buffer_signature::<SIGNATURE_WIDTH>(&buffer, out)
+        });
         if !unchanged {
             self.shared
                 .stats
@@ -579,7 +586,7 @@ impl sys::CaptureDelegate for FrameDelegate {
         }
         signatures.sent(now_us);
         let force = self.shared.force_keyframe.swap(false, Ordering::Relaxed);
-        encoder.encode(&buffer, pts_us, now_us, force);
+        encoder.encode(&buffer, pts_us, now_us, first || force);
         self.shared.stats.captured.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -1062,6 +1069,21 @@ mod tests {
 
     fn blank() -> Vec<u8> {
         vec![0u8; SIGNATURE_WIDTH * SIGNATURE_HEIGHT]
+    }
+
+    #[test]
+    fn first_frame_skips_mapping_then_duplicate_suppression_resumes() {
+        let mut signatures = super::FrameSignatures::default();
+        assert!(!signatures.duplicate(false, |_| panic!("mapped first image")));
+        assert_eq!(signatures.scratch.capacity(), 0);
+        signatures.sent(1_000);
+        let read = |out: &mut [u8]| {
+            out.fill(42);
+            true
+        };
+        assert!(!signatures.duplicate(false, read));
+        signatures.sent(2_000);
+        assert!(signatures.duplicate(false, read));
     }
 
     #[test]

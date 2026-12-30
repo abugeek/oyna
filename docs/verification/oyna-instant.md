@@ -129,7 +129,9 @@ For device TLS, replace `OYNA_RIG_KEY_FILE` with `OYNA_RIG_DEVICE_DIR` pointing 
 
 The Rust Mac host warms VideoToolbox and ScreenCaptureKit once after the Screen Recording permission check. It creates and discards an encoder and a stream with no outputs. Warmup never starts capture or submits pixels. During main-display negotiation the host requests a fresh display list in parallel with permission and geometry checks. Capture can take that lookup once for the same main display within 250 ms. Display changes, expiry and resize use a new lookup.
 
-After authorization, the live stream gets an 80 ms head start. A complete image can end that wait immediately. If the stream has no usable picture by then, the host requests one still with exactly the same exclusions. An early start failure cancels the fallback. A pending startup must still report success. A live frame disqualifies a late still, and closing or resizing revokes it.
+The engine sends the ACK and starts native capture without waiting for the display's advertised maximum refresh rate. It probes the selected output on a blocking worker after any requested refresh switch. Capabilities still carry the result and precede TCP video. The viewer can activate a standby while the probe is running.
+
+The Rust Mac host submits the opening image as a keyframe without mapping its pixels on the CPU. The next complete image establishes the reference for duplicate suppression. This can send one extra image on a static desktop. A resize clears the reference. Once ScreenCaptureKit confirms startup, the host waits until 80 ms from the start request for a live image. If the start callback itself is pending, the host allows up to 160 ms to avoid launching a competing screenshot during a slow display transaction. With no usable image at the relevant deadline it requests one still using the same exclusions. An early failure cancels the fallback. A pending startup must still report success. A live frame disqualifies a late still, and closing or resizing revokes it.
 
 The Swift Mac host emits `oyna_host_startup` for a live stream. Its local clock starts after authentication. The total ends at the successful HELLO acknowledgement and includes display lookup, encoder creation, capture setup and other preparation. The capture interval ends when the first fresh complete image or successful capture start permits the acknowledgement. Never subtract timestamps from different devices.
 
@@ -165,6 +167,39 @@ Only a fresh ticket matching the endpoint, device runtime and credential can sta
 On iOS the engine starts on the Connect action and can bind the local UDP port during TLS setup. The listener's bounded datagram queue holds packets that beat the TCP ACK. The engine starts reading those packets after the ACK selects UDP and installs a decoder. If the view is still laying out, only the latest decoded frame waits for the layer. Retries use the existing limit and generation check. Only a Metal presentation timestamp completes the trace.
 
 For a separate ordering check, an isolated Rust test host delayed TCP ACK writes by 320 ms. All six iPhone UDP attempts presented. The host logged the first keyframe before releasing the ACK in every case. The median interval from accepted ACK to video was 67.9 ms. The delay itself exceeds the entire budget, so keep this test out of normal timing batches.
+
+#### Rust Mac host startup under load on the HONOR X8
+
+The Android 13 debug app connected to release Rust Mac hosts. The original host was `2edc7464`. An intermediate version sampled motion immediately after submitting the first frame. The final version skips that sample entirely. The Android test clicked Connect on a temporary pinned TLS link over 2.4 GHz Wi-Fi, waited for the first MediaCodec surface timestamp and checked the disconnect control. All sessions used view-only UDP video at 1114 × 720, H.264, 30 fps, with audio and refresh matching disabled. The results do not cover the Windows host or a trusted card tap.
+
+An initial series stopped after six presentations with a native crash in `opv2_receiver_free`. Both sides of the comparison use the Android fix that serializes native calls and shutdown. The incomplete series is excluded. The phone also passed 100 races between receiver polling and closing. For the host checks, run the delayed refresh test and the physical VideoToolbox test on a Mac.
+
+```sh
+cargo test -p oyna-host-engine --lib ack_and_first_encode_do_not_wait_for_the_display_refresh_probe
+cargo test -p oyna-host-macos --lib first_frame_skips_mapping_then_duplicate_suppression_resumes
+cargo test -p oyna-host-macos --lib first_frame_before_followup_and_encoder_stays_live -- --ignored
+```
+
+Each comparison with three CPU workers used four fresh host processes with ten opens each, including each first open. With builds running, the order was original, intermediate, intermediate, original. With three workers after compilation, the intermediate host ran first and last. In the final comparison, the original host ran first and last. CPU demand from other apps and tests varied, as did Wi-Fi conditions. Separate single-host batches used 20 consecutive opens. Entries are median / nearest-rank p95 in milliseconds. The first keyframe interval starts when the host arms the media gate. Video wait is the Android interval from negotiated stream to first accepted picture. The two intervals overlap.
+
+| Workload | Host | Still requests | First keyframe | Video wait | Click to first frame | Under 300 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Build and three workers | Original | 15 | 230.2 / 489.8 | 259.9 / 500.2 | 494.9 / 1081.6 | 0/20 |
+| Build and three workers | Intermediate | 4 | 219.0 / 594.0 | 226.1 / 713.4 | 453.4 / 1298.3 | 0/20 |
+| Build only | Intermediate | 3 | 137.2 / 527.3 | 154.3 / 567.3 | 314.5 / 768.1 | 9/20 |
+| Build only | Final | 2 | 116.6 / 245.9 | 134.9 / 280.3 | 348.7 / 642.8 | 6/20 |
+| Three workers, first comparison | Original | 0 | 114.1 / 147.6 | 137.4 / 170.1 | 345.2 / 492.3 | 0/20 |
+| Three workers, first comparison | Intermediate | 1 | 120.0 / 656.4 | 139.4 / 670.2 | 320.9 / 879.5 | 5/20 |
+| Three workers, second comparison | Original | 9 | 203.6 / 618.3 | 245.5 / 610.6 | 507.6 / 1017.2 | 5/20 |
+| Three workers, second comparison | Final | 1 | 123.2 / 262.3 | 140.5 / 285.6 | 344.0 / 533.9 | 8/20 |
+
+The final comparison missed the 300 ms p95 target. Of 12 late opens on the final host, six had already missed the target at video arrival, one more at decoder output and five more at presentation. Median / p95 encode time including queueing went from 42.1 / 217.5 to 31.9 / 145.8 ms. The slowest final open took 1095.8 ms.
+
+Load was uneven. Counting runnable processes on the Mac every two seconds gave medians of 42, 21, 17 and 15 in run order for the second comparison. The original host's two batches had click medians of 663.5 and 313.7 ms. The final host's batches had medians of 392.0 and 294.9 ms. The two build-only runs had medians of 13 and 22 runnable processes, respectively. The comparisons cannot attribute the differences to code alone.
+
+The intermediate version had a lower median click time in both comparisons and a higher p95. In one interrupted repeat, the intermediate host presented ten pictures (one below 300 ms), then the original timed out on the first connection before capture. That interrupted run is outside the complete batches above.
+
+Two other experiments were removed. Temporarily requesting 120 fps at startup missed the budget on all 15 opens. Synchronously flushing the first VideoToolbox submission yielded an encode p95 of 138.4 ms against 92.2 ms for the original host with three workers.
 
 #### Android connection measurements on the HONOR X8
 

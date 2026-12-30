@@ -413,6 +413,48 @@ fn even(value: u32) -> u32 {
     value.max(2) & !1
 }
 
+/// A still desktop may have no second image. Its first IDR must
+/// leave the same compression session usable when motion resumes.
+#[cfg(test)]
+#[test]
+#[ignore = "requires VideoToolbox on a Mac"]
+fn first_frame_before_followup_and_encoder_stays_live() {
+    struct Frames(std::sync::mpsc::Sender<(bool, u64)>);
+    impl FrameSink for Frames {
+        fn on_encoded(&self, frame: EncodedFrame<'_>) {
+            if !frame.data.is_empty() {
+                let _ = self.0.send((frame.keyframe, frame.pts_us));
+            }
+        }
+    }
+
+    let buffer = sys::create_pixel_buffer(1280, 720).unwrap();
+    sys::fill_test_pattern(&buffer, 0).unwrap();
+    for codec in [WireCodec::H264, WireCodec::Hevc] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let encoder = Encoder::start(
+            codec,
+            1280,
+            720,
+            30,
+            8_000_000,
+            true,
+            DEFAULT_QUALITY_FACTOR,
+            Arc::new(Frames(tx)),
+            MediaTimeline::new(),
+        )
+        .unwrap();
+        encoder.encode(&buffer, 1_000_000, sys::monotonic_now_us(), true);
+        let first = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(first.0);
+        encoder.encode(&buffer, 1_033_333, sys::monotonic_now_us(), false);
+        let second = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(second.1 > first.1);
+        encoder.finish();
+        assert!(rx.try_recv().is_err());
+    }
+}
+
 /// Exercise actual encoder startup without reading a display. Allocate and
 /// paint the synthetic source before timing each fresh session.
 #[cfg(test)]

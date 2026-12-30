@@ -94,6 +94,7 @@ impl std::fmt::Debug for SinkSlot {
 struct FakeState {
     immediate_frame: Option<tokio::sync::Notify>,
     finish_open: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
+    finish_refresh: Option<Mutex<std::sync::mpsc::Receiver<u16>>>,
     codec_probes: AtomicUsize,
     opened: AtomicUsize,
     keyframes: AtomicUsize,
@@ -126,6 +127,14 @@ impl DisplaySource for FakeDisplay {
             width: 1920,
             height: 1080,
         })
+    }
+
+    fn output_refresh_hz(&self, _index: usize) -> Option<u16> {
+        let rx = self.0.finish_refresh.as_ref()?;
+        rx.lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))
+            .ok()
     }
 
     fn match_refresh(&self, _index: usize, _width: u32, _height: u32, _fps: u32) -> Option<u32> {
@@ -1298,6 +1307,48 @@ impl crate::backend::AudioSource for WaitingAudio {
             .expect("video released audio");
         Err("no audio".into())
     }
+}
+
+#[tokio::test]
+async fn ack_and_first_encode_do_not_wait_for_the_display_refresh_probe() {
+    let (release, probe) = std::sync::mpsc::channel();
+    let state = Arc::new(FakeState {
+        finish_refresh: Some(Mutex::new(probe)),
+        immediate_frame: Some(tokio::sync::Notify::new()),
+        ..FakeState::default()
+    });
+    let backends = test_backends(&state, FakePrompter::control());
+    let (mut client, host_side) = tokio::io::duplex(64 * 1_024);
+    let server = tokio::spawn(async move {
+        crate::session::serve_client(
+            tokio::io::BufStream::new(host_side),
+            peer(),
+            &test_config(),
+            &backends,
+            ViewerAccess::new(false, Instant::now()),
+            MediaKeys::default(),
+            None,
+        )
+        .await
+    });
+    client.write_all(&hello_packet()).await.unwrap();
+    assert_eq!(next_packet(&mut client).await.0, TYPE_ACK);
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        state.immediate_frame.as_ref().unwrap().notified(),
+    )
+    .await
+    .expect("first picture can encode before the display ceiling is known");
+    release.send(120).unwrap();
+    let (kind, caps) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_CAPABILITIES);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&caps).unwrap()["maxFps"],
+        120
+    );
+    assert_eq!(next_packet(&mut client).await.0, oyna_protocol::TYPE_VIDEO);
+    drop(client);
+    let _ = server.await.unwrap();
 }
 
 #[tokio::test]

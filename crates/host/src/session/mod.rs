@@ -267,11 +267,6 @@ where
         .as_ref()
         .map_or(config.monitor, |lease| lease.monitor());
 
-    // Plan 08 M1: the highest rate this host can produce, and the screen the
-    // viewer is watching once it says. The two together cap the frame rate.
-    let host_max_fps = backends.display.output_refresh_hz(monitor);
-    let mut display_policy = DisplayPolicy::new(host_max_fps, config.fps);
-
     let display = backends.display.display(monitor)?;
     let width = display.width & !1;
     let height = display.height & !1;
@@ -656,8 +651,11 @@ where
     // Desk/Game switch and never sends `SET_MODE`.
     let game_offered = gamepad_offered.map(|_| oyna_protocol::GameCapability::current());
     let mut extras = extras::SessionExtras::new(access, trust.is_some());
-    // Resolve optional capabilities while the native workers are opening.
-    // Only the audio flags depend on the result of an open.
+    // The output ceiling is advertised in capabilities, not in the ACK.
+    // Query the selected display after any requested refresh switch, off
+    // the async worker, while capture opens and the writer flushes the ACK.
+    let output = Arc::clone(&backends.display);
+    let refresh = tokio::task::spawn_blocking(move || output.output_refresh_hz(monitor));
     let wake = wake_interfaces(trust.is_some(), backends.wake.as_deref());
     // Run `read_packet` in its own task so `tokio::select!` only polls a
     // cancel-safe `mpsc::Receiver`: firing `cursor_tick` or a notice mid-frame
@@ -690,7 +688,7 @@ where
     let mut deferred = None;
     // Poll the activation while either native backend is starting. UDP can
     // carry the cached IDR even if audio has not reported its capabilities.
-    let (audio_result, opened) = {
+    let (audio_result, opened, refresh_result) = {
         let opening = async {
             let audio = async {
                 match audio_started {
@@ -708,7 +706,7 @@ where
                     () = sink.tcp_picture_ready.notified() => None,
                 }
             };
-            tokio::join!(audio, video)
+            tokio::join!(audio, video, refresh)
         };
         tokio::pin!(opening);
         loop {
@@ -731,6 +729,11 @@ where
             }
         }
     };
+    let host_max_fps = refresh_result.unwrap_or_else(|error| {
+        tracing::warn!(%error, "display refresh probe unavailable");
+        None
+    });
+    let mut display_policy = DisplayPolicy::new(host_max_fps, config.fps);
     let audio_capture = match audio_result {
         Some(Ok(capture)) => Some(capture),
         Some(Err(error)) => {
