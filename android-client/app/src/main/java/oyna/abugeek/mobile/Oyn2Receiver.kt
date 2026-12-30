@@ -5,7 +5,10 @@ import android.util.Log
 /**
  * Thin JNI owner for the repository's Rust OYN2 receiver.
  *
- * All calls must be made from the same UDP coroutine. The returned frame
+ * The UDP worker, playback settings and shutdown share one native handle.
+ * Serialize each JNI call with replacement and release. Rust requires
+ * exclusive access until the call returns, including during teardown.
+ * The returned frame
  * buffer starts with the same 12-byte OYN1 video prefix used by TCP:
  * [u64 pts][u8 keyframe][3 reserved][Annex-B access unit].
  */
@@ -16,13 +19,13 @@ class Oyn2Receiver(private val sessionId: Int, token: ByteArray? = null) : AutoC
         nativeNew(sessionId)
     }
 
-    fun ingest(data: ByteArray, length: Int = data.size): Int {
+    @Synchronized fun ingest(data: ByteArray, length: Int = data.size): Int {
         val current = handle
         return if (current != 0L) nativeIngest(current, data, length) else -1
     }
 
     /** Returns the next completed/reordered frame or null when none is ready. */
-    fun pop(): ByteArray? {
+    @Synchronized fun pop(): ByteArray? {
         val current = handle
         return if (current == 0L) null else nativePop(current)
     }
@@ -32,24 +35,24 @@ class Oyn2Receiver(private val sessionId: Int, token: ByteArray? = null) : AutoC
      * [u64 pts][u32 sequence][u32 lostBefore][u32 sampleRate][u8 channels]
      * [u8 encoding][2 reserved][Opus packet].
      */
-    fun popAudio(): ByteArray? {
+    @Synchronized fun popAudio(): ByteArray? {
         val current = handle
         return if (current == 0L) null else nativePopAudio(current)
     }
 
     /** received, duplicates, late, recovered, lost, nacks, malformed. */
-    fun audioStats(): LongArray? {
+    @Synchronized fun audioStats(): LongArray? {
         val current = handle
         return if (current == 0L) null else nativeAudioStats(current)
     }
 
     /** Polls reorder deadlines and returns whether an IDR should be requested. */
-    fun poll(): Boolean {
+    @Synchronized fun poll(): Boolean {
         val current = handle
         return current != 0L && nativePoll(current)
     }
 
-    fun control(): ByteArray? {
+    @Synchronized fun control(): ByteArray? {
         val current = handle
         return if (current == 0L) null else nativeControl(current)
     }
@@ -59,23 +62,23 @@ class Oyn2Receiver(private val sessionId: Int, token: ByteArray? = null) : AutoC
      * Returns null when the NACK must go over TCP: the session is unpaired or
      * the UDP uplink stopped getting answers.
      */
-    fun sealNack(control: ByteArray): ByteArray? {
+    @Synchronized fun sealNack(control: ByteArray): ByteArray? {
         val current = handle
         return if (current == 0L) null else nativeSealNack(current, control)
     }
 
     /** Smoothed NACK-to-repair round trip in microseconds; 0 before the first repair. */
-    fun repairRttUs(): Int {
+    @Synchronized fun repairRttUs(): Int {
         val current = handle
         return if (current == 0L) 0 else nativeRepairRttUs(current)
     }
 
-    fun report(rttMs: Int, frameIntervalMs: Int): ByteArray? {
+    @Synchronized fun report(rttMs: Int, frameIntervalMs: Int): ByteArray? {
         val current = handle
         return if (current == 0L) null else nativeReport(current, rttMs, frameIntervalMs)
     }
 
-    fun setFrameIntervalUs(intervalUs: Int) {
+    @Synchronized fun setFrameIntervalUs(intervalUs: Int) {
         val current = handle
         if (current != 0L) nativeSetFrameIntervalUs(current, intervalUs)
     }
@@ -86,14 +89,15 @@ class Oyn2Receiver(private val sessionId: Int, token: ByteArray? = null) : AutoC
      * the old handle is released. Returns false, leaving the receiver closed, if the
      * native receiver could not be built.
      */
-    fun useSessionKeys(token: ByteArray, nonce: ByteArray): Boolean {
+    @Synchronized fun useSessionKeys(token: ByteArray, nonce: ByteArray): Boolean {
         val old = handle
+        if (old == 0L) return false
         handle = nativeNewAuthenticatedSession(sessionId, token, nonce)
-        if (old != 0L) nativeFree(old)
+        nativeFree(old)
         return handle != 0L
     }
 
-    override fun close() {
+    @Synchronized override fun close() {
         val current = handle
         handle = 0L
         if (current != 0L) {

@@ -510,6 +510,7 @@ class StreamClient(
     @Volatile
     private var udpReceiver: Oyn2Receiver? = null
 
+    @Volatile
     private var udpJob: Job? = null
     private var udpPort = 0
     private var udpSessionId = 0
@@ -2035,9 +2036,6 @@ class StreamClient(
         } finally {
             runCatching { receiver.close() }
             runCatching { socket.close() }
-            if (udpReceiver === receiver) {
-                udpReceiver = null
-            }
         }
     }
 
@@ -2316,11 +2314,11 @@ class StreamClient(
         runningUdp?.cancel()
         runCatching { udpSocket?.close() }
         udpSocket = null
-        if (runningUdp == null) {
-            val receiver = udpReceiver
-            udpReceiver = null
-            receiver?.close()
-        }
+        // Cancellation can happen before the worker enters its finally
+        // block. The receiver serializes close with in-flight JNI calls.
+        val receiver = udpReceiver
+        udpReceiver = null
+        receiver?.close()
         val current = socket
         socket = null
         runCatching { current?.close() }
