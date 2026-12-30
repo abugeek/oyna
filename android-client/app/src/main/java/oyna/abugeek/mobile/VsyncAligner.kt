@@ -60,6 +60,11 @@ class VsyncAligner(refreshRateHz: Float) {
         Handler(thread.looper).post { Choreographer.getInstance().postFrameCallback(callback) }
     }
 
+    /** Leave a refresh for the first picture, then use the next slot
+     * instead of waiting out the full Desk jitter target. */
+    fun firstFollowUpTarget(firstNs: Long, readyNs: Long, targetNs: Long): Long =
+        limitStartupTarget(firstNs, readyNs, targetNs, periodNs)
+
     /** Returns the release time for a frame intended to be shown at [targetNs]. */
     fun align(targetNs: Long, nowNs: Long = System.nanoTime()): Long {
         val anchor = vsyncNs
@@ -112,4 +117,12 @@ class VsyncAligner(refreshRateHz: Float) {
         const val RELEASE_EARLY_PERCENT = 50
         const val HYSTERESIS_PERCENT = 75
     }
+}
+
+// A second untimed buffer can displace the IDR. A full playout delay
+// can leave it waiting for a surface buffer return. Cap only early
+// targets and let the usual aligner choose and remember the actual slot.
+internal fun limitStartupTarget(firstNs: Long, readyNs: Long, targetNs: Long, periodNs: Long): Long {
+    if (readyNs - firstNs !in 0L until 80_000_000L) return targetNs
+    return minOf(targetNs, maxOf(readyNs, firstNs + 2 * periodNs))
 }

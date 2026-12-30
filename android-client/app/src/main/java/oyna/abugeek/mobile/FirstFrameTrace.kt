@@ -1,5 +1,7 @@
 package oyna.abugeek.mobile
 
+import android.os.Trace
+
 /** All times are local System.nanoTime values, including MediaCodec render times. */
 class FirstFrameTrace(tapNs: Long, createdNs: Long, linkTapNs: Long = 0L) {
     private fun recent(time: Long, now: Long) = time > 0 && time <= now && now - time <= 30_000_000_000L
@@ -34,5 +36,16 @@ class FirstFrameTrace(tapNs: Long, createdNs: Long, linkTapNs: Long = 0L) {
     companion object {
         const val EXTRA_LINK_TAP_NS = "oyna.linkTapNs"
         const val EXTRA_TAP_NS = "oyna.cardTapNs"
+    }
+}
+
+// Fixed section names only. No peer, media or session identifiers in Perfetto.
+internal inline fun traceStartup(section: String, action: () -> Unit) {
+    if (!Trace.isEnabled()) return action()
+    Trace.beginSection(section)
+    try {
+        action()
+    } finally {
+        Trace.endSection()
     }
 }

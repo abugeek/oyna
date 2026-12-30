@@ -164,13 +164,52 @@ python3 scripts/measure-startup.py --stage decoder --expected-attempts 20 androi
 * `capture_to_keyframe_ms` ends at the first encoded keyframe. `paused=true` describes a preconnect. The encoder interval overlaps host startup.
 * Android allocates MediaCodec after negotiation and can wait for the surface before configuring. `create_ms` includes worker dispatch. `surface_wait_ms` is only the additional wait after allocation. `arrival_to_feed_ms` runs from the first accepted keyframe's arrival through input submission. Only the viewer's `oyna_startup` trace measures presentation.
 
-#### Live capture and Android surface measurements
+#### Tracing a SurfaceView open with Perfetto
+
+Use a debuggable Android viewer on a physical device. Start a short trace in one terminal, then open the same host up to five times in 18 seconds. Use one viewer, keep the format fixed and avoid resizing. Each decoder recreation creates a new first release. Save logcat timing lines separately. Keep raw traces local since they can include unrelated window names.
+
+```sh
+trace=/data/misc/perfetto-traces/oyna-$$.perfetto-trace
+adb -s "$ANDROID_SERIAL" shell -T perfetto --txt -c - -o "$trace" < scripts/perfetto/android-startup.pbtxt
+adb -s "$ANDROID_SERIAL" pull "$trace" oyna.perfetto-trace && adb -s "$ANDROID_SERIAL" shell rm "$trace"
+trace_processor query -f scripts/perfetto/android-startup.sql oyna.perfetto-trace
+```
+
+The query starts at MediaCodec output release. It looks for events within one second, stopping at the next release that starts a decoder. A missing vendor event, an already mounted control or a missing frame timeline leaves a blank field. The window display column uses the display frame token of the first MainActivity redraw after the reveal request. It describes the window over the video. Buffer availability, the window redraw and callback **delivery** are distinct from the MediaCodec render timestamp. Keep using `oyna_startup` from an untraced batch to evaluate the 300 ms target.
+
+On the HONOR, one trace showed a 511 ms gap before the next buffer, with the first transaction callback already complete at 18 ms. Another showed control composition starting during release. The reveal request waited 78 ms. Releasing several pictures immediately sometimes displaced the first one. Clearing the cover at input submission could expose an empty surface.
+
+With the updated Android client, SurfaceView submits the first output with its local ready time. During initial Desk playback, the second output can target at most two display periods after the first, bounded by readiness. The normal vsync alignment still applies. This adjustment expires after 80 ms or a render report. Subsequent frames keep the adaptive playback clock. The first output works on its own even if no second picture arrives.
+
+On confirmed SurfaceView launches the app posts control composition after the first draw that hides the opening screen. A timeout keeps controls accessible on slow connections. The 300 ms fallback starts at launch and restarts once on the initial video format if controls are still absent. The reveal also arms a 300 ms fallback in case the draw never runs. Errors mount controls immediately. The physical link test checks the disconnect action on every open.
+
+#### HONOR X8, Android 13, physical device
+
+A five-open Perfetto trace on the updated build showed the video buffer available at a median 1.0 ms after release. The median reveal request was 0.34 ms and the main window redraw reached the display at 36.3 ms. The median MediaCodec render timestamp was 68.2 ms after decode. Callback delivery took a median 151.5 ms after release. The trace processor discarded six negative timestamps. All five release, reveal and callback sequences were present. These trace samples are separate from the following untraced runs.
+
+The same Android debug build settings, temporary pinned Wi-Fi link, view-only H.264 and no audio were used for every row. Each batch starts a fresh Mac host and includes all 20 opens, from link confirmation through the MediaCodec surface timestamp. The reference revision was `87dde49f`. The live test captured 1114 × 720 at 30 fps unless otherwise noted. The replay used a two-second synthetic H.264 pattern encoded once at the same resolution and rate. It bypasses desktop capture and has different frame arrival timing.
+
+| Condition | Click to decoded (ms) | Decoded to display (ms) | Total (ms) | Under 300 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Live, before | 249.6 / 382.1 | 98.1 / 147.0 | 367.7 / 475.6 | 1/20 |
+| Live, updated | 259.7 / 440.2 | 77.0 / 91.8 | 333.0 / 509.2 | 5/20 |
+| Replay, before | 235.7 / 306.8 | 46.0 / 79.3 | 288.4 / 345.3 | 12/20 |
+| Replay, updated | 215.5 / 466.9 | 48.9 / 66.6 | 276.0 / 500.7 | 12/20 |
+| Earlier live reference | 258.7 / 378.9 | 99.2 / 128.8 | 362.7 / 470.4 | 0/20 |
+| Updated with heavy host load | 384.8 / 874.9 | 99.6 / 148.1 | 485.7 / 1026.6 | 0/20 |
+| Live repeat, 60 fps host limit, 30 fps negotiated | 309.7 / 502.5 | 53.5 / 126.6 | 360.5 / 629.1 | 0/20 |
+
+Values are median / nearest-rank p95. The two live comparison runs used consecutive installs after the Mac load subsided. In the earlier pair, host capture to first keyframe rose from 111.2 to 189.6 ms at the median and from 133.4 to 508.2 ms at p95. Keep those rows separate. Wi-Fi and CPU load varied between runs. The pinned-link runs do not verify paired device cards.
+
+In the matched live comparison, 7/20 updated opens already exceeded 300 ms at decoder output. All seven took over 100 ms to negotiate. The p95 time from connection start to authentication readiness was 245.3 ms. The first render report matched the first released presentation timestamp in 18/20 opens, compared with 20/20 before. This comparison cannot establish whether every released picture was visible.
+
+#### Earlier live capture and Android surface measurements
 
 A release Rust host on the Mac captured the desktop at 1114 × 720, H.264, 30 fps, view-only, without audio. The phones used temporary pinned TLS links over Wi-Fi. Android starts at link confirmation and ends at the MediaCodec render timestamp. iOS starts at Connect and ends at Metal presentation. The Mac uses the pinned Metal loopback test with no standby lead. Paired device cards and Windows remain unverified. Each table row includes all 20 attempts per build, including the first open of a fresh host process.
 
 For the first SurfaceView picture in Desk mode, Android requests the panel’s highest rate. The first render callback restores playback cadence, with a one-second timeout if the callback is missing. The HONOR system log recorded a request for 90 Hz followed by 30 Hz.
 
-Android creates the video surface and a native opening screen during the first layout. Confirmed launches skip the window transition. The opening screen hides at first output release. Session controls are mounted on the first render callback, on a connection error, or after 300 ms if still waiting. Other launches show controls immediately. The final device test checks the visible disconnect action after measuring each presentation.
+That Android build creates the video surface and a native opening screen during the first layout. Confirmed launches skip the window transition. The opening screen hides at first output release. In that build session controls are mounted on the first render callback, on a connection error, or after 300 ms if still waiting. Other launches show controls immediately. The final device test checks the visible disconnect action after measuring each presentation.
 
 | Viewer | Baseline under 300 ms | Updated under 300 ms | Baseline median / p95 (ms) | Updated median / p95 (ms) | Host median to first keyframe (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |

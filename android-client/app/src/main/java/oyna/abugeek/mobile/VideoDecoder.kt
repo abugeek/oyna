@@ -371,7 +371,7 @@ class VideoDecoder(
                             telemetry?.onPresented(nanoTime, ptsUs)
                             if (firstRender) {
                                 firstRender = false
-                                onFirstRender()
+                                traceStartup("Oyna.firstRenderCallback") { onFirstRender() }
                             }
                             if (startup?.pending == true) {
                                 startup.presented(nanoTime, texture = false)?.let {
@@ -485,6 +485,7 @@ class VideoDecoder(
     private fun drainLoop(decoder: MediaCodec, cache: Pair<DecoderFormat, Headers>?) {
         val info = MediaCodec.BufferInfo()
         var awaitingPicture = true
+        var firstReleaseNs = 0L
         try {
             while (codec === decoder) {
                 when (val index = decoder.dequeueOutputBuffer(info, OUTPUT_TIMEOUT_US)) {
@@ -507,9 +508,16 @@ class VideoDecoder(
                         } else if (awaitingPicture || immediateRelease || clock.mode == SessionModeFfi.GAME) {
                             // Seed the normal clock above, but never make a blank
                             // surface wait out the initial jitter-buffer target.
-                            if (awaitingPicture) startup?.ready(readyNs)
-                            // Leave the first frame untimed, even in Desk mode.
-                            decoder.releaseOutputBuffer(index, true)
+                            if (awaitingPicture) {
+                                startup?.ready(readyNs)
+                                firstReleaseNs = readyNs
+                                traceStartup("Oyna.firstRelease") {
+                                    if (reportRenders) decoder.releaseOutputBuffer(index, readyNs)
+                                    else decoder.releaseOutputBuffer(index, true)
+                                }
+                            } else {
+                                decoder.releaseOutputBuffer(index, true)
+                            }
                             vsync?.reset()
                             telemetry?.onReleased(info.presentationTimeUs, readyNs, readyNs)
                         } else if (lateNs > CATCH_UP_ASAP_LATE_NS) {
@@ -520,12 +528,18 @@ class VideoDecoder(
                             vsync?.reset()
                             telemetry?.onReleased(info.presentationTimeUs, targetNs, readyNs)
                         } else {
-                            val releaseNs = maxOf(
-                                vsync?.align(targetNs, readyNs) ?: targetNs,
-                                readyNs,
-                            )
-                            decoder.releaseOutputBuffer(index, releaseNs)
-                            telemetry?.onReleased(info.presentationTimeUs, targetNs, readyNs)
+                            val aligner = vsync
+                            val followUp = decoded == 1L && reportRenders && startup?.pending == true
+                            val target = if (followUp && aligner != null) {
+                                aligner.firstFollowUpTarget(firstReleaseNs, readyNs, targetNs)
+                            } else targetNs
+                            val releaseNs = aligner?.align(target, readyNs) ?: maxOf(target, readyNs)
+                            if (followUp) {
+                                traceStartup("Oyna.nextRelease") { decoder.releaseOutputBuffer(index, releaseNs) }
+                            } else {
+                                decoder.releaseOutputBuffer(index, releaseNs)
+                            }
+                            telemetry?.onReleased(info.presentationTimeUs, target, readyNs)
                         }
                         decoded++
                         if (awaitingPicture) {

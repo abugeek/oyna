@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import java.util.Locale
 import kotlin.math.abs
@@ -92,9 +93,11 @@ class MainActivity : ComponentActivity() {
     private val mountControls = Runnable {
         if (!controlsMounted && !isFinishing && !isDestroyed) {
             controlsMounted = true
-            root.addView(androidx.compose.ui.platform.ComposeView(this).apply {
-                setContent { MaterialTheme(colorScheme = darkColorScheme()) { SessionOverlay() } }
-            })
+            traceStartup("Oyna.controls") {
+                root.addView(androidx.compose.ui.platform.ComposeView(this).apply {
+                    setContent { MaterialTheme(colorScheme = darkColorScheme()) { SessionOverlay() } }
+                })
+            }
         }
     }
     /** What the person calls the other device; never its address (§3). */
@@ -524,7 +527,7 @@ class MainActivity : ComponentActivity() {
         // A confirmed open can draw the picture before composing the
         // controls. Keep controls reachable if the host is slow or silent.
         if (openingClient != null) {
-            root.postDelayed(mountControls, 300)
+            deferControls()
         } else {
             mountControls.run()
         }
@@ -973,8 +976,19 @@ class MainActivity : ComponentActivity() {
         wifiLock = null
     }
 
+    private fun deferControls() {
+        root.removeCallbacks(mountControls)
+        root.postDelayed(mountControls, 300)
+    }
+
     private fun revealSession() {
-        openingCurtain.visibility = View.INVISIBLE
+        traceStartup("Oyna.reveal") { openingCurtain.visibility = View.INVISIBLE }
+        if (!controlsMounted && surfaceView is SurfaceView) {
+            // Give the reveal its own traversal. Inflating Compose in the
+            // same draw can keep an opaque window over an already queued IDR.
+            deferControls()
+            root.doOnPreDraw { it.post(mountControls) }
+        }
     }
 
     // This activity is exported. Only a live, single-use ticket for the exact
@@ -1083,14 +1097,7 @@ class MainActivity : ComponentActivity() {
             onKeyframeNeeded = { stream.requestKeyframe() },
             onDecoderUnsupported = { runOnUiThread { handleDecoderUnsupported() } },
             onFirstFrame = { runOnUiThread { if (client === stream) revealSession() } },
-            onFirstRender = {
-                runOnUiThread {
-                    if (client === stream) {
-                        restoreVideoCadence()
-                        mountControls.run()
-                    }
-                }
-            },
+            onFirstRender = { runOnUiThread { restoreVideoCadence() } },
             onShape = { wide -> runOnUiThread { if (client === stream) shapePicture(wide) } },
             onWarmUp = { codec, width, height, fps -> recordDecodeWarmUp(codec, width, height, fps) },
         )
@@ -1196,6 +1203,11 @@ class MainActivity : ComponentActivity() {
                         size.codec,
                         stream.framesChannel,
                     )
+                    // A slow negotiation can put the opening timeout right
+                    // on top of the first draw. Extend once, only for video.
+                    if (lastVideoSize == null && !controlsMounted && surfaceView is SurfaceView) {
+                        deferControls()
+                    }
                     lastVideoSize = size
                     stats.configure(size.transport, size.fps)
                     clock.setFrameRate(size.fps)
