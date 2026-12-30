@@ -30,7 +30,9 @@ STAGES = {
     "capture": ("oyna_capture_setup", ("content_wait", "filter_ready", "live"), r" fallback=(true|false)"),
     "keyframe": ("oyna_host_startup", ("capture_to_keyframe", "encode"),
                  r" bytes=[0-9]{1,15} paused=(true|false) codec=[0-9]{1,3}"),
+    "prepare": ("oyna_vt_prepare", ("prepare",), r" standby=(true|false)"),
     "submit": ("oyna_vt_startup", ("submit",), ""),
+    "callback": ("oyna_vt_output", ("callback", "assembly"), ""),
     "decoder": ("oyna_decoder", ("create", "surface_wait", "arrival_to_feed"), ""),
     "dial": ("oyna_dial", ("dispatch", "tcp", "tls", "proof", "adopt"),
              r"(?: redial=(?:true|false))? path=(device|pinned|upgrade)"),
@@ -54,8 +56,8 @@ def collect_stage(lines, stage):
         if stage == "capture" and values[0] > values[1]:
             rejected += 1
             continue
-        group = {"capture": "fallback", "keyframe": "paused", "dial": "path"}.get(stage)
-        key = f"{group}={match.groups()[-1]}" if group else {"submit": "macos", "decoder": "android"}[stage]
+        group = {"capture": "fallback", "keyframe": "paused", "prepare": "standby", "dial": "path"}.get(stage)
+        key = f"{group}={match.groups()[-1]}" if group else ("android" if stage == "decoder" else "macos")
         groups[key].append(values)
     return groups, rejected
 
@@ -138,7 +140,7 @@ def main():
     detail.add_argument("--negotiation", action="store_true",
                         help="Summarize mobile negotiation milestones separately from presentation")
     detail.add_argument("--stage", choices=STAGES,
-                        help="Report host capture, VideoToolbox submission, first keyframe or Android dial or decoder diagnostics")
+                        help="Report host capture, VideoToolbox, first keyframe or Android dial or decoder diagnostics")
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args()
     if args.expected_attempts is not None and args.expected_attempts < 1:
@@ -180,8 +182,14 @@ def main():
         assert rejected == 2 and groups == {"fallback=true": [[15, 25, 60]], "fallback=false": [[15, 25, 60]]}
         host = "oyna_host_startup capture_to_keyframe_us=90 encode_us=30 bytes=300 paused=false codec=1"
         assert collect_stage([host, setup], "keyframe") == ({"paused=false": [[90, 30]]}, 0)
+        prepare = "oyna_vt_prepare prepare_us=12 standby=true"
+        assert collect_stage([prepare, prepare.replace("true", "false"), prepare.replace("true", "unknown"),
+                              host], "prepare") == ({"standby=true": [[12]], "standby=false": [[12]]}, 1)
         submit = "oyna_vt_startup submit_us=17"
         assert collect_stage([submit, submit + " extra", host], "submit") == ({"macos": [[17]]}, 1)
+        output = "oyna_vt_output callback_us=43000 assembly_us=21"
+        assert collect_stage([output, output + " extra", output.replace("21", "-1"),
+                              output.split(" assembly")[0], submit], "callback") == ({"macos": [[43000, 21]]}, 3)
         decode = "oyna_decoder create_us=30 surface_wait_us=0 arrival_to_feed_us=3"
         assert collect_stage([decode, decode + " extra"], "decoder") == ({"android": [[30, 0, 3]]}, 1)
         dial = "oyna_dial dispatch_us=1 tcp_us=223 tls_us=71 proof_us=19 adopt_us=3 path=pinned"

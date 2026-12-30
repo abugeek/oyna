@@ -130,6 +130,9 @@ impl EncoderCallback {
 
 impl sys::VtOutput for EncoderCallback {
     fn on_sample(&self, sample: &sys::CMSampleBuffer) {
+        // Measure entry before reading the sample or taking assembly locks.
+        let callback =
+            (!self.opening.delivered.load(Ordering::Relaxed)).then(sys::monotonic_now_us);
         let keyframe = sys::is_keyframe(sample);
         let Some(encoded) = sys::encoded_sample(sample, self.codec, keyframe) else {
             return;
@@ -176,10 +179,19 @@ impl sys::VtOutput for EncoderCallback {
             capture_host_us,
             send_host_us: sys::monotonic_now_us(),
         };
-        if keyframe && !buffer.is_empty() {
-            self.opening.delivered.store(true, Ordering::Relaxed);
-        }
+        let first = callback.is_some()
+            && keyframe
+            && !buffer.is_empty()
+            && !self.opening.delivered.swap(true, Ordering::Relaxed);
+        let end = frame.send_host_us;
         self.sink.on_encoded(frame);
+        if first && let Some(at) = callback {
+            tracing::info!(
+                callback_us = at.saturating_sub(capture_host_us),
+                assembly_us = end.saturating_sub(at),
+                "oyna_vt_output"
+            );
+        }
     }
 }
 
@@ -209,6 +221,83 @@ pub(crate) fn prepare_hardware() {
             );
         }
         Err(error) => tracing::debug!(%error, "VideoToolbox warmup unavailable"),
+    }
+}
+
+/// A fresh session has no media sink or timeline until its synthetic
+/// keyframe has been discarded. No previous viewer's encoder is reused.
+#[derive(Default)]
+struct UnboundOutput {
+    ready: AtomicBool,
+    target: OnceLock<Arc<EncoderCallback>>,
+}
+
+impl sys::VtOutput for UnboundOutput {
+    fn on_sample(&self, sample: &sys::CMSampleBuffer) {
+        if let Some(target) = self.target.get() {
+            target.on_sample(sample);
+        } else if sys::is_keyframe(sample) {
+            self.ready.store(true, Ordering::Release);
+        }
+    }
+}
+
+pub(crate) struct PreparedEncoder {
+    encoder: VtEncoder,
+    output: Arc<UnboundOutput>,
+    codec: WireCodec,
+}
+
+impl PreparedEncoder {
+    pub(crate) fn prepare(
+        codec: WireCodec,
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate_bps: u32,
+        quality_factor: f64,
+    ) -> Option<Self> {
+        let output = Arc::new(UnboundOutput::default());
+        let encoder = VtEncoder::create(
+            codec,
+            width,
+            height,
+            fps,
+            bitrate_bps / 1000,
+            RateControl::Quality,
+            quality_factor,
+            output.clone(),
+        )
+        .ok()?;
+        let buffer = sys::create_pixel_buffer(width as usize, height as usize).ok()?;
+        sys::fill_test_pattern(&buffer, 0).ok()?;
+        // Real timestamps are nonnegative, including a still with no clock.
+        encoder.encode(&buffer, -1, true).ok()?;
+        Some(Self {
+            encoder,
+            output,
+            codec,
+        })
+    }
+
+    pub(crate) fn ready(&self) -> bool {
+        self.output.ready.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn bind(
+        self,
+        sink: Arc<dyn FrameSink>,
+        timeline: Arc<MediaTimeline>,
+    ) -> Option<Encoder> {
+        if !self.ready() {
+            return None;
+        }
+        let callback = Arc::new(EncoderCallback::new(sink, self.codec, timeline));
+        self.output.target.set(callback.clone()).ok()?;
+        Some(Encoder {
+            encoder: Mutex::new(self.encoder),
+            callback,
+        })
     }
 }
 
@@ -265,7 +354,11 @@ impl Encoder {
         let Ok(encoder) = self.encoder.lock() else {
             return;
         };
-        if let Err(status) = encoder.encode(buffer, pts_us, force_keyframe) {
+        if let Err(status) = encoder.encode(
+            buffer,
+            i64::try_from(pts_us).unwrap_or(i64::MAX),
+            force_keyframe,
+        ) {
             tracing::warn!(status, "VideoToolbox rejected a frame");
             return;
         }
@@ -276,6 +369,10 @@ impl Encoder {
             tracing::info!(submit_us, "oyna_vt_startup");
             (pts_us, capture_host_us)
         });
+    }
+
+    pub(crate) fn has_keyframe(&self) -> bool {
+        self.callback.opening.delivered.load(Ordering::Relaxed)
     }
 
     pub(crate) fn opening_pending(&self, pts_us: u64, now_us: u64) -> bool {

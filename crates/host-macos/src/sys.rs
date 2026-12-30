@@ -1787,7 +1787,7 @@ impl VtEncoder {
     pub(crate) fn encode(
         &self,
         buffer: &CVImageBuffer,
-        pts_us: u64,
+        pts_us: i64,
         force_keyframe: bool,
     ) -> Result<(), i32> {
         let keys = vt_keys();
@@ -1806,7 +1806,7 @@ impl VtEncoder {
         }
         // SAFETY: `CMTimeMake` accepts any value/timescale pair; an invalid
         // result is rejected by VideoToolbox rather than misbehaving.
-        let pts = unsafe { CMTime::new(i64::try_from(pts_us).unwrap_or(i64::MAX), 1_000_000) };
+        let pts = unsafe { CMTime::new(pts_us, 1_000_000) };
         let mut info_flags = VTEncodeInfoFlags::empty();
         // SAFETY: `buffer` is a live NV12 IOSurface-backed image buffer, the
         // session is alive, and `info_flags` is a valid out-pointer.

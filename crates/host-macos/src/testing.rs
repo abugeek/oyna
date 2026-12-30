@@ -512,3 +512,57 @@ fn measure_encoder_startup() {
         }
     }
 }
+
+/// An encoder may be adopted only after the private sample completed. Check
+/// the first real image is independently decodable and starts its own clock.
+#[cfg(test)]
+#[test]
+#[ignore = "requires VideoToolbox on a Mac"]
+fn prepared_encoder_discards_private_picture_and_starts_with_real_idr() {
+    use crate::annexb::annexb_nal_types;
+    use crate::encoder::PreparedEncoder;
+    use std::time::Instant;
+    struct Frames(std::sync::mpsc::Sender<(bool, u64, Vec<u8>)>);
+    impl FrameSink for Frames {
+        fn on_encoded(&self, frame: EncodedFrame<'_>) {
+            let _ = self
+                .0
+                .send((frame.keyframe, frame.pts_us, frame.data.to_vec()));
+        }
+    }
+    let buffer = sys::create_pixel_buffer(1280, 720).unwrap();
+    sys::fill_test_pattern(&buffer, 17).unwrap();
+    for codec in [WireCodec::H264, WireCodec::Hevc] {
+        let prepared =
+            PreparedEncoder::prepare(codec, 1280, 720, 30, 8_000_000, DEFAULT_QUALITY_FACTOR)
+                .unwrap();
+        let start = Instant::now();
+        while !prepared.ready() && start.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let timeline = MediaTimeline::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let encoder = prepared
+            .bind(Arc::new(Frames(tx)), Arc::clone(&timeline))
+            .unwrap();
+        assert!(rx.try_recv().is_err());
+        assert_eq!(timeline.base_us(), None);
+        encoder.encode(&buffer, 1_000_000, sys::monotonic_now_us(), true);
+        let (keyframe, pts, data) = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(keyframe);
+        assert_eq!(pts, 0);
+        assert_eq!(timeline.base_us(), Some(1_000_000));
+        let units = annexb_nal_types(codec, &data);
+        for kind in codec.required_parameter_sets() {
+            assert!(units.contains(kind));
+        }
+        match codec {
+            WireCodec::H264 => assert!(units.contains(&5)),
+            WireCodec::Hevc => assert!(units.contains(&19) || units.contains(&20)),
+        }
+        encoder.encode(&buffer, 1_033_333, sys::monotonic_now_us(), false);
+        assert!(rx.recv_timeout(Duration::from_secs(3)).unwrap().1 > pts);
+        encoder.finish();
+        assert!(rx.try_recv().is_err());
+    }
+}

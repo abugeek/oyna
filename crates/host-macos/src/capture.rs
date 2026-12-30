@@ -16,6 +16,9 @@ use oyna_host_engine::{
 };
 use oyna_transport::codec::{Codec, CodecSet};
 
+mod standby;
+use standby::Standby;
+
 use crate::annexb::WireCodec;
 use crate::displays;
 use crate::encoder::{DEFAULT_QUALITY_FACTOR, Encoder, QUALITY_MAX_FPS, constant_quality_for};
@@ -47,6 +50,8 @@ pub struct MacDisplaySource {
     codecs: OnceLock<CodecSet>,
     /// At most one metadata lookup, never pixels or a running stream.
     pending: Mutex<Option<PendingDisplay>>,
+    /// Only fresh, unbound encoders for a rapid reconnect.
+    standby: Arc<Standby>,
     show_cursor: bool,
     quality_factor: f64,
     /// Whether a viewer may switch the display's refresh rate (plan 09-M5).
@@ -76,6 +81,7 @@ impl Default for MacDisplaySource {
             stats: Arc::new(CaptureStats::default()),
             codecs: OnceLock::new(),
             pending: Mutex::new(None),
+            standby: Arc::default(),
             // The Swift CLI streams the cursor unless `--no-cursor` is given.
             show_cursor: true,
             quality_factor: DEFAULT_QUALITY_FACTOR,
@@ -255,6 +261,7 @@ impl DisplaySource for MacDisplaySource {
         let timeline = Arc::clone(&self.timeline);
 
         let shared = Arc::new(SessionShared {
+            standby: Arc::clone(&self.standby),
             force_keyframe: Arc::clone(&config.force_keyframe),
             epoch_us: Arc::clone(&config.epoch_us),
             stats: Arc::clone(&self.stats),
@@ -303,7 +310,7 @@ impl DisplaySource for MacDisplaySource {
 }
 
 /// The geometry and codec one capture session runs at.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct SessionConfig {
     display_id: u32,
     codec: WireCodec,
@@ -328,6 +335,7 @@ impl SessionConfig {
 /// The parts of `CaptureConfig` the capture thread shares with the callbacks.
 #[derive(Default)]
 struct SessionShared {
+    standby: Arc<Standby>,
     /// The current encoder; replaced on an ABR reconfigure.
     encoder: Mutex<Option<Arc<Encoder>>>,
     /// Set by the engine (or by [`CaptureHandle::set_bitrate_bps`]) to ask for
@@ -681,6 +689,9 @@ fn run_capture(
             .store(sys::monotonic_now_us(), Ordering::Relaxed);
     }
 
+    // A reconnect negotiates again. Adaptive bitrate and in-session
+    // resizes should not change the initial settings we prepare for.
+    let initial = session;
     let mut running = match start_session(session, content, &shared, &timeline, sink) {
         Ok(running) => running,
         Err(error) => {
@@ -775,7 +786,19 @@ fn run_capture(
         }
     }
 
+    let delivered = running
+        .encoder
+        .as_ref()
+        .is_some_and(|encoder| encoder.has_keyframe());
     running.stop();
+    if delivered
+        && !shared
+            .pause
+            .as_ref()
+            .is_some_and(|pause| pause.load(Ordering::Relaxed))
+    {
+        shared.standby.replenish(initial);
+    }
 }
 
 /// One live stream plus the encoder its frames go to.
@@ -804,10 +827,19 @@ fn start_session(
     sink: Arc<dyn FrameSink>,
 ) -> Result<Running, String> {
     let started = Instant::now();
-    let encoder = Arc::new(start_encoder(&session, Arc::clone(&sink), timeline)?);
-    tracing::debug!(
-        encoder_us = started.elapsed().as_micros() as u64,
-        "VideoToolbox prepared"
+    let warm = shared
+        .standby
+        .take(session)
+        .and_then(|ready| ready.bind(Arc::clone(&sink), Arc::clone(timeline)));
+    let adopted = warm.is_some();
+    let encoder = Arc::new(match warm {
+        Some(encoder) => encoder,
+        None => start_encoder(&session, Arc::clone(&sink), timeline)?,
+    });
+    tracing::info!(
+        prepare_us = started.elapsed().as_micros() as u64,
+        standby = adopted,
+        "oyna_vt_prepare"
     );
     if let Ok(mut slot) = shared.encoder.lock() {
         *slot = Some(Arc::clone(&encoder));

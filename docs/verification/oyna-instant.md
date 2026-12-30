@@ -127,7 +127,7 @@ OYNA_FILE_KEYSTORE=1 OYNA_LIVE_VIEWER=1 OYNA_RIG_KEY_FILE="$RIG_KEY_FILE" \
 
 For device TLS, replace `OYNA_RIG_KEY_FILE` with `OYNA_RIG_DEVICE_DIR` pointing to a dedicated, previously paired, file-backed test identity. The test works on a disposable copy. Keep production identities out of this rig. On AC power, set `OYNA_RIG_WARMUP_MS=100` or `500` to start preconnect that many milliseconds before the timed open. This interval starts after any UI hover delay. Omit it for immediate connections. The `standby_completed` lines report the result of each speculative call. Keep misses in the distribution and check the host log for extra handshakes. These samples have origin `connect`.
 
-The Rust Mac host warms VideoToolbox and ScreenCaptureKit once after the Screen Recording permission check. It creates and discards an encoder and a stream with no outputs. Warmup never starts capture or submits pixels. During main-display negotiation the host requests a fresh display list in parallel with permission and geometry checks. Capture can take that lookup once for the same main display within 250 ms. Display changes, expiry and resize use a new lookup.
+The Rust Mac host warms VideoToolbox and ScreenCaptureKit once after the Screen Recording permission check. It creates and discards an encoder and a stream with no outputs. This launch warmup never starts capture or submits pixels. During main-display negotiation the host requests a fresh display list in parallel with permission and geometry checks. Capture can take that lookup once for the same main display within 250 ms. Display changes, expiry and resize use a new lookup.
 
 The engine sends the ACK and starts native capture without waiting for the display's advertised maximum refresh rate. It probes the selected output on a blocking worker after any requested refresh switch. Capabilities still carry the result and precede TCP video. The viewer can activate a standby while the probe is running.
 
@@ -167,6 +167,33 @@ Only a fresh ticket matching the endpoint, device runtime and credential can sta
 On iOS the engine starts on the Connect action and can bind the local UDP port during TLS setup. The listener's bounded datagram queue holds packets that beat the TCP ACK. The engine starts reading those packets after the ACK selects UDP and installs a decoder. If the view is still laying out, only the latest decoded frame waits for the layer. Retries use the existing limit and generation check. Only a Metal presentation timestamp completes the trace.
 
 For a separate ordering check, an isolated Rust test host delayed TCP ACK writes by 320 ms. All six iPhone UDP attempts presented. The host logged the first keyframe before releasing the ACK in every case. The median interval from accepted ACK to video was 67.9 ms. The delay itself exceeds the entire budget, so keep this test out of normal timing batches.
+
+#### VideoToolbox callbacks and rapid reconnects
+
+After a stream delivers a keyframe and stops with sharing unpaused, the Rust Mac host can prepare one fresh encoder for a reconnect. This applies to constant quality at up to 1920 × 1080 and 60 fps. The slot expires three seconds after scheduling. The host prepares the original negotiated settings because adaptive changes during playback can differ from the next opening request. The display, codec, size, frame rate, bitrate, quality settings and cursor preference must all match.
+
+The new encoder receives one synthetic NV12 pattern without a media sink or timeline. Only its completed keyframe makes the encoder eligible for a single handoff. No previous screen image or compression session is reused. Opening capture still follows normal authorization. A busy, unfinished, mismatched or expired slot takes the regular startup path immediately. The first real picture requests its own keyframe.
+
+The hardware check exercises H.264 and HEVC. It checks the empty sink and unset clock, the first real picture's timestamp, keyframe and codec parameter sets, and output after a follow-up image.
+
+```sh
+cargo test -p oyna-host-macos --lib prepared_encoder_discards_private_picture_and_starts_with_real_idr -- --ignored
+```
+
+The physical test used the same Android 13 HONOR X8 debug viewer throughout. The confirmation button on a temporary pinned Wi-Fi link started the clock. The endpoint was the first MediaCodec surface render timestamp. Each attempt also checked for the disconnect control. The release Rust Mac host streamed view-only H.264 over UDP at 1114 × 720 and 30 fps with no audio or refresh change. The reference was `5bf417c3`. These numbers cover the link flow on this Mac and phone. Paired cards and Windows remain unverified.
+
+The final comparison used three CPU workers and four fresh hosts, ten opens each, in reference, updated, updated, reference order. Median runnable process counts were 13, 14, 14 and 12 respectively. All 40 attempts presented, including each host's first connection. Android logging overlapped the next batch once. The attempt counter restarted at one, so only the ten attempts before that restart count for the first batch. Values are median / nearest-rank p95 in milliseconds. The reconnect rows contain 18 samples each, so their p95 is also the maximum.
+
+| Run | Encode | Capture to keyframe | Phone video wait | Click to first frame | Under 300 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Reference, all | 48.1 / 105.8 | 179.5 / 305.5 | 202.7 / 336.6 | 434.2 / 600.8 | 0/20 |
+| Updated, all | 7.3 / 39.4 | 137.3 / 191.2 | 144.9 / 253.2 | 413.5 / 584.4 | 3/20 |
+| Reference, reconnects | 49.4 / 117.5 | 186.6 / 343.0 | 205.6 / 340.2 | 426.0 / 692.7 | 0/18 |
+| Updated, reconnects | 7.2 / 12.1 | 136.7 / 191.2 | 144.9 / 253.2 | 402.2 / 980.2 | 3/18 |
+
+All 18 updated reconnects adopted an encoder. Their median / maximum capture-to-callback time was 7.154 / 12.042 ms. Median keyframe size increased from 37,045 to 45,427 bytes. The two cold starts on the new host took 39.4 and 73.0 ms to encode. Nine of the 20 opens had already missed the budget at video arrival, four more at decoder output and four more at presentation. On the 980.2 ms open, negotiation took 856.9 ms, including 570.6 ms in TCP setup. The Mac encoded that picture in 6.7 ms.
+
+Load and Wi-Fi varied. An earlier standby version used the last adapted bitrate, so it matched only 10 of 18 reconnects. Even one of those matches took 945.6 ms to reach the callback under heavier load. The final sample cannot establish a hard bound. A separate experiment that primed during connection had a 7.9 ms median encode but a 2061.4 ms maximum across 16 opens. It was removed.
 
 #### VideoToolbox submission and Android presentation under load
 
@@ -259,17 +286,21 @@ All 40 updated live and replay opens logged `redial=false`. The timeout and repl
 
 #### Capture and Android decoder diagnostics
 
-Use the Rust Mac host log for capture, submission and keyframe timing. Use Android logcat for the decoder. These are independent distributions. A resolution change can start capture again during the same connection, so use one fixed configuration when checking an attempt count.
+Use the Rust Mac host log for capture, encoder preparation, submission, callback and keyframe timing. Use Android logcat for the decoder. These are independent distributions. A resolution change can start capture again during the same connection, so use one fixed configuration when checking an attempt count.
 
 ```sh
 python3 scripts/measure-startup.py --stage capture --expected-attempts 20 host.log
+python3 scripts/measure-startup.py --stage prepare --expected-attempts 20 host.log
 python3 scripts/measure-startup.py --stage submit --expected-attempts 20 host.log
+python3 scripts/measure-startup.py --stage callback --expected-attempts 20 host.log
 python3 scripts/measure-startup.py --stage keyframe --expected-attempts 20 host.log
 python3 scripts/measure-startup.py --stage decoder --expected-attempts 20 android.log
 ```
 
 * `content_wait_ms` is the remaining wait for the display list once the encoder is prepared. It is included in `filter_ready_ms`, which ends when the live stream is ready to start. `live_ms` covers starting the stream and checking for the first image. `fallback=true` means the host requested a still. The live frame can still win.
+* `oyna_vt_prepare` reports the time spent acquiring the initial encoder on the capture thread. `standby=true` means the session adopted a prepared encoder. The synthetic submission runs before the click and produces no viewer or first-frame records.
 * `oyna_vt_startup` reports `submit_ms` in the analyzer. It measures from the first accepted image's local capture timestamp to return from the VideoToolbox submission call. It includes any work before that call. The encoder can deliver output asynchronously, even before the call returns. Compare it with `encode_ms` on the same Mac. A resize or encoder switch can create another submission record.
+* `oyna_vt_output` measures the interval from the capture timestamp to entry into the first usable keyframe callback (`callback_ms`), followed by sample processing through Annex-B assembly (`assembly_ms`). Callback time includes encoder work and callback scheduling. Submission overlaps that interval. Never add submission and callback times or subtract percentiles to infer queueing time.
 * `capture_to_keyframe_ms` ends at the first encoded keyframe. `paused=true` describes a preconnect. The encoder interval overlaps host startup.
 * Android allocates MediaCodec after negotiation and can wait for the surface before configuring. `create_ms` includes worker dispatch. `surface_wait_ms` is only the additional wait after allocation. `arrival_to_feed_ms` runs from the first accepted keyframe's arrival through input submission. Only the viewer's `oyna_startup` trace measures presentation.
 
