@@ -71,7 +71,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import uniffi.oyna_viewer_ffi.DecodeBudgetHandle
 import uniffi.oyna_viewer_ffi.PhoneFileReceiver
 import uniffi.oyna_viewer_ffi.PhoneFilesRefusal
 import uniffi.oyna_viewer_ffi.PhoneReceiveEvent
@@ -95,6 +94,7 @@ class MainActivity : ComponentActivity() {
         if (!controlsMounted && !isFinishing && !isDestroyed) {
             controlsMounted = true
             traceStartup("Oyna.controls") {
+                mountTouchPad()
                 root.addView(androidx.compose.ui.platform.ComposeView(this).apply {
                     setContent { MaterialTheme(colorScheme = darkColorScheme()) { SessionOverlay() } }
                 })
@@ -170,7 +170,6 @@ class MainActivity : ComponentActivity() {
     private var statsText by mutableStateOf("waiting for stream...")
     private var modeLabel by mutableStateOf<String?>(null)
     private var gameAvailable by mutableStateOf(false)
-    private var pointerAvailable by mutableStateOf(false)
     /** The host ignores this device's input, so the controls for it are hidden. */
     private var watchOnly by mutableStateOf(false)
     private var captured by mutableStateOf(false)
@@ -192,9 +191,6 @@ class MainActivity : ComponentActivity() {
 
     /** The layout the overlay draws, so the editor's changes can be stored. */
     private var touchLayout: TouchLayoutHandle? = null
-
-    /** What this device's decoders were measured at (plan 08 M6). */
-    private var decodeBudget: DecodeBudgetHandle? = null
 
     /** Whether the on-screen gamepad is being arranged (plan 06 M4). */
     private var editingPad by mutableStateOf(false)
@@ -244,7 +240,7 @@ class MainActivity : ComponentActivity() {
     private var wifiLock: java.io.Closeable? = null
     private var telemetry: StreamTelemetry? = null
     /** How the link feels, graded in Rust so every app agrees. One per session. */
-    private lateinit var linkHealth: LinkHealthHandle
+    private var linkHealth: LinkHealthHandle? = null
     @Volatile private var linkGrade = LinkGradeFfi.GOOD
     private var playbackClock: PlaybackClock? = null
     private var lastVideoSize: StreamClient.VideoSize? = null
@@ -477,34 +473,6 @@ class MainActivity : ComponentActivity() {
                 false
             }
         }
-
-        // The on-screen gamepad is its own layer above the surface, never
-        // composited into the video path: the picture is decoded straight to
-        // the surface, and drawing into it would cost a copy per frame.
-        touchPad = TouchPadOverlay(
-            this,
-            onReading = { reading -> pads?.updateTouchPad(reading) },
-            onLook = { dx, dy ->
-                // The look area in relative-mouse mode: the same running-total
-                // path the mouse uses, so a fast flick keeps its travel.
-                val stepX = dx.roundToInt()
-                val stepY = dy.roundToInt()
-                if (stepX != 0 || stepY != 0) {
-                    client?.sendRelative(stepX, stepY, 0)
-                }
-            },
-            onLayoutChanged = { saveTouchLayout() },
-        ).apply {
-            visibility = View.GONE
-        }
-        root.addView(
-            touchPad,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                Gravity.CENTER,
-            ),
-        )
 
         statusText = getString(R.string.session_opening, deviceName)
         statsVisible = intent.getBooleanExtra("showStats", false)
@@ -926,7 +894,7 @@ class MainActivity : ComponentActivity() {
             add(if (padOn) R.string.touch_pad_hide else R.string.touch_pad_show) { toggleTouchPadSetting() }
             if (padOn) add(if (editingPad) R.string.touch_edit_done else R.string.touch_edit) { togglePadEditor() }
         }
-        if (pointerAvailable && !watchOnly) {
+        if (!watchOnly && hasPointer()) {
             add(if (captured) R.string.pointer_capture_on_description else R.string.pointer_capture_description) {
                 togglePointerCapture()
             }
@@ -977,6 +945,43 @@ class MainActivity : ComponentActivity() {
     private fun releaseWifiLock() {
         wifiLock?.close()
         wifiLock = null
+    }
+
+    // Keep View construction, accessibility setup and the saved pad layout
+    // out of the first SurfaceView traversal. Always insert below the curtain.
+    private fun mountTouchPad() {
+        // The on-screen gamepad is its own layer above the surface, never
+        // composited into the video path: the picture is decoded straight to
+        // the surface, and drawing into it would cost a copy per frame.
+        touchPad = TouchPadOverlay(
+            this,
+            onReading = { reading -> pads?.updateTouchPad(reading) },
+            onLook = { dx, dy ->
+                // The look area in relative-mouse mode: the same running-total
+                // path the mouse uses, so a fast flick keeps its travel.
+                val stepX = dx.roundToInt()
+                val stepY = dy.roundToInt()
+                if (stepX != 0 || stepY != 0) {
+                    client?.sendRelative(stepX, stepY, 0)
+                }
+            },
+            onLayoutChanged = { saveTouchLayout() },
+        ).apply {
+            visibility = View.GONE
+        }
+        root.addView(
+            touchPad,
+            root.indexOfChild(openingCurtain),
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER,
+            ),
+        )
+        if (pads != null) {
+            loadTouchLayout()
+            updateTouchPadVisibility()
+        }
     }
 
     private fun deferControls() {
@@ -1064,7 +1069,7 @@ class MainActivity : ComponentActivity() {
         openingClient = null
         val stats = prepared?.second ?: StreamTelemetry()
         telemetry = stats
-        linkHealth = LinkHealthHandle()
+        linkHealth = null
         linkGrade = LinkGradeFfi.GOOD
         val stream = prepared?.first ?: createStream(stats, runCatching { DeviceCore.get(this) }.getOrNull())
         val initialJitterMs = when {
@@ -1091,7 +1096,6 @@ class MainActivity : ComponentActivity() {
         playbackClock = clock
         updateClockMode()
         currentHostFps = quality.fps
-        decodeBudget = DecodeBudgetStore.load(this)
         // Let the first SurfaceView picture use the shortest panel interval.
         var firstPicture = startup.pending && surfaceView is SurfaceView && !lowLatency
         fun restoreVideoCadence() {
@@ -1173,9 +1177,12 @@ class MainActivity : ComponentActivity() {
         // comparison then. Pairing up front broke every link to a host this
         // phone already trusts: the host refuses a second pairing, and the
         // viewer waits out its read timeout instead of streaming.
-        stream.fileReceiver = runCatching {
-            PhoneFileReceiver(IncomingFiles.folder(this).apply { mkdirs() }.path)
-        }.onFailure { Log.w("Oyna", "folder for received files unavailable", it) }.getOrNull()
+        // External storage lookup can involve Binder and disk I/O. Keep it
+        // off the UI thread and skip it unless the host offers file sending.
+        val app = applicationContext
+        stream.createFileReceiver = {
+            PhoneFileReceiver(IncomingFiles.folder(app).apply { mkdirs() }.path)
+        }
         syncStartPending = true
         stream.setClipboardSync(ClipboardSyncSetting.isOn(this))
         getSystemService(ClipboardManager::class.java)?.addPrimaryClipChangedListener(clipboardListener)
@@ -1184,8 +1191,10 @@ class MainActivity : ComponentActivity() {
             if (client !== stream) return
             padLayer.start(this)
             pads = padLayer
-            loadTouchLayout()
-            updateTouchPadVisibility()
+            if (controlsMounted) {
+                loadTouchLayout()
+                updateTouchPadVisibility()
+            }
         }
         // Device enumeration and vibrator lookups need Binder. Let the
         // first layout publish the Surface before doing that work.
@@ -1199,15 +1208,13 @@ class MainActivity : ComponentActivity() {
         audioPlayer = player
         clipboardFetchPending = false
         sessionJob = lifecycleScope.launch {
-            launch {
-                stream.status.collect { status ->
-                    if (developer) statusText = getString(R.string.status_generic, status)
-                }
+            if (developer) launch {
+                stream.status.collect { status -> statusText = getString(R.string.status_generic, status) }
             }
             launch {
                 stream.phase.collect { phase -> showPhase(stream, phase) }
             }
-            launch { sendPendingFiles(stream) }
+            if (pendingFiles.isNotEmpty()) launch { sendPendingFiles(stream) }
             launch {
                 stream.failure.filterNotNull().collect { failure ->
                     // A typed refusal: show the exact message, keep the saved
@@ -1289,8 +1296,6 @@ class MainActivity : ComponentActivity() {
                     ) {
                         selectMode(SessionModeFfi.GAME)
                     }
-                    // A pointer is only worth capturing when there is one.
-                    pointerAvailable = hasPointer()
                     updatePointerCaptureButton()
                     player.setEnabled(features.audio && audioRoute.playsOnClient)
                 }
@@ -1660,8 +1665,10 @@ class MainActivity : ComponentActivity() {
         lastGamepadScrollAt = 0L
         sessionJob?.cancel()
         sessionJob = null
-        touchPad.releaseAll()
-        touchPad.showControls(false)
+        if (::touchPad.isInitialized) {
+            touchPad.releaseAll()
+            touchPad.showControls(false)
+        }
         // A press that was held when the app went away must not stay held: send
         // a neutral snapshot before the detach, so the host sees the release
         // even if the detach frame is the one that is lost.
@@ -2135,7 +2142,7 @@ class MainActivity : ComponentActivity() {
      * shown it can keep up with.
      */
     private fun recordDecodeWarmUp(codec: VideoCodec, width: Int, height: Int, fps: Int) {
-        val budget = decodeBudget ?: return
+        val budget = DecodeBudgetStore.load(this)
         budget.record(DecodeBudgetStore.codecOf(codec), width.toUInt(), height.toUInt(), fps.toUInt())
         DecodeBudgetStore.save(this, budget)
         val ceiling = budget.ceiling(DecodeBudgetStore.codecOf(codec), width.toUInt(), height.toUInt())
@@ -2419,8 +2426,9 @@ class MainActivity : ComponentActivity() {
     private fun gradeLink(report: StreamTelemetry.Report) {
         val stream = client ?: return
         if (stream.phase.value != StreamClient.Phase.LIVE) return
-        val grade = linkHealth.sample(stream.takeLinkSample(report.presentedFps, report.droppedFrames))
-        val hint = linkHealth.takeSlowHint()
+        val health = linkHealth ?: LinkHealthHandle().also { linkHealth = it }
+        val grade = health.sample(stream.takeLinkSample(report.presentedFps, report.droppedFrames))
+        val hint = health.takeSlowHint()
         runOnUiThread {
             if (client !== stream) return@runOnUiThread
             val changed = grade != linkGrade
@@ -2444,7 +2452,7 @@ class MainActivity : ComponentActivity() {
         if (phase != StreamClient.Phase.RECONNECTING) root.removeCallbacks(showUnreachable)
         if (phase == StreamClient.Phase.RECONNECTING) {
             // A fresh grade after the link comes back; the slow hint stays once a session.
-            linkHealth.resetAfterReconnect()
+            linkHealth?.resetAfterReconnect()
             linkGrade = LinkGradeFfi.GOOD
         }
         val dotColor = when (phase) {

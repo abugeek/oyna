@@ -141,6 +141,8 @@ When the host prepares a reconnect encoder, it also requests one display list af
 
 The engine sends the ACK and starts native capture without waiting for the display's advertised maximum refresh rate. It probes the selected output on a blocking worker after any requested refresh switch. Capabilities still carry the result and precede TCP video. The viewer can activate a standby while the probe is running.
 
+For an authorized Mac open, the engine worker that normally waits for the capture thread now binds a standby encoder or opens VideoToolbox while that thread starts ScreenCaptureKit. The capture thread retains ownership of the stream. Encoder construction runs outside the frame lock. Installation takes the same lock as live images and the fallback still. If an image arrived first, installation submits the newest complete image from this session as a keyframe, provided sharing is still active. The capture thread waits for both results before reporting success and stops the successful half if the other fails.
+
 The Rust Mac host submits the opening image as a keyframe without mapping its pixels on the CPU. The next complete image establishes the reference for duplicate suppression. This can send one extra image on a static desktop. A resize clears the reference. Once ScreenCaptureKit confirms startup, the host waits until 80 ms from the start request for a live image. If the start callback itself is pending, the host allows up to 160 ms to avoid launching a competing screenshot during a slow display transaction. With no usable image at the relevant deadline it requests one still using the same exclusions. An early failure cancels the fallback. A pending startup must still report success. A live frame disqualifies a late still, and closing or resizing revokes it.
 
 The Swift Mac host emits `oyna_host_startup` for a live stream. Its local clock starts after authentication. The total ends at the successful HELLO acknowledgement and includes display lookup, encoder creation, capture setup and other preparation. The capture interval ends when the first fresh complete image or successful capture start permits the acknowledgement. Never subtract timestamps from different devices.
@@ -177,6 +179,54 @@ Only a fresh ticket matching the endpoint, device runtime and credential can sta
 On iOS the engine starts on the Connect action and can bind the local UDP port during TLS setup. The listener's bounded datagram queue holds packets that beat the TCP ACK. The engine starts reading those packets after the ACK selects UDP and installs a decoder. If the view is still laying out, only the latest decoded frame waits for the layer. Retries use the existing limit and generation check. Only a Metal presentation timestamp completes the trace.
 
 For a separate ordering check, an isolated Rust test host delayed TCP ACK writes by 320 ms. All six iPhone UDP attempts presented. The host logged the first keyframe before releasing the ACK in every case. The median interval from accepted ACK to video was 67.9 ms. The delay itself exceeds the entire budget, so keep this test out of normal timing batches.
+
+#### Surface readiness, capture scheduling and first output on the HONOR X8
+
+The reference was `ea66484b`. A physical Android 13 HONOR X8 ran the debug viewer on 2.4 GHz Wi-Fi. A release Rust Mac host sent the live desktop as H.264, 1114 × 720 at 30 fps, view-only with audio and refresh switching off. USB carried instrumentation. Each trial clicked Connect on a temporary pinned TLS link, received encrypted UDP video, waited for the MediaCodec SurfaceView presentation timestamp and checked the disconnect control. The clock starts in the confirmation dialog. These are link results. A paired-card run with device TLS is still needed.
+
+The final comparison included 60 successful presentations in four blocks, updated, reference, reference, updated. Each block started a Mac host and three fresh Android processes. Each process made one cold open and four immediate reconnects. The Mac was building and testing in parallel. The median number of runnable processes sampled every two seconds in individual five-tap runs ranged from 4 to 32 on the reference and 8 to 84 on the update. Load was highest during the last updated block. These timings describe those runs and cannot isolate the effect of the code on overall latency.
+
+| Metric, ms | Reference | Updated |
+| --- | ---: | ---: |
+| Cold content-ready to session setup complete, median | 42.1 | 29.9 |
+| Cold tap to SurfaceView, median | 168.2 | 152.7 |
+| Cold first video to output, median | 46.2 | 44.2 |
+| Cold tap to presentation, median | 449.7 | 467.0 |
+| Reconnect tap to SurfaceView, median | 96.3 | 89.5 |
+| Reconnect first video to output, median | 33.0 | 30.0 |
+| Reconnect output to presentation, median | 46.9 | 42.1 |
+| Reconnect tap to presentation, median / p95 | 277.9 / 573.4 | 365.5 / 1227.9 |
+| Capture to keyframe, all, median / p95 | 91.3 / 180.2 | 110.7 / 746.8 |
+| First video arrival from tap, all, median / p95 | 207.6 / 449.8 | 297.6 / 1484.2 |
+| Tap to presentation, all, median / p95 | 292.8 / 573.4 | 385.8 / 1601.1 |
+| Below 300 ms, cold and reconnect | 0/6 and 16/24 | 0/6 and 8/24 |
+
+On the updated build, 14 of 22 misses were already late when video arrived, three more at decoder output and five more at presentation. The longest attempt took 4,920 ms, including 4,314 ms waiting for video after negotiation. The Mac independently measured 4,328 ms from capture startup to first keyframe on that attempt. The phone needed 43 ms for decode and 49 ms for presentation. All 24 updated reconnects presented the first released PTS.
+
+After the Mac app build, the updated build ran first and the reference second. Each started a fresh host and Android process, then made 20 reconnects. The first taps took 1,852 ms on the update and 1,402 ms on the reference. The Mac remained busy with median runnable counts of 80.5 and 114 respectively. The reference overlapped a documentation-test rebuild. This was a second load test. Both hosts used a prepared encoder on all 20 reconnects and both viewers presented the first released PTS every time.
+
+| Reconnect metric, median / p95 in ms | Reference | Updated |
+| --- | ---: | ---: |
+| Tap to surface | 94.0 / 117.1 | 91.6 / 101.4 |
+| Negotiation | 178.4 / 901.6 | 163.7 / 296.6 |
+| Capture to keyframe | 129.8 / 260.2 | 104.8 / 168.7 |
+| Tap to first video | 357.7 / 1238.1 | 295.8 / 673.2 |
+| First video to decoder output | 31.0 / 37.8 | 28.8 / 37.2 |
+| Decoder output to display | 45.9 / 240.7 | 46.7 / 105.2 |
+| Tap to presentation | 459.5 / 1304.0 | 370.7 / 752.9 |
+| Below 300 ms | 2/20 | 4/20 |
+
+Neither comparison met the p95 target. The updated viewer consistently reached the surface sooner at the median. The different loads and small number of cold starts leave the overall effect on latency uncertain.
+
+The Android viewer now starts the output thread at decoder startup even when codec-specific data will arrive in-band. The thread runs at display priority. Only a released picture on the current decoder can publish verified headers for a later connection. The touch overlay and saved layout wait for the controls. Pointer enumeration waits for the menu, link grading for a report, decoder budget storage for a measurement and the incoming file directory for a host that offers sending. Video, permission and file event observers remain active during startup.
+
+In a preliminary Android comparison, the host stayed on the reference build. Across eight cold opens per viewer, median time from first video to decoder output fell from 60.5 to 43.4 ms. Median tap to surface moved from 172.4 to 169.3 ms. Cold tap to presentation moved from 391.7 to 397.7 ms. This comparison included the deferred touch overlay and earlier decoder drain, before the remaining optional work was moved.
+
+An intermediate version used a separate worker for a cold encoder. Its host-only comparison restarted both processes on each attempt, keeping that same intermediate viewer. Across six starts per host, median capture to keyframe was 129.8 ms on the reference and 121.1 ms with the parallel cold start. The maxima were 198.7 and 140.1 ms. Tap to presentation had medians of 348.7 and 391.2 ms, including negotiation medians of 124.9 and 160.5 ms. All 12 missed 300 ms. An earlier [parallel encoder experiment](#parallel-mac-encoder-experiment) showed mixed results across viewers. In a 64-open comparison with the extra worker, the reference and intermediate builds each beat 300 ms on 22/24 reconnects and 0/8 cold attempts. Cold capture to keyframe had medians of 100.6 and 126.8 ms. With no consistent advantage for the extra worker, the final host uses the existing blocking caller. This run did not test Apple viewers.
+
+Three experiments were discarded. Starting ScreenCaptureKit at 60 fps before restoring the requested 30 fps moved median capture to keyframe on 12 reconnects per build from 74.7 to 73.4 ms, with slower first opens. On the phone, Perfetto recorded a 60 Hz active mode at first release in four opens with a window refresh-rate hint and four with an explicit same-resolution mode request. Both matched the four baseline traces. The viewer keeps the existing surface vote.
+
+A separate run with the extra worker during Mac builds and Rust tests reached 11/21 below 300 ms. The first tap took 803 ms. The following 20 reconnects had a median of 297.3 ms. The combined median and p95 were 299.6 and 601.5 ms. Keep these samples and the traced experiments separate from the comparison.
 
 #### VideoToolbox handoff and Android cold decoder allocation
 
@@ -444,8 +494,8 @@ python3 scripts/measure-startup.py --stage decoder --expected-attempts 20 androi
 ```
 
 * `oyna_display_lookup` reports `lead_ms` from assigning the lookup to this connection until opening capture. A new lookup at open has zero lead. `early=true` means the greeting lookup was adopted. `standby=true` identifies a completed display list prepared at disconnect. Lead can overlap other work and does not measure time saved.
-* `content_wait_ms` is the remaining wait for the display list once the encoder is prepared. It is included in `filter_ready_ms`, which ends when the live stream is ready to start. `live_ms` covers starting the stream and checking for the first image. `fallback=true` means the host requested a still. The live frame can still win.
-* `oyna_vt_prepare` reports the time spent acquiring the initial encoder on the capture thread. `standby=true` means the session adopted a prepared encoder. The synthetic submission runs before the click and produces no viewer or first-frame records.
+* `content_wait_ms` is the remaining wait for the display list when ScreenCaptureKit setup begins. It is included in `filter_ready_ms`, which ends when the live stream is ready to start. `live_ms` covers starting the stream and checking for the first image. `fallback=true` means the host requested a still. The live frame can still win.
+* `oyna_vt_prepare` reports elapsed time from the start of encoder acquisition until it is ready for installation. Cold preparation overlaps display lookup and stream startup, so do not add it to the capture intervals. `standby=true` means the session adopted a prepared encoder. The synthetic submission runs before the click and produces no viewer or first-frame records.
 * `oyna_vt_startup` reports `submit_ms` in the analyzer. It measures from the first accepted image's local capture timestamp to return from the VideoToolbox submission call. It includes any work before that call. The encoder can deliver output asynchronously, even before the call returns. Compare it with `encode_ms` on the same Mac. A resize or encoder switch can create another submission record.
 * `oyna_vt_output` measures the interval from the capture timestamp to entry into the first usable keyframe callback (`callback_ms`), followed by sample processing through Annex-B assembly (`assembly_ms`). Callback time includes encoder work and callback scheduling. Submission overlaps that interval. Never add submission and callback times or subtract percentiles to infer queueing time.
 * `capture_to_keyframe_ms` ends at the first encoded keyframe. `paused=true` describes a preconnect. The encoder interval overlaps host startup.

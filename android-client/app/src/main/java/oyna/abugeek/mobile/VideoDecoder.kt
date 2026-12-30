@@ -62,6 +62,9 @@ class VideoDecoder(
     @Volatile
     private var codec: MediaCodec? = null
     private var outputThread: Thread? = null
+    // The cold drain starts before in-band CSD arrives. Only the matching
+    // decoder that actually produced a frame can publish a future hint.
+    @Volatile private var openingHeaders: Pair<DecoderFormat, Headers>? = null
     private var renderThread: HandlerThread? = null
 
     @Volatile
@@ -227,8 +230,9 @@ class VideoDecoder(
                             queueConfig(warmed, headers)
                         ) {
                             active = warmed
-                            val cache = if (formatKey != null && headers.cacheable) formatKey to headers else null
-                            startOutput(warmed, cache)
+                            if (formatKey != null && headers.cacheable) synchronized(this@VideoDecoder) {
+                                if (this@VideoDecoder.codec === warmed) openingHeaders = formatKey to headers
+                            }
                             Log.i(TAG, "cold decoder accepted in-band configuration")
                         } else {
                             // A rejected config buffer must not cost a new IDR.
@@ -423,12 +427,13 @@ class VideoDecoder(
                 candidate = null
                 listener = null
                 decoded = 0
-                if (headers != null) {
-                    val cache = if (source != null && headers.cacheable) {
-                        DecoderFormat(source, videoCodec, width, height, fps) to headers
-                    } else null
-                    startOutput(decoder, cache)
-                }
+                openingHeaders = if (source != null && headers?.cacheable == true) {
+                    DecoderFormat(source, videoCodec, width, height, fps) to headers
+                } else null
+                // Start the output worker while the host is still capturing.
+                // An in-band keyframe can now follow its CSD without starting
+                // another thread between the two input buffer submissions.
+                startOutput(decoder)
             }
             Log.i(TAG, "decoder configured ${videoCodec.label} ${width}x$height@$fps")
             decoder
@@ -522,18 +527,18 @@ class VideoDecoder(
         return true
     }
 
-    @Synchronized
-    private fun startOutput(decoder: MediaCodec, cache: Pair<DecoderFormat, Headers>?) {
-        if (codec !== decoder) return
-        val thread = Thread({ drainLoop(decoder, cache) }, "oyna-decode-out").apply {
-            priority = Thread.MAX_PRIORITY
+    private fun startOutput(decoder: MediaCodec) {
+        val thread = Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+            drainLoop(decoder)
+        }, "oyna-decode-out").apply {
             isDaemon = true
         }
         outputThread = thread
         thread.start()
     }
 
-    private fun drainLoop(decoder: MediaCodec, cache: Pair<DecoderFormat, Headers>?) {
+    private fun drainLoop(decoder: MediaCodec) {
         val info = MediaCodec.BufferInfo()
         var awaitingPicture = true
         var firstReleaseNs = 0L
@@ -598,6 +603,7 @@ class VideoDecoder(
                         decoded++
                         if (awaitingPicture) {
                             awaitingPicture = false
+                            val cache = openingHeaders
                             if (cache != null && codec === decoder) lastHeaders = cache
                             onFirstFrame()
                             // Legacy rig marker for release. oyna_startup measures display.
@@ -673,6 +679,7 @@ class VideoDecoder(
         if (expected != null && codec !== expected) return
         val current = codec
         codec = null
+        openingHeaders = null
         val output = outputThread
         outputThread = null
         if (current != null) {

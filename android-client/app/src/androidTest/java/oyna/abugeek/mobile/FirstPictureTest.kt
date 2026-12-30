@@ -10,6 +10,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -78,7 +79,11 @@ class FirstPictureTest {
             // Use a distinct source for late layout. The second run can
             // configure before arrival without a previous parameter set.
             val source = if (it == 0) "late-layout" else "single-idr"
-            val decoder = VideoDecoder(PlaybackClock(), startup = trace, source = source).apply {
+            val released = CountDownLatch(1)
+            val decoder = VideoDecoder(
+                PlaybackClock(), startup = trace, source = source,
+                onFirstFrame = { released.countDown() },
+            ).apply {
                 reportRenders = it == 1
             }
             try {
@@ -93,6 +98,7 @@ class FirstPictureTest {
                 assertTrue(frames.trySend(frame).isSuccess)
                 if (it == 0) window.complete(surface)
                 assertTrue("No picture from the initial IDR", arrived.await(3, TimeUnit.SECONDS))
+                assertTrue("Missing release", released.await(1, TimeUnit.SECONDS))
                 Log.i("OynaTest", "codec=$codec surface_us=${(nanos - frame.arrivedNs) / 1000} " +
                     "start_to_surface_us=${(nanos - start) / 1000}")
             } finally {
@@ -100,6 +106,18 @@ class FirstPictureTest {
                 frames.close()
                 surface.release()
                 texture.release()
+            }
+            // Even when the drain started without CSD, the next launch
+            // should have the verified dimensions of the released image.
+            if (it == 1) runBlocking {
+                val next = checkNotNull(VideoDecoder.prepareOpening(
+                    this, source, StreamQuality(codec = codec, width = 1280, height = 720)))
+                try {
+                    assertEquals(1280 to 720, next.previousSize)
+                    assertEquals(codec, next.codec)
+                } finally {
+                    next.cancel()
+                }
             }
         }
     }

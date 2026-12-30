@@ -371,11 +371,13 @@ class StreamClient(
     private var receiveFilesSent = false
 
     /**
-     * Saves files the computer sends to this phone. Set by the screen before
-     * [start]; without it the phone never says it can receive.
+     * Set before [start]. Only the capability reader opens the receiver,
+     * and the host cannot send files until we acknowledge support.
      */
+    internal var createFileReceiver: (() -> PhoneFileReceiver)? = null
+
     @Volatile
-    var fileReceiver: PhoneFileReceiver? = null
+    private var fileReceiver: PhoneFileReceiver? = null
 
     /** What happened to files the computer is sending to this phone. */
     private val _incomingFiles = MutableSharedFlow<PhoneReceiveEvent>(
@@ -1658,6 +1660,10 @@ class StreamClient(
         clipboardPicturesOffered = runCatching { phoneClipboardPicturesOffered(payload) }.getOrDefault(false)
         applyClipboardSync()
         val canReceive = runCatching { phoneSendFilesOffered(payload) }.getOrDefault(false)
+        if (canReceive && !receiveFilesSent && fileReceiver == null) {
+            fileReceiver = runCatching { createFileReceiver?.invoke() }
+                .onFailure { Log.w(TAG, "folder for received files unavailable", it) }.getOrNull()
+        }
         if (canReceive && fileReceiver != null && !receiveFilesSent) {
             // The computer may now offer files; they land in this phone's
             // Downloads. Only a paired device is offered this.

@@ -334,6 +334,13 @@ impl DisplaySource for MacDisplaySource {
             show_cursor: self.show_cursor,
         };
         let timeline = Arc::clone(&self.timeline);
+        let stream_sink = Arc::clone(&sink);
+        let (encoder_tx, encoder_rx) = mpsc::channel();
+        let opening = OpeningCapture {
+            session,
+            content,
+            encoder: encoder_rx,
+        };
 
         let shared = Arc::new(SessionShared {
             standby: Arc::clone(&self.standby),
@@ -352,16 +359,40 @@ impl DisplaySource for MacDisplaySource {
             .name("oyna-capture".to_owned())
             .spawn(move || {
                 run_capture(
-                    (session, content),
+                    opening,
                     config,
                     thread_shared,
                     timeline,
-                    sink,
+                    stream_sink,
                     &ready_tx,
                     &command_rx,
                 );
             })
             .map_err(|error| format!("could not start the capture thread: {error}"))?;
+
+        // The engine already calls open on a blocking worker. Use its wait
+        // for WindowServer to open VideoToolbox without spawning another
+        // thread. The capture thread owns SCStream throughout.
+        let started = Instant::now();
+        let warm = shared
+            .standby
+            .take(session)
+            .and_then(|ready| ready.bind(Arc::clone(&sink), Arc::clone(&self.timeline)));
+        let standby = warm.is_some();
+        let encoder = match warm {
+            Some(encoder) => Ok(encoder),
+            None => start_encoder(&session, sink, &self.timeline),
+        }
+        .map(Arc::new);
+        if let Ok(encoder) = &encoder {
+            tracing::info!(
+                prepare_us = started.elapsed().as_micros() as u64,
+                standby,
+                "oyna_vt_prepare"
+            );
+            shared.install_opening_encoder(encoder);
+        }
+        let _ = encoder_tx.send(encoder);
 
         match ready_rx.recv_timeout(Duration::from_secs(20)) {
             Ok(Ok(())) => Ok(Box::new(MacCaptureHandle {
@@ -445,9 +476,29 @@ impl SessionShared {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Cold VideoToolbox setup can finish after the only image of a still
+    /// desktop. Serialize publication with sample() and prime(): either they
+    /// see the encoder or we submit their most recent complete image here.
+    fn install_opening_encoder(&self, encoder: &Arc<Encoder>) {
+        let mut signatures = self.signatures();
+        let Ok(mut slot) = self.encoder.lock() else {
+            return;
+        };
+        *slot = Some(Arc::clone(encoder));
+        drop(slot);
+        self.encode_cached(&mut signatures);
+    }
+
     /// Encodes the newest complete frame again, as a keyframe when one is
     /// pending.
     fn encode_cached(&self, signatures: &mut FrameSignatures) {
+        if self
+            .pause
+            .as_ref()
+            .is_some_and(|p| p.load(Ordering::Relaxed))
+        {
+            return;
+        }
         let cached = self.last_frame.lock().ok().and_then(|frame| frame.clone());
         let encoder = self.encoder.lock().ok().and_then(|slot| slot.clone());
         if let (Some((buffer, pts_us)), Some(encoder)) = (cached, encoder) {
@@ -457,9 +508,13 @@ impl SessionShared {
                 // Keep the request set for the next live sample or poll.
                 return;
             }
+            let first = signatures.sent_us == 0;
             let force = self.force_keyframe.swap(false, Ordering::Relaxed);
             signatures.sent(now_us);
-            encoder.encode(&buffer.0, pts_us, now_us, force);
+            encoder.encode(&buffer.0, pts_us, now_us, first || force);
+            if first {
+                self.stats.captured.fetch_add(1, Ordering::Relaxed);
+            }
         }
     }
 }
@@ -713,19 +768,7 @@ impl sys::CaptureDelegate for FrameDelegate {
             }
             *frame = Some((buffer.clone(), pts_us));
         }
-        let encoder = self
-            .shared
-            .encoder
-            .lock()
-            .ok()
-            .and_then(|encoder| encoder.clone());
-        let Some(encoder) = encoder else {
-            return;
-        };
-        let now = sys::monotonic_now_us();
-        signatures.sent(now);
-        encoder.encode(&buffer.0, pts_us, now, true);
-        self.shared.stats.captured.fetch_add(1, Ordering::Relaxed);
+        self.shared.encode_cached(&mut signatures);
     }
 
     fn stopped(&self, message: &str) {
@@ -737,12 +780,18 @@ impl sys::CaptureDelegate for FrameDelegate {
     }
 }
 
+struct OpeningCapture {
+    session: SessionConfig,
+    content: sys::ContentRequest,
+    encoder: mpsc::Receiver<Result<Arc<Encoder>, String>>,
+}
+
 /// The capture thread body: start, service commands, tear down.
 // `config` is moved into the thread and read for the whole session, so it is
 // taken by value rather than cloned twice.
 #[allow(clippy::needless_pass_by_value)]
 fn run_capture(
-    (mut session, content): (SessionConfig, sys::ContentRequest),
+    opening: OpeningCapture,
     config: CaptureConfig,
     shared: Arc<SessionShared>,
     timeline: Arc<MediaTimeline>,
@@ -766,8 +815,9 @@ fn run_capture(
 
     // A reconnect negotiates again. Adaptive bitrate and in-session
     // resizes should not change the initial settings we prepare for.
-    let initial = session;
-    let mut running = match start_session(session, content, &shared, &timeline, sink) {
+    let initial = opening.session;
+    let mut session = initial;
+    let mut running = match start_session(opening, &shared, sink) {
         Ok(running) => running,
         Err(error) => {
             let _ = ready.send(Err(error));
@@ -895,42 +945,39 @@ impl Running {
 }
 
 fn start_session(
-    session: SessionConfig,
-    content: sys::ContentRequest,
+    opening: OpeningCapture,
     shared: &Arc<SessionShared>,
-    timeline: &Arc<MediaTimeline>,
     sink: Arc<dyn FrameSink>,
 ) -> Result<Running, String> {
-    let started = Instant::now();
-    let warm = shared
-        .standby
-        .take(session)
-        .and_then(|ready| ready.bind(Arc::clone(&sink), Arc::clone(timeline)));
-    let adopted = warm.is_some();
-    let encoder = Arc::new(match warm {
-        Some(encoder) => encoder,
-        None => start_encoder(&session, Arc::clone(&sink), timeline)?,
-    });
-    tracing::info!(
-        prepare_us = started.elapsed().as_micros() as u64,
-        standby = adopted,
-        "oyna_vt_prepare"
-    );
-    if let Ok(mut slot) = shared.encoder.lock() {
-        *slot = Some(Arc::clone(&encoder));
-    }
+    let session = opening.session;
     let delegate: Arc<dyn sys::CaptureDelegate> = Arc::new(FrameDelegate {
         shared: Arc::clone(shared),
     });
-    match sys::CaptureStream::start(
-        content,
+    let stream = sys::CaptureStream::start(
+        opening.content,
         session.display_id,
         session.width,
         session.height,
         session.fps,
         session.show_cursor,
         &delegate,
-    ) {
+    );
+    // A successful open requires both halves. A lost opener also owns
+    // no session, so shut down any stream that already started.
+    let encoder = match opening
+        .encoder
+        .recv()
+        .unwrap_or_else(|_| Err("encoder startup cancelled".into()))
+    {
+        Ok(encoder) => encoder,
+        Err(error) => {
+            if let Ok(active) = stream {
+                active.stop();
+            }
+            return Err(error);
+        }
+    };
+    match stream {
         Ok(stream) => Ok(Running {
             stream: Some(stream),
             encoder: Some(encoder),
@@ -1143,6 +1190,75 @@ mod tests {
         SIGNATURE_HEIGHT, SIGNATURE_WIDTH, UNCHANGED_DIFF, can_adopt_display, signature_diff,
     };
     use std::time::Duration;
+
+    #[test]
+    #[ignore = "requires VideoToolbox on a Mac"]
+    fn cold_encoder_and_only_image_can_arrive_in_either_order() {
+        use super::{FrameDelegate, SessionShared, sys};
+        use crate::annexb::WireCodec;
+        use crate::encoder::{DEFAULT_QUALITY_FACTOR, Encoder};
+        use crate::timeline::MediaTimeline;
+        use oyna_host_engine::{EncodedFrame, FrameSink};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use sys::CaptureDelegate;
+
+        struct Frames(std::sync::mpsc::Sender<bool>);
+        impl FrameSink for Frames {
+            fn on_encoded(&self, frame: EncodedFrame<'_>) {
+                let _ = self.0.send(frame.keyframe && !frame.data.is_empty());
+            }
+        }
+        let image = sys::RetainedBuffer(sys::create_pixel_buffer(1280, 720).unwrap());
+        sys::fill_test_pattern(&image.0, 0).unwrap();
+        for codec in [WireCodec::H264, WireCodec::Hevc] {
+            for (image_first, pause_before_install) in [(true, false), (false, false), (true, true)]
+            {
+                let pause = Arc::new(AtomicBool::new(false));
+                let shared = Arc::new(SessionShared {
+                    pause: Some(Arc::clone(&pause)),
+                    ..SessionShared::default()
+                });
+                let delegate = FrameDelegate {
+                    shared: Arc::clone(&shared),
+                };
+                let (tx, rx) = std::sync::mpsc::channel();
+                let encoder = Arc::new(
+                    Encoder::start(
+                        codec,
+                        1280,
+                        720,
+                        30,
+                        8_000_000,
+                        true,
+                        DEFAULT_QUALITY_FACTOR,
+                        Arc::new(Frames(tx)),
+                        MediaTimeline::new(),
+                    )
+                    .unwrap(),
+                );
+                if image_first {
+                    delegate.prime(&image, 1_000_000);
+                }
+                pause.store(pause_before_install, Ordering::Relaxed);
+                shared.install_opening_encoder(&encoder);
+                if !image_first {
+                    delegate.prime(&image, 1_000_000);
+                }
+                // A second, late still cannot submit the opening image twice.
+                delegate.prime(&image, 1_033_333);
+                if !pause_before_install {
+                    assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap());
+                }
+                encoder.finish();
+                assert!(rx.try_recv().is_err());
+                assert_eq!(
+                    shared.stats.captured.load(Ordering::Relaxed),
+                    u64::from(!pause_before_install)
+                );
+            }
+        }
+    }
 
     #[test]
     fn startup_still_cannot_replace_a_live_frame_or_prime_while_paused() {

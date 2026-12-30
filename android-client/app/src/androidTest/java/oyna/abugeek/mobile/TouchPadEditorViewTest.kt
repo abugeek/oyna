@@ -1,5 +1,7 @@
 package oyna.abugeek.mobile
 
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.view.MotionEvent
 import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -175,11 +177,23 @@ class TouchPadEditorViewTest {
         view.onTouchEvent(touch(MotionEvent.ACTION_DOWN, x, y))
         view.onTouchEvent(touch(MotionEvent.ACTION_MOVE, 500f, 400f))
         view.onTouchEvent(touch(MotionEvent.ACTION_UP, 500f, 400f))
-        TouchPadLayoutStore.save(context, layout)
-        val read = TouchPadLayoutStore.load(context, OrientationFfi.LANDSCAPE)
-        assertEquals(layout.entries(), read.entries())
-        // And the store is cleaned up, so the next test starts from the default.
-        TouchPadLayoutStore.save(context, TouchLayoutHandle.defaultFor(OrientationFfi.LANDSCAPE))
+        // Instrumentation can run against a person's installed viewer.
+        // Redirect this round trip before the store opens any preferences.
+        val testPrefs = "touchpad-roundtrip-${System.nanoTime()}"
+        val isolated = object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =
+                super.getSharedPreferences(testPrefs, mode)
+        }
+        try {
+            TouchPadLayoutStore.save(isolated, layout)
+            val read = TouchPadLayoutStore.load(isolated, OrientationFfi.LANDSCAPE)
+            assertEquals(layout.entries(), read.entries())
+        } finally {
+            // Wait for the store's asynchronous apply before deleting the file.
+            context.getSharedPreferences(testPrefs, android.content.Context.MODE_PRIVATE)
+                .edit().clear().commit()
+            context.deleteSharedPreferences(testPrefs)
+        }
     }
 
     @Test
