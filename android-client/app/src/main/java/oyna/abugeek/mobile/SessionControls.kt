@@ -1,7 +1,5 @@
 package oyna.abugeek.mobile
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -11,7 +9,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
@@ -45,18 +42,11 @@ internal val TouchMode.label: Int
 
 @Composable
 internal fun OpeningCurtain(opening: Boolean) {
-    val fraction by animateFloatAsState(if (opening) 0f else 1f, tween(280))
-    if (fraction >= 1f) return
+    // Never animate an opaque layer over the first decoded picture.
+    if (!opening) return
     val color = Color(ConsoleStyle.canvas(LocalContext.current))
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Row(Modifier.fillMaxSize()) {
-            for (direction in listOf(-1, 1)) {
-                Box(Modifier.weight(1f).fillMaxHeight().graphicsLayer {
-                    translationX = direction * size.width * fraction
-                }.background(color))
-            }
-        }
-        Image(painterResource(R.drawable.ic_console_mark), null, Modifier.size(80.dp), alpha = 1f - fraction)
+    Box(Modifier.fillMaxSize().background(color), contentAlignment = Alignment.Center) {
+        Image(painterResource(R.drawable.ic_console_mark), null, Modifier.size(80.dp))
     }
 }
 

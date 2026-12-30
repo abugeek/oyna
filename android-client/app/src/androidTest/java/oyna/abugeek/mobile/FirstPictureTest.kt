@@ -52,7 +52,7 @@ class FirstPictureTest {
                 arrived.countDown()
             }
             val frames = Channel<StreamClient.Frame>(1)
-            val decoder = VideoDecoder(PlaybackClock())
+            val decoder = VideoDecoder(PlaybackClock(), source = "single-idr")
             try {
                 val start = System.nanoTime()
                 decoder.start(surface, 1280, 720, 30, codec, frames)

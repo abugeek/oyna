@@ -560,17 +560,17 @@ class StreamClient(
     @Volatile
     private var trustJob: Job? = null
 
-    fun start() {
+    fun start(launchTicket: String? = null) {
         Log.i(TAG, "start $host:$port")
         if (job?.isActive == true) {
             return
         }
-        startup?.opening(System.nanoTime())
+        val startNs = System.nanoTime()
         _failure.value = null
         job = scope.launch {
             val writer = launch { writerLoop() }
             try {
-                connectionLoop()
+                connectionLoop(launchTicket, startNs)
             } finally {
                 writer.cancel()
                 closeSocket()
@@ -1016,13 +1016,16 @@ class StreamClient(
         }
     }
 
-    private suspend fun connectionLoop() {
+    private suspend fun connectionLoop(launchTicket: String?, startNs: Long) {
+        var ticket = launchTicket
         while (currentCoroutineContext().isActive) {
             // The radio is gone (ENETUNREACH while Wi-Fi reassociates): retrying
             // sooner costs nothing and rejoins the moment the route returns.
             var unreachable = false
             try {
-                connectOnce()
+                val first = ticket
+                ticket = null
+                connectOnce(first, startNs)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (timeout: SocketTimeoutException) {
@@ -1127,7 +1130,7 @@ class StreamClient(
         }
     }
 
-    private suspend fun connectOnce() {
+    private suspend fun connectOnce(ticket: String?, startNs: Long) {
         if (pairingInvalid) {
             throw IOException("invalid pairing code")
         }
@@ -1138,7 +1141,16 @@ class StreamClient(
             // plaintext protocol is the only thing left, so refuse (SEC1).
             throw HostTooOldException()
         }
-        val target = InetSocketAddress(host, port)
+        val dial = if (ticket != null && !oneOff) {
+            ViewerDial.pending.claim(ticket, host, port, deviceCore, pairingCode)
+        } else null
+        startup?.opening(dial?.openedNs ?: startNs)
+        suspend fun openRaw(warm: ViewerDial?): Socket {
+            val raw = warm?.socket ?: Socket()
+            socket = raw
+            if (warm != null) warm.connected.await() else ViewerDial.connect(raw, host, port)
+            return raw
+        }
         val candidate: Socket
         val input: DataInputStream
         var deviceTls: TlsSession? = null
@@ -1146,7 +1158,7 @@ class StreamClient(
             val core = deviceCore ?: throw IOException("device identity is unavailable")
             val raw = Socket().apply {
                 tcpNoDelay = true
-                connect(target, 4_000)
+                connect(InetSocketAddress(host, port), 4_000)
                 // The host may be waiting for another trusted device to
                 // approve the one-off request; that can take up to two minutes.
                 soTimeout = 150_000
@@ -1164,14 +1176,13 @@ class StreamClient(
             var upgraded: TlsSession? = null
             val core = deviceCore
             if (core != null) {
-                val raw = Socket().apply {
-                    tcpNoDelay = true
-                    connect(target, 4_000)
-                    soTimeout = 15_000
-                }
-                socket = raw
+                val raw = openRaw(dial)
                 upgraded = try {
-                    CoreTls.connectLegacyUpgraded(core, raw, pairingCode ?: "", pairing.token)
+                    val code = pairingCode ?: ""
+                    val session = dial?.handshake?.await() ?: CoreTls.connectLegacy(core, raw, code)
+                    CoreTls.upgradeLegacy(session, core, raw, code, pairing.token)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (error: Exception) {
                     Log.i(TAG, "long-code upgrade unavailable; using the pinned connection", error)
                     runCatching { raw.close() }
@@ -1184,12 +1195,7 @@ class StreamClient(
                 candidate = socket ?: throw IOException("stream closed during TLS setup")
                 input = DataInputStream(BufferedInputStream(TlsInput(candidate, upgraded)))
             } else {
-                val raw = Socket().apply {
-                    tcpNoDelay = true
-                    connect(target, 4_000)
-                    soTimeout = 15_000
-                }
-                socket = raw
+                val raw = openRaw(null)
                 val secure = createPinnedSocket(raw)
                 secure.startHandshake()
                 socket = secure
@@ -1200,14 +1206,11 @@ class StreamClient(
         } else {
             // selectViewerTransport above guarantees an identity here.
             val core = deviceCore ?: throw HostTooOldException()
-            val raw = Socket().apply {
-                tcpNoDelay = true
-                connect(target, 4_000)
-                soTimeout = 15_000
-            }
-            socket = raw
+            val raw = openRaw(dial)
             val secure = try {
-                CoreTls.connect(core, raw, pairing = false)
+                dial?.handshake?.await() ?: CoreTls.connect(core, raw, pairing = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 runCatching { raw.close() }
                 socket = null

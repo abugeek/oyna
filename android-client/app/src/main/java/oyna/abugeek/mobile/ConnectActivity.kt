@@ -425,6 +425,10 @@ class ConnectActivity : ComponentActivity() {
             .setMessage(if (scanned != null) R.string.link_open_pair_body else R.string.link_open_body)
             .setPositiveButton(R.string.link_open_connect) { _, _ ->
                 launch.putExtra(FirstFrameTrace.EXTRA_LINK_TAP_NS, System.nanoTime())
+                val code = launch.getStringExtra("pairing")?.trim()
+                if (scanned == null && PairingKey.parse(code) != null) {
+                    launch.prepareDial(host, launch.getIntExtra("port", RememberedDevices.DEFAULT_PORT), code)
+                }
                 scanned?.let(ScannedHere::mark)
                 startActivity(launch)
             }
@@ -819,6 +823,11 @@ class ConnectActivity : ComponentActivity() {
         wakingKey = null
     }
 
+    private fun Intent.prepareDial(host: String, port: Int, code: String? = null) {
+        val identity = DeviceCore.opened() ?: return
+        putExtra(ViewerDial.EXTRA_TICKET, ViewerDial.pending.begin(host, port, identity, code))
+    }
+
     /** [purpose] is a yes/no extra of [MainActivity]: "oneOff" to help someone once, "sendFiles" to pick files first. */
     private fun launchSession(card: Card, purpose: String? = null) {
         val tapNs = System.nanoTime()
@@ -839,7 +848,10 @@ class ConnectActivity : ComponentActivity() {
                 .putExtra("name", card.name)
                 .putExtra("serviceName", serviceName)
                 .putExtra("add", !card.known)
-                .apply { if (purpose != null) putExtra(purpose, true) },
+                .apply {
+                    if (purpose != null) putExtra(purpose, true)
+                    else if (card.known && card.device != null) prepareDial(host, card.port)
+                },
         )
         if (card.known) {
             remembered.remember(RememberedDevices.Entry(card.name, host, card.port, serviceName))

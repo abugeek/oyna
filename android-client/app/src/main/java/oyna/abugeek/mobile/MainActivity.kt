@@ -1040,6 +1040,7 @@ class MainActivity : ComponentActivity() {
         currentHostFps = quality.fps
         decodeBudget = DecodeBudgetStore.load(this)
         val videoDecoder = VideoDecoder(
+            source = "$host:$port",
             startup = startup,
             clock = clock,
             telemetry = stats,
@@ -1106,7 +1107,9 @@ class MainActivity : ComponentActivity() {
         syncStartPending = true
         stream.setClipboardSync(ClipboardSyncSetting.isOn(this))
         getSystemService(ClipboardManager::class.java)?.addPrimaryClipChangedListener(clipboardListener)
-        stream.start()
+        val ticket = intent.getStringExtra(ViewerDial.EXTRA_TICKET)
+        intent.removeExtra(ViewerDial.EXTRA_TICKET)
+        stream.start(ticket)
         // Socket setup now overlaps controller enumeration and layout.
         // The video channel and state flows retain data until collectors start.
         padLayer.start(this)

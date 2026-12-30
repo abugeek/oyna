@@ -51,6 +51,7 @@ class VideoDecoder(
     /** The pictures are wide or tall from here on: a phone on the other side was turned. */
     private val onShape: (wide: Boolean) -> Unit = {},
     private val onWarmUp: ((codec: VideoCodec, width: Int, height: Int, fps: Int) -> Unit)? = null,
+    private val source: String? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
@@ -167,8 +168,10 @@ class VideoDecoder(
             ).apply { isDaemon = true }
         }.asCoroutineDispatcher()
         job = scope.launch(inputDispatcher) {
-            // The codec and size are negotiated. Open the component while the
-            // host sends its IDR, but configure only with validated in-band CSD.
+            // On a repeat connection, configure in parallel with host capture.
+            // Only a matching in-band keyframe can use this component.
+            val formatKey = source?.let { DecoderFormat(it, codec, width, height, fps) }
+            val previous = lastHeaders?.takeIf { it.first == formatKey }?.second
             var prepared: MediaCodec? = null
             var active: MediaCodec? = null
             try {
@@ -177,6 +180,12 @@ class VideoDecoder(
                 } catch (error: Exception) {
                     Log.w(TAG, "decoder pre-open failed, retrying at keyframe", error)
                     null
+                }
+                var warmed: MediaCodec? = null
+                if (previous != null && isActive) {
+                    val candidate = prepared
+                    prepared = null
+                    warmed = configure(surface, width, height, fps, codec, previous, candidate, this)
                 }
                 var configureFailures = 0
                 var waitingForKeyframe = false
@@ -187,9 +196,18 @@ class VideoDecoder(
                             telemetry?.onDrop(StreamTelemetry.Drop.WAIT_KEYFRAME)
                             continue
                         }
-                        val candidate = prepared
-                        prepared = null
-                        active = configure(surface, width, height, fps, codec, frame, candidate, this)
+                        val headers = headersFor(codec, frame)
+                        if (warmed != null && headers != null && headers.matches(previous)) {
+                            active = warmed
+                        } else {
+                            if (warmed != null) releaseCodec(warmed)
+                            if (headers != null && isActive) {
+                                val candidate = prepared
+                                prepared = null
+                                active = configure(surface, width, height, fps, codec, headers, candidate, this)
+                            }
+                        }
+                        warmed = null
                         if (!isActive) break
                         if (active == null) {
                             telemetry?.onDrop(StreamTelemetry.Drop.WAIT_KEYFRAME)
@@ -254,13 +272,46 @@ class VideoDecoder(
                 ?.let { MediaCodec.createByCodecName(it) }
         }.getOrNull() ?: MediaCodec.createDecoderByType(codec.mime)
 
+    private data class DecoderFormat(
+        val source: String,
+        val codec: VideoCodec,
+        val width: Int,
+        val height: Int,
+        val fps: Int,
+    )
+
+    internal class Headers(val first: ByteArray?, val second: ByteArray? = null) {
+        // Never retain a video frame. Limit the process-wide hint to 4 KiB.
+        val cacheable get() = first != null && first.size <= 4096 && (second?.size ?: 0) <= 4096 - first.size
+        fun matches(other: Headers?) = other != null &&
+            first.contentEquals(other.first) && second.contentEquals(other.second)
+    }
+
+    private fun headersFor(codec: VideoCodec, frame: StreamClient.Frame): Headers? {
+        return when (codec) {
+            VideoCodec.AV1 -> if (Av1.hasSequenceHeader(frame.data, frame.offset, frame.length)) {
+                Headers(null)
+            } else null
+            VideoCodec.HEVC -> {
+                val vps = findParameterSet(frame, 32, true) ?: return null
+                val sps = findParameterSet(frame, 33, true) ?: return null
+                val pps = findParameterSet(frame, 34, true) ?: return null
+                Headers(concatenate(vps, sps, pps))
+            }
+            VideoCodec.H264 -> Headers(
+                findParameterSet(frame, 7, false) ?: return null,
+                findParameterSet(frame, 8, false) ?: return null,
+            )
+        }
+    }
+
     private fun configure(
         surface: Surface,
         width: Int,
         height: Int,
         fps: Int,
         videoCodec: VideoCodec,
-        keyframe: StreamClient.Frame,
+        headers: Headers,
         prepared: MediaCodec?,
         owner: CoroutineScope,
     ): MediaCodec? {
@@ -269,34 +320,8 @@ class VideoDecoder(
         val mime = videoCodec.mime
         return try {
             val format = MediaFormat.createVideoFormat(mime, width, height)
-            when (videoCodec) {
-                VideoCodec.AV1 -> {
-                    // MediaCodec's AV1 codec-specific data is an optional
-                    // AV1CodecConfigurationRecord. The host puts the sequence
-                    // header OBU in every keyframe, so the decoder can start
-                    // from the in-band stream without generating that record.
-                    if (!Av1.hasSequenceHeader(keyframe.data, keyframe.offset, keyframe.length)) {
-                        Log.w(TAG, "AV1 keyframe missing sequence header")
-                        return null
-                    }
-                }
-                VideoCodec.HEVC -> {
-                    val vps = findParameterSet(keyframe, 32, true)
-                    val sps = findParameterSet(keyframe, 33, true)
-                    val pps = findParameterSet(keyframe, 34, true)
-                    if (vps == null || sps == null || pps == null) {
-                        Log.w(TAG, "HEVC keyframe missing parameter sets")
-                        return null
-                    }
-                    format.setByteBuffer("csd-0", ByteBuffer.wrap(concatenate(vps, sps, pps)))
-                }
-                VideoCodec.H264 -> {
-                    val sps = findParameterSet(keyframe, 7, false) ?: return null
-                    val pps = findParameterSet(keyframe, 8, false) ?: return null
-                    format.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
-                    format.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
-                }
-            }
+            headers.first?.let { format.setByteBuffer("csd-0", ByteBuffer.wrap(it)) }
+            headers.second?.let { format.setByteBuffer("csd-1", ByteBuffer.wrap(it)) }
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 4 * 1024 * 1024)
             format.setInteger(MediaFormat.KEY_PRIORITY, 0)
             // Request maximum VPU clock (Short.MAX_VALUE) so Qualcomm/Exynos/MediaTek
@@ -343,7 +368,10 @@ class VideoDecoder(
                 candidate = null
                 listener = null
                 decoded = 0
-                startOutput(decoder)
+                val cache = if (source != null && headers.cacheable) {
+                    DecoderFormat(source, videoCodec, width, height, fps) to headers
+                } else null
+                startOutput(decoder, cache)
             }
             Log.i(TAG, "decoder configured ${videoCodec.label} ${width}x$height@$fps")
             decoder
@@ -420,8 +448,8 @@ class VideoDecoder(
         return true
     }
 
-    private fun startOutput(decoder: MediaCodec) {
-        val thread = Thread({ drainLoop(decoder) }, "oyna-decode-out").apply {
+    private fun startOutput(decoder: MediaCodec, cache: Pair<DecoderFormat, Headers>?) {
+        val thread = Thread({ drainLoop(decoder, cache) }, "oyna-decode-out").apply {
             priority = Thread.MAX_PRIORITY
             isDaemon = true
         }
@@ -429,7 +457,7 @@ class VideoDecoder(
         thread.start()
     }
 
-    private fun drainLoop(decoder: MediaCodec) {
+    private fun drainLoop(decoder: MediaCodec, cache: Pair<DecoderFormat, Headers>?) {
         val info = MediaCodec.BufferInfo()
         var awaitingPicture = true
         try {
@@ -441,7 +469,7 @@ class VideoDecoder(
                         val targetNs = clock.videoTargetNanos(info.presentationTimeUs, readyNs, arrivedNs)
                         val pending = inFlight.updateAndGet { if (it > 0) it - 1 else 0 }
                         val lateNs = readyNs - targetNs
-                        val stale = pending >= CATCH_UP_DROP_QUEUE && lateNs > CATCH_UP_DROP_LATE_NS
+                        val stale = !awaitingPicture && pending >= CATCH_UP_DROP_QUEUE && lateNs > CATCH_UP_DROP_LATE_NS
                         if (stale) {
                             // A standing backlog (e.g. startup configure burst or Wi-Fi hiccup)
                             // must drain at full hardware speed instead of staying trapped
@@ -477,8 +505,9 @@ class VideoDecoder(
                             telemetry?.onReleased(info.presentationTimeUs, targetNs, readyNs)
                         }
                         decoded++
-                        if (awaitingPicture && !stale) {
+                        if (awaitingPicture) {
                             awaitingPicture = false
+                            if (cache != null && codec === decoder) lastHeaders = cache
                             onFirstFrame()
                             // Legacy rig marker for release. oyna_startup measures display.
                             Log.i(TAG, "firstFrame pts=${info.presentationTimeUs}")
@@ -565,6 +594,7 @@ class VideoDecoder(
     }
 
     companion object {
+        @Volatile private var lastHeaders: Pair<DecoderFormat, Headers>? = null
         private const val TAG = "Oyna"
         private const val ARRIVAL_RING_SIZE = 64
         /** Long enough to ride out a decoder hiccup, short enough to resync quickly. */

@@ -26,4 +26,21 @@ class DecoderHeadersTest {
         assertFalse(Av1.hasSequenceHeader(data, 3, 4))
         assertFalse(Av1.hasSequenceHeader(data, 3, Int.MAX_VALUE))
     }
+
+    @Test fun bothAvcHeadersMustBeIdentical() {
+        val saved = VideoDecoder.Headers(byteArrayOf(1), byteArrayOf(2))
+        assertTrue(saved.matches(VideoDecoder.Headers(byteArrayOf(1), byteArrayOf(2))))
+        assertFalse(saved.matches(VideoDecoder.Headers(byteArrayOf(0), byteArrayOf(2))))
+        assertFalse(saved.matches(VideoDecoder.Headers(byteArrayOf(1), byteArrayOf(0))))
+        assertFalse(saved.matches(VideoDecoder.Headers(byteArrayOf(1))))
+        assertFalse(saved.matches(null))
+    }
+
+    @Test fun retainOnlySmallAnnexBHeaders() {
+        assertTrue(VideoDecoder.Headers(ByteArray(4096)).cacheable)
+        assertTrue(VideoDecoder.Headers(ByteArray(4095), ByteArray(1)).cacheable)
+        assertFalse(VideoDecoder.Headers(ByteArray(4095), ByteArray(2)).cacheable)
+        assertFalse(VideoDecoder.Headers(ByteArray(4097)).cacheable)
+        assertFalse(VideoDecoder.Headers(null).cacheable)
+    }
 }

@@ -92,15 +92,20 @@ internal object CoreTls {
         return session
     }
 
-    /** Opens an old pinned-code connection and upgrades it to device identities. */
-    fun connectLegacyUpgraded(
+    fun connectLegacy(core: Core, socket: Socket, code: String): TlsSession {
+        val session = core.startLegacySession(code)
+        pump(socket, session)
+        return session
+    }
+
+    /** Send the pairing token and upgrade only after the viewer owns the connection. */
+    fun upgradeLegacy(
+        session: TlsSession,
         core: Core,
         socket: Socket,
         code: String,
         token: ByteArray,
     ): TlsSession {
-        val session = core.startLegacySession(code)
-        pump(socket, session)
         val input = TlsInput(socket, session)
         val output = TlsOutput(socket, session)
         val magic = byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '2'.code.toByte())
@@ -166,6 +171,7 @@ internal object CoreTls {
     ) {
         val output = socket.getOutputStream()
         var pending = session.takeOutgoing()
+        val buffer = ByteArray(BUFFER)
         while (true) {
             if (pending.isNotEmpty()) {
                 output.write(pending)
@@ -174,12 +180,11 @@ internal object CoreTls {
             if (!session.isHandshaking()) {
                 return
             }
-            val buffer = ByteArray(BUFFER)
             val read = input.read(buffer)
             if (read < 0) {
                 throw EOFException("TLS handshake closed")
             }
-            pending = session.receive(buffer.copyOf(read))
+            pending = session.receive(if (read == buffer.size) buffer else buffer.copyOf(read))
         }
     }
 
@@ -380,6 +385,7 @@ internal class TlsInput(
     private val encrypted: InputStream = socket.getInputStream(),
 ) : InputStream() {
     private val encryptedOut = socket.getOutputStream()
+    private val record = ByteArray(16 * 1024)
 
     override fun read(): Int {
         val one = ByteArray(1)
@@ -394,11 +400,10 @@ internal class TlsInput(
                 plain.copyInto(buffer, offset)
                 return plain.size
             }
-            val record = ByteArray(16 * 1024)
             val read = encrypted.read(record)
             if (read < 0) return -1
             val outgoing = try {
-                session.receive(record.copyOf(read))
+                session.receive(if (read == record.size) record else record.copyOf(read))
             } catch (error: Exception) {
                 throw IOException("TLS receive: ${error.message}", error)
             }
@@ -423,7 +428,7 @@ internal class TlsOutput(
 
     override fun write(buffer: ByteArray, offset: Int, length: Int) {
         val outgoing = try {
-            session.send(buffer.copyOfRange(offset, offset + length))
+            session.send(if (offset == 0 && length == buffer.size) buffer else buffer.copyOfRange(offset, offset + length))
         } catch (error: Exception) {
             throw IOException("TLS send: ${error.message}", error)
         }

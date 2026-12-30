@@ -84,6 +84,10 @@ adb shell am instrument -w \
   oyna.abugeek.android.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
+On Android a paired card tap or a confirmed pinned link can start TCP and TLS while the viewer activity opens. The tap still starts the timer. The viewer must claim the single-use launch ticket within 1.5 seconds with the same endpoint, identity and pairing mode. The viewer alone sends the pairing token and HELLO. Scanned links, one-off access and file selection keep their existing flow. A failed device handshake still requires device TLS.
+
+After negotiation Android can prepare MediaCodec using the last successfully decoded H.264 or HEVC headers for that endpoint, codec, geometry and frame rate. The process keeps one hint of at most 4 KiB. It checks the current keyframe's parameter sets before queuing any video. Different headers require a fresh decoder. The first picture skips backlog dropping and removes the opening cover without a transition. The timing endpoint is still the MediaCodec surface timestamp or texture update.
+
 The Mac viewer can start a standby connection after 120 ms of hovering over a nearby My Device with a current preview. The Rust viewer declines on battery, expires a ready connection after three seconds and compares both the complete request and the identity runtime on click. Windows hands the standby off before activating the window, so a focus change from the click cannot cancel it. On both platforms include the immediate click case where no standby was available. Keep the pointer off the card for more than three seconds before each such trial.
 
 The Rust host can enqueue its first keyframe before native capture setup returns. A desktop viewer that adopts a standby queues activation before requesting capabilities or starting clock probes. During capture setup only an initial activation command can take this shortcut. Any other first packet stays in wire order for normal handling. TCP still sends the acknowledgement and capabilities first. The regression test holds audio startup until video is encoded, then holds the capture handle until the viewer receives the keyframe.
@@ -125,6 +129,34 @@ For device TLS, replace `OYNA_RIG_KEY_FILE` with `OYNA_RIG_DEVICE_DIR` pointing 
 The Rust Mac host prepares and immediately releases a small H.264 session once in the background, after a screen recording permission check. It submits no pixels during warmup. After an authorized video open, the initial still and live capture use the same window exclusions and can proceed concurrently. The first complete live frame disqualifies any later still. A stop or display resize revokes pending still delivery.
 
 The Swift Mac host emits `oyna_host_startup` for a live stream. Its local clock starts after authentication. The total ends at the successful HELLO acknowledgement and includes display lookup, encoder creation, capture setup and other preparation. The capture interval ends when the first fresh complete image or successful capture start permits the acknowledgement. Never subtract timestamps from different devices.
+
+### Android startup regression check
+
+The HONOR phone opened a confirmed pinned link over 2.4 GHz Wi-Fi to the same Rust Mac host build (`eb80523a`). Each set includes the first launch and all 19 repeats. The host captured a real 1114 × 720 desktop at 30 fps with H.264 over TCP, view-only access and no audio. These runs measure the Connect button through MediaCodec presentation. They do not establish a paired-card result. All intervals are median / p95 in milliseconds.
+
+| Android changes | Tap to connection start | Tap to presentation | Video arrival to decoded output | Host capture to keyframe |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 68.9 / 84.3 | 781 / 1,553 | 62.7 / 74.5 | 272 / 630 |
+| Early connection, TLS buffers and first-picture priority | 0.2 / 0.3 | 665 / 962 | 76.5 / 120.1 | 246 / 395 |
+| Plus decoder preparation and immediate reveal | 0.2 / 0.3 | 659 / 979 | 33.6 / 40.9 | 244 / 418 |
+| Repeat with both changes | 0.2 / 0.3 | 560 / 899 | 29.5 / 38.0 | 221 / 338 |
+| Final build with explicit ticket expiry check | 0.2 / 0.3 | 640 / 1,350 | 33.2 / 51.5 | 242 / 391 |
+
+All 100 attempts presented. None finished below 300 ms. Host load varied across the sequential runs. The host p95 also fell, so the end-to-end improvement cannot be attributed entirely to Android. The three sets of 20 with the new decoder and early connection measured 634 / 979 ms overall and 32.8 / 51.5 ms for decode. The largest remaining interval was accepted settings to first encoded picture at 325 / 613 ms. Decode to presentation took another 108 / 171 ms.
+
+The last build also checks elapsed time when a launch claims the connection, in case the expiry job was delayed. Its two slowest opens took 1,568 and 1,350 ms. Both remain in the results. They spent 793 and 644 ms waiting for video after negotiation. Host capture to keyframe took 391 and 506 ms respectively. These measurements include network and client scheduling effects and use independent host and viewer clocks.
+
+### Parallel Mac encoder experiment
+
+A separate build started VideoToolbox on another thread while ScreenCaptureKit opened. When a screen image arrived first, the encoder took the newest available buffer. The hardware test produced one keyframe in either startup order and none when sharing was paused before encoder startup. The following measurements use the Android changes above and the same iPhone build throughout. Times are median / p95 in milliseconds.
+
+| Viewer | Opens per build | Original total | Parallel total | Original host capture | Parallel host capture |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| HONOR, pinned Wi-Fi | 20 | 659 / 979 | 602 / 912 | 244 / 418 | 241 / 410 |
+| iPhone, pinned Wi-Fi | 20 | 655 / 1,062 | 721 / 1,099 | 208 / 247 | 204 / 308 |
+| Mac, paired loopback | 40 | 318 / 484 | 341 / 567 | 166 / 243 | 173 / 259 |
+
+The Mac ran two sets of 20 per build in opposite orders. The original host delivered 15 of 40 under 300 ms and the parallel host delivered 13 of 40. The phones each had zero under 300 ms. The parallel build showed no consistent improvement in host capture p95, so the extra thread was removed. The Mac was on battery throughout. All Mac measurements used immediate opens without hover standby. No Windows card met the Android test's paired and online requirements.
 
 ### Rust Mac host under load
 
@@ -221,6 +253,8 @@ The following local checks start at different points. Compare like endpoints on 
 | Mac, HEVC | 20 | 28.89 ms | Local renderer setup to Metal presentation |
 
 The physical Android test sends a single black 1280 × 720 keyframe after a simulated 50 ms delivery interval. The decoder can open during this interval. The median from decoder start, including the interval, changed from 169.40 ms to 114.05 ms for H.264. All five starts count, including the coldest. The SurfaceTexture callback measures buffer availability, which precedes panel scanout. Network conditions and the real interval between negotiation and video will affect the gain.
+
+The repeat-connection test now supplies the same source identifier on each of five attempts per codec. With header reuse enabled, all 20 single-keyframe attempts across two runs reached the HONOR surface. Combined median keyframe-to-buffer time was 29.71 ms for H.264 and 33.77 ms for HEVC, including the first attempt for each codec in both runs. This measures local decoding with a simulated 50 ms delivery interval.
 
 Run on a selected Android device with a compatible debug build. The HEVC check skips devices without a suitable hardware decoder.
 

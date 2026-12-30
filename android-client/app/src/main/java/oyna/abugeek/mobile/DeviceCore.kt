@@ -244,6 +244,8 @@ object DeviceCore {
     fun deviceName(context: Context): String =
         core?.deviceName()?.trim()?.takeIf { it.isNotEmpty() } ?: guessDeviceName(context)
 
+    internal fun opened(): Core? = core
+
     fun get(context: Context): Core {
         core?.let { return it }
         return synchronized(this) {
