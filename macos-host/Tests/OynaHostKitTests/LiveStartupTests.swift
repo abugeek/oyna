@@ -15,6 +15,8 @@ final class LiveStartupTests: XCTestCase {
         guard env["OYNA_FILE_KEYSTORE"] == "1" else { return XCTFail("Set OYNA_FILE_KEYSTORE=1") }
         let hoverMS = try XCTUnwrap(Int(env["OYNA_RIG_WARMUP_MS"] ?? "0"))
         guard (0...2500).contains(hoverMS) else { return XCTFail("Invalid standby interval") }
+        let intervalMS = try XCTUnwrap(Int(env["OYNA_RIG_INTERVAL_MS"] ?? "0"))
+        guard (0...10000).contains(intervalMS) else { return XCTFail("Invalid interval between trials") }
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
@@ -59,6 +61,11 @@ final class LiveStartupTests: XCTestCase {
         view.wantsLayer = true
         var completed = 0
         for trial in 1...20 {
+            // Delay only after the previous session has closed. Keep the default
+            // back-to-back case to catch hosts that are still releasing a slot.
+            if trial > 1 && intervalMS > 0 {
+                try await Task.sleep(for: .milliseconds(intervalMS))
+            }
             let standby = hoverMS == 0 ? nil : Task.detached(priority: .userInitiated) {
                 try preConnectHost(config: config)
             }

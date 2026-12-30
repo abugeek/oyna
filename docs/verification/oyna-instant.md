@@ -113,6 +113,34 @@ cargo test -p oyna-viewer --test session preconnect
 cargo test -p oyna-viewer --lib standby
 ```
 
+### Physical paired LAN results
+
+These runs used temporary paired device identities on the LAN, view-only hosts and real screens. The baseline was `afffa7ed` with test instrumentation. Only the Android card trials include the device card action. Connect starts at the native viewer request. The desktop runs exclude UI navigation and any standby lead. Each complete row has 20 presentations. Values are median and nearest-rank p95 in milliseconds.
+
+| Viewer → host | Start and endpoint | Under 300 ms | Median | p95 |
+| --- | --- | ---: | ---: | ---: |
+| HONOR X8 → Mac, builds running | Card to Surface | 18/20 | 246.0 | 329.1 |
+| HONOR X8 → Mac, repeat | Card to Surface | 8/20 | 315.0 | 415.1 |
+| HONOR X8 → rebuilt Mac, tests running | Card to Surface | 11/20 | 289.6 | 415.7 |
+| iPad Air M3 → Mac | Connect to Metal | 19/20 | 190.9 | 283.7 |
+| Windows → Mac, fresh viewer process | Connect to DXGI Present return | 0/20 | 739.9 | 877.2 |
+| Mac → Windows, immediate | Connect to Metal | 8/20 | 319.7 | 377.1 |
+| Mac → Windows, 500 ms standby | Connect to Metal | 20/20 | 78.9 | 121.7 |
+
+Mobile viewers used H.264 over UDP with the Mac capped at 1280 × 720, 30 fps and audio off. The iPhone 15 Pro Max produced 20 authenticated connections and 20 first keyframes at the host. Its viewer log was lost during testing, so there is no presentation result. The WinUI test launched the native viewer directly using HEVC over UDP. The interval from first encoded video to decoded output took a median 456.2 ms. DXGI Present return does not measure physical scanout.
+
+The Mac viewer used H.264 over TCP with a single viewer slot on Windows. An initial back-to-back run presented 16 frames, all over budget, then hit a busy host on attempt 17. The remaining three opens did not run. The two complete rows use `OYNA_RIG_INTERVAL_MS=600` between sessions. The interval precedes the optional standby and the timed request. Keep the zero default to exercise rapid slot reuse.
+
+#### Wi-Fi and idle checks
+
+The physical Android viewer stayed open through three 3-second Wi-Fi interruptions. Start recovery timing at the return of the Wi-Fi route. Match an IDR received after that event to a MediaCodec render callback by presentation timestamp. A queued picture from the previous connection can render first.
+
+The original run lost the route for 5.51, 4.32 and 3.97 seconds. The first reconnect authenticated but sent zero video frames before the next interruption. The Mac reported a lost capture startup callback. The next two attempts displayed fresh frames 507.3 and 304.1 ms after route return. The Mac now tears down a stream whose startup callback disappears during the initial wait and tries once with a fresh descriptor for the same display. An explicit framework error or a timeout ends the attempt.
+
+With the rebuilt Mac host under build and test load, the Wi-Fi route was absent for 6.93, 6.50 and 4.68 seconds. Fresh video appeared 1,125.3, 1,062.9 and 1,248.6 ms after route return. All three reconnects succeeded. None triggered the retry. The unit test `lost_start_callback_refreshes_once_without_requesting_a_still` exercises the missing callback path. The physical sessions do not establish a latency improvement from that change.
+
+In a separate connected session the Mac showed a still panel, with audio off. After five seconds of settling, a fresh host process transferred 232,924 bytes out and 23,624 bytes in over 60 seconds, or 34.2 kbit/s combined. Process CPU averaged 0.68% of one logical core for the Mac host and 81.5% for the Android debug viewer. Samples used five-second deltas of macOS process time, Android process ticks and host network byte counters. Reject intervals with decreasing byte counters. This measures an open, visible stream. Disconnected standby, other viewers and long-run battery drain remain unverified. The phone was externally powered throughout the sample.
+
 ### Live first-frame checks
 
 For a paired device, start a fresh log, click the device card 20 times, and close each session after the first frame. Keep a separate count of failed opens. On Windows use the WinUI log above with a matching native presenter. For Android use the device log, for example `adb logcat -T 1 -s Oyna:I`. Filter to timing lines before sharing. Run each condition separately.
@@ -126,7 +154,7 @@ The count check exits nonzero for missing or extra samples, including zero prese
 The live runners use a real desktop and a fresh session for each opening. Use a dedicated, view-only test host with temporary TLS credentials. Never pass a pin in a launch argument or save device logs in the repository. End the test host, remove the temporary credential and identity, and remove any USB forwarding after the run.
 
 * On Android install the debug app and test APK. Place the temporary host pin in the app's private `cache/oyna-startup.key`. The test consumes the file before launching the viewer. Use `startupClickLink` to press the real Connect button in the link confirmation dialog using Compose. The test supplies the target directly to the dialog and requires a temporary pin. The trace starts in the button callback (`origin=link`). Omit the flag to start at activity creation. For an already paired host omit both pin and click flags.
-* On a physical iPhone use a debug build with `--diagnostics --host HOST --port PORT --codec h264 --width 1280 --height 720 --fps 30 --startup-trials 20`. For a pinned rig add `--startup-pin` and first copy the temporary pin into the app's `Documents/oyna-startup.key`. The app consumes the file, disconnects between trials and logs the Connect action through Metal presentation. Extract just the latest batch between the startup rig begin and end markers.
+* On a physical iPhone or iPad use a debug build with a disposable app container and `--diagnostics --host HOST --port PORT --codec h264 --width 1280 --height 720 --fps 30 --startup-trials 20`. For a pinned rig add `--startup-pin` and first copy the temporary pin to the exact app-relative filename `Documents/oyna-startup.key`. A device copy can replace the destination itself. Never target `Documents` or `Documents/` with a file. The app consumes the file, disconnects between trials and logs the Connect action through Metal presentation. If the transfer reports an error, check the app log before retrying. Extract just the latest batch between the startup rig begin and end markers.
 * On the Mac use an active display with Metal. The XCTest opens a small panel, uses the native viewer with an isolated identity and prepares the Metal pipeline once. Set `OYNA_RIG_HOST` for a remote host. The default is loopback. The test skips unless explicitly enabled.
 
 ```sh
