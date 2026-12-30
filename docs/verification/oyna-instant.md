@@ -127,7 +127,9 @@ OYNA_FILE_KEYSTORE=1 OYNA_LIVE_VIEWER=1 OYNA_RIG_KEY_FILE="$RIG_KEY_FILE" \
 
 For device TLS, replace `OYNA_RIG_KEY_FILE` with `OYNA_RIG_DEVICE_DIR` pointing to a dedicated, previously paired, file-backed test identity. The test works on a disposable copy. Keep production identities out of this rig. On AC power, set `OYNA_RIG_WARMUP_MS=100` or `500` to start preconnect that many milliseconds before the timed open. This interval starts after any UI hover delay. Omit it for immediate connections. The `standby_completed` lines report the result of each speculative call. Keep misses in the distribution and check the host log for extra handshakes. These samples have origin `connect`.
 
-The Rust Mac host prepares and immediately releases a small H.264 session once in the background, after a screen recording permission check. It submits no pixels during warmup. After an authorized video open, the initial still and live capture use the same window exclusions and can proceed concurrently. The first complete live frame disqualifies any later still. A stop or display resize revokes pending still delivery.
+The Rust Mac host warms VideoToolbox and ScreenCaptureKit once after the Screen Recording permission check. It creates and discards an encoder and a stream with no outputs. Warmup never starts capture or submits pixels. During main-display negotiation the host requests a fresh display list in parallel with permission and geometry checks. Capture can take that lookup once for the same main display within 250 ms. Display changes, expiry and resize use a new lookup.
+
+After authorization, the live stream gets an 80 ms head start. A complete image can end that wait immediately. If the stream has no usable picture by then, the host requests one still with exactly the same exclusions. An early start failure cancels the fallback. A pending startup must still report success. A live frame disqualifies a late still, and closing or resizing revokes it.
 
 The Swift Mac host emits `oyna_host_startup` for a live stream. Its local clock starts after authentication. The total ends at the successful HELLO acknowledgement and includes display lookup, encoder creation, capture setup and other preparation. The capture interval ends when the first fresh complete image or successful capture start permits the acknowledgement. Never subtract timestamps from different devices.
 
@@ -148,7 +150,51 @@ On iOS the engine starts on the Connect action and can bind the local UDP port d
 
 For a separate ordering check, an isolated Rust test host delayed TCP ACK writes by 320 ms. All six iPhone UDP attempts presented. The host logged the first keyframe before releasing the ACK in every case. The median interval from accepted ACK to video was 67.9 ms. The delay itself exceeds the entire budget, so keep this test out of normal timing batches.
 
-#### Physical phone measurements
+#### Capture and Android decoder diagnostics
+
+Use the Rust Mac host log for the first two commands. Use Android logcat for the third. These are independent distributions. A resolution change can start capture again during the same connection, so use one fixed configuration when checking an attempt count.
+
+```sh
+python3 scripts/measure-startup.py --stage capture --expected-attempts 20 host.log
+python3 scripts/measure-startup.py --stage keyframe --expected-attempts 20 host.log
+python3 scripts/measure-startup.py --stage decoder --expected-attempts 20 android.log
+```
+
+* `content_wait_ms` is the remaining wait for the display list once the encoder is prepared. It is included in `filter_ready_ms`, which ends when the live stream is ready to start. `live_ms` covers starting the stream and checking for the first image. `fallback=true` means the host requested a still. The live frame can still win.
+* `capture_to_keyframe_ms` ends at the first encoded keyframe. `paused=true` describes a preconnect. The encoder interval overlaps host startup.
+* Android allocates MediaCodec after negotiation and can wait for the surface before configuring. `create_ms` includes worker dispatch. `surface_wait_ms` is only the additional wait after allocation. `arrival_to_feed_ms` runs from the first accepted keyframe's arrival through input submission. Only the viewer's `oyna_startup` trace measures presentation.
+
+#### Live capture and Android surface measurements
+
+A release Rust host on the Mac captured the desktop at 1114 × 720, H.264, 30 fps, view-only, without audio. The phones used temporary pinned TLS links over Wi-Fi. Android starts at link confirmation and ends at the MediaCodec render timestamp. iOS starts at Connect and ends at Metal presentation. The Mac uses the pinned Metal loopback test with no standby lead. Paired device cards and Windows remain unverified. Each table row includes all 20 attempts per build, including the first open of a fresh host process.
+
+For the first SurfaceView picture in Desk mode, Android requests the panel’s highest rate. The first render callback restores playback cadence, with a one-second timeout if the callback is missing. The HONOR system log recorded a request for 90 Hz followed by 30 Hz.
+
+Android creates the video surface and a native opening screen during the first layout. Confirmed launches skip the window transition. The opening screen hides at first output release. Session controls are mounted on the first render callback, on a connection error, or after 300 ms if still waiting. Other launches show controls immediately. The final device test checks the visible disconnect action after measuring each presentation.
+
+| Viewer | Baseline under 300 ms | Updated under 300 ms | Baseline median / p95 (ms) | Updated median / p95 (ms) | Host median to first keyframe (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| HONOR Android UDP | 0/20 | 0/20 | 403.1 / 477.1 | 355.9 / 412.5 | 143.5 → 110.2 |
+| iPhone 15 Pro Max UDP | 13/20 | 17/20 | 264.1 / 437.8 | 226.8 / 331.5 | 140.3 → 114.0 |
+| Mac TCP loopback | 15/20 | 19/20 | 260.1 / 382.7 | 217.0 / 271.0 | 143.8 → 119.7 |
+
+The Mac met the p95 budget. Its first open took 311.7 ms. Three iPhone opens missed the goal, with negotiation above 100 ms in all three. The new host requested a fallback still in one iPhone open and no Mac opens.
+
+On Android UDP, the median wait for video went from 168.8 to 126.3 ms. Decode went from 32.6 to 27.6 ms at the median and from 79.3 to 65.8 ms at p95. Time from decode to presentation went from 68.3 to 99.9 ms at the median and from 120.0 to 122.2 ms at p95.
+
+On Android, 16/20 UDP opens finished decoding within 300 ms, up from 7/20. Median time from the click to decoded output fell from 309.0 to 250.8 ms. All 16 still missed at presentation. The other four were already over budget by decode, so even instantaneous presentation would leave the p95 above 300 ms.
+
+A separate Android TCP check reached 1/20 below 300 ms, with a median of 361.8 ms and p95 of 516.2 ms.
+
+The Android UDP decoder took a median 25.7 ms to allocate and another 9.3 ms to get the surface. Once the first keyframe arrived, the median time to submit it was 2.5 ms. On this phone, rendering after decode took longer than at baseline. The host reached the first keyframe in 110.2 ms at the median and 115.7 ms at p95. None of the final Android UDP opens needed a fallback still.
+
+An intermediate Android build used the normal playback cadence from launch. It measured 360.1 / 448.5 ms over UDP, with a 106.0 ms median decode-to-display wait. During a Mac build it measured 364.8 / 477.8 ms. Both batches delivered 2/20 below budget. The intermediate TCP check measured 399.2 / 528.0 ms with 0/20 below budget. The first experiment requesting the highest rate at startup measured 374.9 / 494.6 ms with an 80.5 ms median decode-to-display wait.
+
+Two earlier runs of the final Android build (UDP and TCP) passed all 20 UI checks each. Logcat retained only 19 presentation records per batch. None of the 38 retained records beat 300 ms. Both count checks failed, so we repeated both batches with continuous logging.
+
+These were sequential batches under variable load. The phone baseline ran first and the Mac baseline ran last. The Android build and live capture path both changed, so the comparison cannot isolate a single cause. The iPhone and Mac viewers stayed the same. Separate experiments with a higher encoder rate hint and delayed display refresh votes showed no consistent benefit and were removed.
+
+#### Earlier mobile negotiation measurements
 
 Both debug clients used Wi-Fi and a temporary pinned link to a release Rust host on a Mac, with view-only H.264 at 1114 × 720, 30 fps and no audio. Android starts at link confirmation and ends at the surface render callback. iOS starts at Connect and ends at Metal presentation. Each row includes all attempts on the final build for that transport. These runs do not cover paired device cards, the Windows host or desktop viewers.
 

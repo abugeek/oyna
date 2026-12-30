@@ -41,16 +41,6 @@ internal val TouchMode.label: Int
     }
 
 @Composable
-internal fun OpeningCurtain(opening: Boolean) {
-    // Never animate an opaque layer over the first decoded picture.
-    if (!opening) return
-    val color = Color(ConsoleStyle.canvas(LocalContext.current))
-    Box(Modifier.fillMaxSize().background(color), contentAlignment = Alignment.Center) {
-        Image(painterResource(R.drawable.ic_console_mark), null, Modifier.size(80.dp))
-    }
-}
-
-@Composable
 internal fun Tool(icon: Int, description: String, active: Boolean = false, danger: Boolean = false, click: () -> Unit) {
     val tint = when {
         danger -> Color(0xFFD93838)

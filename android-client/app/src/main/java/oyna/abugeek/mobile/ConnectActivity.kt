@@ -825,6 +825,9 @@ class ConnectActivity : ComponentActivity() {
 
     private fun Intent.prepareDial(host: String, port: Int, code: String? = null) {
         val identity = DeviceCore.opened() ?: return
+        // A confirmed stream replaces the card immediately. Let the new
+        // SurfaceView latch without competing with a window transition.
+        addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
         putExtra(ViewerDial.EXTRA_TICKET, ViewerDial.pending.begin(host, port, identity, code, acquireViewerWifi()))
     }
 

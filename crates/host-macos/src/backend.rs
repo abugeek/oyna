@@ -158,16 +158,21 @@ pub fn real_media_with_pause(
             .with_match_refresh(match_refresh)
             .with_timeline(Arc::clone(&timeline)),
     );
-    // Pay the process-wide VideoToolbox startup cost while the authorized
-    // host starts listening. No display stream, pixels or persistent encoder.
+    // Initialize both native services once without starting capture, submitting
+    // pixels or retaining a stream or encoder between sessions.
     WARMUP.call_once(|| {
         let source = Arc::clone(&display);
         if let Err(error) = std::thread::Builder::new()
-            .name("oyna-encoder-warmup".into())
+            .name("oyna-video-warmup".into())
             .spawn(move || {
-                if crate::sys::preflight_screen_recording() && source.codecs().contains(Codec::H264)
-                {
+                if !crate::sys::preflight_screen_recording() {
+                    return;
+                }
+                if source.codecs().contains(Codec::H264) {
                     crate::encoder::prepare_hardware();
+                }
+                if let Err(error) = crate::sys::prepare_capture() {
+                    tracing::debug!(%error, "ScreenCaptureKit warmup unavailable");
                 }
             })
         {

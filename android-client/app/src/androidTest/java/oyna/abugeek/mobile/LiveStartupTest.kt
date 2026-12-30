@@ -2,6 +2,7 @@ package oyna.abugeek.mobile
 
 import android.content.Intent
 import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -99,6 +100,13 @@ class LiveStartupTest {
         ui.onNodeWithText(connect).performClick()
     }
 
+    // A live session continuously updates Compose. Its accessibility tree
+    // exposes the real controls without an unbounded wait for UI idleness.
+    private fun AccessibilityNodeInfo.hasControl(label: String): Boolean {
+        if (isVisibleToUser && contentDescription?.toString() == label) return true
+        return (0 until childCount).any { getChild(it)?.hasControl(label) == true }
+    }
+
     private fun launchFromHome(click: (ActivityScenario<ConnectActivity>) -> Unit) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         ActivityScenario.launch(ConnectActivity::class.java).use { home ->
@@ -108,7 +116,20 @@ class LiveStartupTest {
                 val viewer = requireNotNull(instrumentation.waitForMonitorWithTimeout(monitor, 5000) as? MainActivity) {
                     "The selected action did not launch a session"
                 }
-                try { awaitPicture(viewer) } finally { instrumentation.runOnMainSync { viewer.finish() } }
+                try {
+                    awaitPicture(viewer)
+                    // The native curtain can reveal video before Compose is
+                    // ready. Check the controls outside the timed interval.
+                    val disconnect = viewer.getString(R.string.console_disconnect)
+                    val automation = instrumentation.uiAutomation
+                    val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+                    while (automation.rootInActiveWindow?.hasControl(disconnect) != true) {
+                        check(System.nanoTime() < until) { "Missing disconnect control after first picture" }
+                        Thread.sleep(50)
+                    }
+                } finally {
+                    instrumentation.runOnMainSync { viewer.finish() }
+                }
             } finally {
                 instrumentation.removeMonitor(monitor)
             }

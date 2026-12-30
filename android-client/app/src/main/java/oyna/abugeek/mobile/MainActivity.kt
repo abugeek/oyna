@@ -35,6 +35,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
@@ -86,7 +87,16 @@ import uniffi.oyna_viewer_ffi.TouchLayoutHandle
  */
 class MainActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
-    private var opening by mutableStateOf(true)
+    private lateinit var openingCurtain: View
+    private var controlsMounted = false
+    private val mountControls = Runnable {
+        if (!controlsMounted && !isFinishing && !isDestroyed) {
+            controlsMounted = true
+            root.addView(androidx.compose.ui.platform.ComposeView(this).apply {
+                setContent { MaterialTheme(colorScheme = darkColorScheme()) { SessionOverlay() } }
+            })
+        }
+    }
     /** What the person calls the other device; never its address (§3). */
     private var deviceName by mutableStateOf("")
     private var serviceName: String? = null
@@ -502,9 +512,22 @@ class MainActivity : ComponentActivity() {
             keysVisible = focused
             if (!focused) keyRow.reset()
         }
-        root.addView(androidx.compose.ui.platform.ComposeView(this).apply {
-            setContent { MaterialTheme(colorScheme = darkColorScheme()) { SessionOverlay() } }
-        })
+        // Let the first traversal create the decoder's surface without
+        // measuring the entire controls tree. The curtain is a separate
+        // child so revealing video does not wait on a recomposition.
+        openingCurtain = FrameLayout(this).apply {
+            setBackgroundColor(ConsoleStyle.canvas(context))
+            addView(ImageView(context).apply { setImageResource(R.drawable.ic_console_mark) },
+                FrameLayout.LayoutParams(80.px, 80.px, Gravity.CENTER))
+        }
+        root.addView(openingCurtain)
+        // A confirmed open can draw the picture before composing the
+        // controls. Keep controls reachable if the host is slow or silent.
+        if (openingClient != null) {
+            root.postDelayed(mountControls, 300)
+        } else {
+            mountControls.run()
+        }
         setContentView(root)
         hideSystemBars()
         // The connect screen's fields leave the IME up. With
@@ -539,6 +562,7 @@ class MainActivity : ComponentActivity() {
                 override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
                     telemetry?.onPresented()
                     if (startup.pending && sessionStarted) {
+                        root.post(mountControls)
                         startup.presented(System.nanoTime(), texture = true)?.let { Log.i("Oyna", it) }
                     }
                 }
@@ -574,7 +598,6 @@ class MainActivity : ComponentActivity() {
         val game = mode == SessionModeFfi.GAME
         val oneOff = intent.getBooleanExtra("oneOff", false)
         Box(Modifier.fillMaxSize()) {
-            OpeningCurtain(opening)
             touchPad.Controls()
             Column(Modifier.align(Alignment.TopCenter).safeDrawingPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -951,7 +974,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun revealSession() {
-        opening = false
+        openingCurtain.visibility = View.INVISIBLE
     }
 
     // This activity is exported. Only a live, single-use ticket for the exact
@@ -1045,6 +1068,13 @@ class MainActivity : ComponentActivity() {
         updateClockMode()
         currentHostFps = quality.fps
         decodeBudget = DecodeBudgetStore.load(this)
+        // Let the first SurfaceView picture use the shortest panel interval.
+        var firstPicture = startup.pending && surfaceView is SurfaceView && !lowLatency
+        fun restoreVideoCadence() {
+            if (!firstPicture || client !== stream) return
+            firstPicture = false
+            lastVideoSize?.let { voteVideoCadence(it.fps, lowLatency) }
+        }
         val videoDecoder = VideoDecoder(
             source = "$host:$port",
             startup = startup,
@@ -1053,6 +1083,14 @@ class MainActivity : ComponentActivity() {
             onKeyframeNeeded = { stream.requestKeyframe() },
             onDecoderUnsupported = { runOnUiThread { handleDecoderUnsupported() } },
             onFirstFrame = { runOnUiThread { if (client === stream) revealSession() } },
+            onFirstRender = {
+                runOnUiThread {
+                    if (client === stream) {
+                        restoreVideoCadence()
+                        mountControls.run()
+                    }
+                }
+            },
             onShape = { wide -> runOnUiThread { if (client === stream) shapePicture(wide) } },
             onWarmUp = { codec, width, height, fps -> recordDecodeWarmUp(codec, width, height, fps) },
         )
@@ -1147,11 +1185,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
             launch {
-                // The socket and the first layout run concurrently. StateFlow
-                // retains the negotiated size and the bounded channel holds
-                // the IDR. Only the decoder needs to wait for the surface.
-                val activeSurface = surface.filterNotNull().first()
                 stream.videoSize.filterNotNull().collect { size ->
+                    // Allocate MediaCodec as soon as the authenticated ACK
+                    // supplies the format, in parallel with the first layout.
+                    videoDecoder.start(
+                        { surface.filterNotNull().first() },
+                        size.width,
+                        size.height,
+                        size.fps,
+                        size.codec,
+                        stream.framesChannel,
+                    )
                     lastVideoSize = size
                     stats.configure(size.transport, size.fps)
                     clock.setFrameRate(size.fps)
@@ -1175,43 +1219,13 @@ class MainActivity : ComponentActivity() {
                             size.transport,
                         )
                     }
-                    if (Build.VERSION.SDK_INT >= 35) {
-                        // Android 15+ adaptive refresh rate: SurfaceView votes
-                        // are honoured by ARR-aware devices. This is a no-op on
-                        // Android 13 and older vendor stacks.
-                        runCatching {
-                            surfaceView.requestedFrameRate = size.fps.toFloat()
-                        }.onFailure { Log.w("Oyna", "requestedFrameRate failed", it) }
+                    if (surfaceView is SurfaceView) surface.filterNotNull().first()
+                    voteVideoCadence(size.fps, lowLatency || firstPicture)
+                    // Some codecs omit the render callback. Bound the extra display power.
+                    if (firstPicture) launch {
+                        delay(1_000)
+                        restoreVideoCadence()
                     }
-                    if (surfaceView is SurfaceView) {
-                        // In Desk mode lock SurfaceFlinger to the stream cadence
-                        // so a 60/90 Hz panel avoids 3:2 judder. In low-latency /
-                        // Game mode keep the panel's highest refresh rate so
-                        // immediate presentation latches on the shortest VSync
-                        // interval (11.1 ms @ 90 Hz instead of 16.7 ms @ 60 Hz)
-                        // and avoids 60 Hz boundary collisions.
-                        val targetHz = if (lowLatency) {
-                            maxDisplayHz().toFloat()
-                        } else {
-                            size.fps.toFloat()
-                        }
-                        val compat = if (lowLatency) {
-                            Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
-                        } else {
-                            Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
-                        }
-                        runCatching {
-                            activeSurface.setFrameRate(targetHz, compat)
-                        }.onFailure { Log.w("Oyna", "setFrameRate failed", it) }
-                    }
-                    videoDecoder.start(
-                        activeSurface,
-                        size.width,
-                        size.height,
-                        size.fps,
-                        size.codec,
-                        stream.framesChannel,
-                    )
                 }
             }
             launch {
@@ -1361,6 +1375,35 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    private fun voteVideoCadence(fps: Int, lowLatency: Boolean) {
+        val targetHz = if (lowLatency && surfaceView is SurfaceView) maxDisplayHz().toFloat() else fps.toFloat()
+        if (Build.VERSION.SDK_INT >= 35) {
+            // Android 15+ adaptive refresh rate: SurfaceView votes
+            // are honoured by ARR-aware devices. This is a no-op on
+            // Android 13 and older vendor stacks.
+            runCatching {
+                surfaceView.requestedFrameRate = targetHz
+            }.onFailure { Log.w("Oyna", "requestedFrameRate failed", it) }
+        }
+        if (surfaceView is SurfaceView) {
+            // In Desk mode lock SurfaceFlinger to the stream cadence
+            // so a 60/90 Hz panel avoids 3:2 judder. In low-latency /
+            // Game mode keep the panel's highest refresh rate so
+            // immediate presentation latches on the shortest VSync
+            // interval (11.1 ms @ 90 Hz instead of 16.7 ms @ 60 Hz)
+            // and avoids 60 Hz boundary collisions.
+            val compat = if (lowLatency) {
+                Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
+            } else {
+                Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+            }
+            val activeSurface = surface.value ?: return
+            runCatching {
+                activeSurface.setFrameRate(targetHz, compat)
+            }.onFailure { Log.w("Oyna", "setFrameRate failed", it) }
         }
     }
 
@@ -2351,6 +2394,7 @@ class MainActivity : ComponentActivity() {
     /** Plain words for where the session is (§3, F8). Technical text only with details on. */
     private fun showPhase(stream: StreamClient, phase: StreamClient.Phase) {
         if (client !== stream) return
+        if (phase != StreamClient.Phase.CONNECTING && phase != StreamClient.Phase.LIVE) mountControls.run()
         updateTouchPadVisibility()
         root.removeCallbacks(hideStatus)
         if (phase != StreamClient.Phase.RECONNECTING) root.removeCallbacks(showUnreachable)
@@ -3501,6 +3545,7 @@ class MainActivity : ComponentActivity() {
             getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
         }
         networkKey = null
+        root.removeCallbacks(mountControls)
         root.removeCallbacks(hideStatus)
         root.removeCallbacks(showUnreachable)
         root.removeCallbacks(autoHideControls)

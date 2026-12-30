@@ -257,9 +257,16 @@ fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
 
 /// A single ScreenCaptureKit query. The capture thread can configure
 /// VideoToolbox while the framework resolves the current display list.
+#[derive(Debug)]
 pub(crate) struct ContentRequest(
     std::sync::mpsc::Receiver<Result<Retained<SCShareableContent>, String>>,
 );
+
+// SAFETY: ScreenCaptureKit delivers this immutable listing on its own
+// callback queue. The sole receiver transfers a retained snapshot to one
+// consumer, exactly as in shareable_content(). Neither the callback nor the
+// requesting thread accesses it after handoff. No SCStream crosses threads.
+unsafe impl Send for ContentRequest {}
 
 impl ContentRequest {
     fn wait(self) -> Result<Retained<SCShareableContent>, String> {
@@ -389,6 +396,11 @@ pub(crate) trait CaptureDelegate: Send + Sync {
     /// One sample buffer of either kind, straight from the capture queue.
     fn sample(&self, kind: SCStreamOutputType, sample: &CMSampleBuffer);
 
+    /// True if a complete live image arrived during the startup grace period.
+    fn wait_for_image(&self, _timeout: Duration) -> bool {
+        false
+    }
+
     /// One still captured before the stream's first sample.
     fn prime(&self, _buffer: &RetainedBuffer, _pts_us: u64) {}
 
@@ -442,9 +454,71 @@ impl CaptureOutput {
     }
 }
 
+fn video_filter(
+    content: &SCShareableContent,
+    display_id: CGDirectDisplayID,
+) -> Result<Retained<SCContentFilter>, String> {
+    // SAFETY: The content object is alive for this function and the array
+    // it returns is retained for as long as `displays`.
+    let displays = unsafe { content.displays() };
+    let display = (0..displays.count())
+            .map(|index| displays.objectAtIndex(index))
+            // SAFETY: `display` is a live SCDisplay from the array above.
+            .find(|display| unsafe { display.displayID() } == display_id)
+            .ok_or_else(|| format!("display {display_id} is no longer available"))?;
+
+    // Oyna's own windows (the "who is watching" notice, consent and
+    // pairing prompts) are for the person at this Mac, so the stream
+    // leaves out every window of this process, now and later ones too.
+    let own = own_application(content);
+    let windows: Retained<NSArray<SCWindow>> = NSArray::new();
+    // SAFETY: Both objects are live, and the initializer retains its
+    // arguments for the lifetime of the filter.
+    let filter = unsafe {
+        match own {
+            Some(app) => SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(
+                SCContentFilter::alloc(),
+                &display,
+                &NSArray::from_retained_slice(&[app]),
+                &windows,
+            ),
+            None => SCContentFilter::initWithDisplay_excludingWindows(
+                SCContentFilter::alloc(),
+                &display,
+                &windows,
+            ),
+        }
+    };
+
+    Ok(filter)
+}
+
+/// Initialize ScreenCaptureKit on the authorized host's existing warmup
+/// thread. This stream has no outputs and is never started. Discard both the
+/// filter and the display list so the real open observes current exclusions.
+pub(crate) fn prepare_capture() -> Result<(), String> {
+    let Some(id) = main_display_id() else {
+        return Ok(());
+    };
+    let content = shareable_content()?;
+    let filter = video_filter(&content, id)?;
+    // SAFETY: The new configuration and filter stay live for the initializer.
+    // The delegate is optional, and no callbacks or capture are requested.
+    unsafe {
+        let config = SCStreamConfiguration::new();
+        let _stream = SCStream::initWithFilter_configuration_delegate(
+            SCStream::alloc(),
+            &filter,
+            &config,
+            None,
+        );
+    }
+    Ok(())
+}
+
 /// A running `SCStream`, owned by the thread that opened it.
 pub(crate) struct CaptureStream {
-    still: StartupStill,
+    still: Option<StartupStill>,
     stream: Retained<SCStream>,
     configuration: Retained<SCStreamConfiguration>,
     output: Retained<CaptureOutput>,
@@ -469,15 +543,10 @@ impl CaptureStream {
         show_cursor: bool,
         delegate: &Arc<dyn CaptureDelegate>,
     ) -> Result<Self, String> {
+        let started = std::time::Instant::now();
         let content = request.wait()?;
-        // SAFETY: The content object is alive for this function and the array
-        // it returns is retained for as long as `displays`.
-        let displays = unsafe { content.displays() };
-        let display = (0..displays.count())
-            .map(|index| displays.objectAtIndex(index))
-            // SAFETY: `display` is a live SCDisplay from the array above.
-            .find(|display| unsafe { display.displayID() } == display_id)
-            .ok_or_else(|| format!("display {display_id} is no longer available"))?;
+        let content_wait_us = started.elapsed().as_micros() as u64;
+        let filter = video_filter(&content, display_id)?;
 
         // SAFETY: The configuration is created here and only touched by this
         // thread until the stream retains it; every setter accepts its
@@ -517,31 +586,6 @@ impl CaptureStream {
             unsafe { configuration.setCaptureResolution(SCCaptureResolutionType::Best) };
         }
 
-        // Oyna's own windows (the "who is watching" notice, consent and
-        // pairing prompts) are for the person at this Mac, so the stream
-        // leaves out every window of this process, now and later ones too.
-        let own = own_application(&content);
-        let windows: Retained<NSArray<SCWindow>> = NSArray::new();
-        // SAFETY: Both objects are live, and the initializer retains its
-        // arguments for the lifetime of the filter.
-        let filter = unsafe {
-            match own {
-                Some(app) => {
-                    SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(
-                        SCContentFilter::alloc(),
-                        &display,
-                        &NSArray::from_retained_slice(&[app]),
-                        &windows,
-                    )
-                }
-                None => SCContentFilter::initWithDisplay_excludingWindows(
-                    SCContentFilter::alloc(),
-                    &display,
-                    &windows,
-                ),
-            }
-        };
-
         let output = CaptureOutput::new(Arc::clone(delegate));
         // SAFETY: `output` is retained by this struct for as long as the stream
         // can call it.
@@ -580,11 +624,23 @@ impl CaptureStream {
                 .map_err(|error| format!("add screen output: {}", nserror_text(&error)))?;
         }
 
-        // A still can arrive well before a cold stream's first complete
-        // sample. Start both now so a slow or failed screenshot never holds
-        // up live capture. Both use exactly the same exclusion filter.
-        let still = StartupStill::request(&filter, &configuration, delegate);
-        start_capture(&stream)?;
+        // A simultaneous screenshot competes with live startup in
+        // WindowServer. Give live capture one bounded head start. Neither a
+        // slow start callback nor an idle screen can suppress the fallback.
+        let filter_ready_us = started.elapsed().as_micros() as u64;
+        let live_start = std::time::Instant::now();
+        let result = begin_capture(&stream);
+        let mut still = None;
+        start_with_fallback(&result, delegate.as_ref(), || {
+            still = Some(StartupStill::request(&filter, &configuration, delegate));
+        })?;
+        tracing::info!(
+            content_wait_us,
+            filter_ready_us,
+            live_us = live_start.elapsed().as_micros() as u64,
+            fallback = still.is_some(),
+            "oyna_capture_setup"
+        );
 
         Ok(Self {
             still,
@@ -769,7 +825,7 @@ impl AudioStream {
                 })?;
         }
 
-        start_capture(&stream)?;
+        await_capture(&begin_capture(&stream), Duration::from_secs(10))?;
 
         // `initWithFilter:configuration:delegate:` copies the configuration,
         // and this stream never changes it, so the local one is dropped here.
@@ -855,7 +911,9 @@ impl StartupStill {
                     if sample_is_valid(sample)
                         && let Some(buffer) = image_buffer(sample)
                     {
+                        let still_us = started.elapsed().as_micros() as u64;
                         delegate.prime(&RetainedBuffer(buffer), sample_pts_us(sample));
+                        tracing::info!(still_us, "oyna_capture_still");
                     }
                 });
             });
@@ -881,17 +939,93 @@ impl Drop for StartupStill {
     }
 }
 
-fn start_capture(stream: &SCStream) -> Result<(), String> {
+type CaptureStart = std::sync::mpsc::Receiver<Option<String>>;
+
+fn begin_capture(stream: &SCStream) -> CaptureStart {
     let (sender, receiver) = std::sync::mpsc::channel();
     let handler = block2::RcBlock::new(move |error: *mut NSError| {
         let _ = sender.send(nserror_message(error));
     });
     // SAFETY: The stream is live and the completion handler outlives the call.
     unsafe { stream.startCaptureWithCompletionHandler(Some(&handler)) };
-    match receiver.recv_timeout(Duration::from_secs(10)) {
+    receiver
+}
+
+fn start_with_fallback(
+    result: &CaptureStart,
+    delegate: &dyn CaptureDelegate,
+    request: impl FnOnce(),
+) -> Result<(), String> {
+    const HEAD_START: Duration = Duration::from_millis(80);
+    let started = std::time::Instant::now();
+    match result.recv_timeout(HEAD_START) {
+        Ok(None) => {
+            if !delegate.wait_for_image(HEAD_START.saturating_sub(started.elapsed())) {
+                request();
+            }
+            Ok(())
+        }
+        Ok(Some(message)) => Err(message),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            if !delegate.wait_for_image(Duration::ZERO) {
+                request();
+            }
+            await_capture(
+                result,
+                Duration::from_secs(10).saturating_sub(started.elapsed()),
+            )
+        }
+        Err(error) => Err(format!("capture start: {error}")),
+    }
+}
+
+fn await_capture(receiver: &CaptureStart, timeout: Duration) -> Result<(), String> {
+    match receiver.recv_timeout(timeout) {
         Ok(None) => Ok(()),
         Ok(Some(message)) => Err(message),
         Err(error) => Err(format!("capture start: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod capture_start_tests {
+    use super::{
+        CMSampleBuffer, CaptureDelegate, Duration, SCStreamOutputType, start_with_fallback,
+    };
+
+    struct Live(bool);
+
+    impl CaptureDelegate for Live {
+        fn sample(&self, _: SCStreamOutputType, _: &CMSampleBuffer) {}
+        fn stopped(&self, _: &str) {}
+        fn wait_for_image(&self, _: Duration) -> bool {
+            self.0
+        }
+    }
+
+    #[test]
+    fn only_a_successful_start_without_an_image_needs_the_still() {
+        for live in [true, false] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(None).unwrap();
+            let mut requested = false;
+            start_with_fallback(&rx, &Live(live), || requested = true).unwrap();
+            assert_eq!(requested, !live);
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Some("denied".to_string())).unwrap();
+        let err = start_with_fallback(&rx, &Live(false), || panic!("failed start")).unwrap_err();
+        assert_eq!(err, "denied");
+    }
+
+    #[test]
+    fn stalled_start_requests_one_still_and_still_checks_the_result() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let error = start_with_fallback(&rx, &Live(false), || {
+            tx.send(Some("stream failed".into())).unwrap();
+        })
+        .unwrap_err();
+        assert_eq!(error, "stream failed");
     }
 }
 

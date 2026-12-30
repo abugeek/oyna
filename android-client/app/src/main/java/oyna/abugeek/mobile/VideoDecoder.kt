@@ -39,6 +39,12 @@ class VideoDecoder(
     private val onKeyframeNeeded: () -> Unit = {},
     /** Called once when this device cannot instantiate the negotiated decoder. */
     private val onDecoderUnsupported: () -> Unit = {},
+    /** The first picture has been released to the surface. */
+    private val onFirstFrame: () -> Unit = {},
+    /** The SurfaceView actually presented a picture. TextureView reports its own latch. */
+    private val onFirstRender: () -> Unit = {},
+    /** The pictures are wide or tall from here on: a phone on the other side was turned. */
+    private val onShape: (wide: Boolean) -> Unit = {},
     /**
      * Called once, about a second into a session, with the rate this decoder
      * actually sustained (plan 08 M6).
@@ -47,9 +53,6 @@ class VideoDecoder(
      * measurement. The caller records this so the policy never asks for frames
      * the decoder cannot keep up with.
      */
-    private val onFirstFrame: () -> Unit = {},
-    /** The pictures are wide or tall from here on: a phone on the other side was turned. */
-    private val onShape: (wide: Boolean) -> Unit = {},
     private val onWarmUp: ((codec: VideoCodec, width: Int, height: Int, fps: Int) -> Unit)? = null,
     private val source: String? = null,
 ) {
@@ -140,7 +143,7 @@ class VideoDecoder(
     var vsync: VsyncAligner? = null
 
     fun start(
-        surface: Surface,
+        awaitSurface: suspend () -> Surface,
         width: Int,
         height: Int,
         fps: Int,
@@ -148,6 +151,7 @@ class VideoDecoder(
         frames: ReceiveChannel<StreamClient.Frame>,
     ) {
         stop()
+        val requestedNs = System.nanoTime()
         // A new session is a new warm-up: the decoder may be a different one,
         // and the phone may be warmer than it was.
         warmUpStartNs = 0L
@@ -181,6 +185,13 @@ class VideoDecoder(
                     Log.w(TAG, "decoder pre-open failed, retrying at keyframe", error)
                     null
                 }
+                val createdNs = System.nanoTime()
+                // Component allocation does not need a window. Wait only
+                // before configure, and release an orphan in finally.
+                val surface = awaitSurface()
+                if (!isActive) return@launch
+                val surfaceNs = System.nanoTime()
+                var firstInput = startup?.pending == true
                 var warmed: MediaCodec? = null
                 if (previous != null && isActive) {
                     val candidate = prepared
@@ -238,6 +249,12 @@ class VideoDecoder(
                         if (!feed(active, frame)) {
                             waitingForKeyframe = true
                             onKeyframeNeeded()
+                        } else if (firstInput) {
+                            firstInput = false
+                            val feedNs = System.nanoTime()
+                            Log.i(TAG, "oyna_decoder create_us=${(createdNs - requestedNs) / 1000} " +
+                                "surface_wait_us=${(surfaceNs - createdNs) / 1000} " +
+                                "arrival_to_feed_us=${(feedNs - frame.arrivedNs) / 1000}")
                         }
                     } catch (error: IllegalStateException) {
                         if (!isActive) break
@@ -347,12 +364,20 @@ class VideoDecoder(
                     android.os.Process.THREAD_PRIORITY_DISPLAY,
                 ).also { it.start() }
                 listener = thread
+                var firstRender = true
                 decoder.setOnFrameRenderedListener(
                     { source, ptsUs, nanoTime ->
                         if (codec === source) {
                             telemetry?.onPresented(nanoTime, ptsUs)
+                            if (firstRender) {
+                                firstRender = false
+                                onFirstRender()
+                            }
                             if (startup?.pending == true) {
-                                startup.presented(nanoTime, texture = false)?.let { Log.i(TAG, it) }
+                                startup.presented(nanoTime, texture = false)?.let {
+                                    Log.i(TAG, "firstRender pts=$ptsUs")
+                                    Log.i(TAG, it)
+                                }
                             }
                         }
                     },
@@ -483,9 +508,7 @@ class VideoDecoder(
                             // Seed the normal clock above, but never make a blank
                             // surface wait out the initial jitter-buffer target.
                             if (awaitingPicture) startup?.ready(readyNs)
-                            // Low-latency / Game mode minimizes glass-to-glass latency: hand
-                            // each decoded frame to SurfaceFlinger immediately with zero
-                            // artificial jitter-buffer hold.
+                            // Leave the first frame untimed, even in Desk mode.
                             decoder.releaseOutputBuffer(index, true)
                             vsync?.reset()
                             telemetry?.onReleased(info.presentationTimeUs, readyNs, readyNs)

@@ -6,6 +6,7 @@ import android.util.Log
 import android.view.Surface
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -55,11 +56,15 @@ class FirstPictureTest {
             val decoder = VideoDecoder(PlaybackClock(), source = "single-idr")
             try {
                 val start = System.nanoTime()
-                decoder.start(surface, 1280, 720, 30, codec, frames)
-                // Simulate the interval between negotiation and host IDR delivery.
+                val window = CompletableDeferred<Surface>()
+                decoder.start({ window.await() }, 1280, 720, 30, codec, frames)
+                // Exercise both orders, including a lone IDR queued before
+                // layout that has no following frame to wake the decoder.
+                if (it != 0) window.complete(surface)
                 Thread.sleep(50)
                 val frame = StreamClient.Frame(data, 1_000L, true, offset = offset)
                 assertTrue(frames.trySend(frame).isSuccess)
+                if (it == 0) window.complete(surface)
                 assertTrue("No picture from the initial IDR", arrived.await(3, TimeUnit.SECONDS))
                 Log.i("OynaTest", "codec=$codec surface_us=${(nanos - frame.arrivedNs) / 1000} " +
                     "start_to_surface_us=${(nanos - start) / 1000}")

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use oyna_host_engine::{
     CaptureConfig, CaptureHandle, CaptureTarget, DisplayInfo, DisplaySource, FrameSink,
@@ -45,6 +45,8 @@ pub struct CaptureStats {
 pub struct MacDisplaySource {
     stats: Arc<CaptureStats>,
     codecs: OnceLock<CodecSet>,
+    /// At most one metadata lookup, never pixels or a running stream.
+    pending: Mutex<Option<PendingDisplay>>,
     show_cursor: bool,
     quality_factor: f64,
     /// Whether a viewer may switch the display's refresh rate (plan 09-M5).
@@ -57,11 +59,23 @@ pub struct MacDisplaySource {
     pause: Option<Arc<AtomicBool>>,
 }
 
+#[derive(Debug)]
+struct PendingDisplay {
+    id: u32,
+    started: Instant,
+    request: sys::ContentRequest,
+}
+
+fn can_adopt_display(requested: u32, current: u32, age: Duration) -> bool {
+    requested == current && age < Duration::from_millis(250)
+}
+
 impl Default for MacDisplaySource {
     fn default() -> Self {
         Self {
             stats: Arc::new(CaptureStats::default()),
             codecs: OnceLock::new(),
+            pending: Mutex::new(None),
             // The Swift CLI streams the cursor unless `--no-cursor` is given.
             show_cursor: true,
             quality_factor: DEFAULT_QUALITY_FACTOR,
@@ -149,7 +163,24 @@ impl DisplaySource for MacDisplaySource {
     }
 
     fn display(&self, index: usize) -> Result<DisplayInfo, String> {
-        displays::display_info(index)
+        // Start a fresh listing while Core Graphics checks the current
+        // permission and geometry. Only an authorized open can create a
+        // stream or request a still. A changed main display gets a new query.
+        let pending = (index == 0)
+            .then(sys::main_display_id)
+            .flatten()
+            .map(|id| PendingDisplay {
+                id,
+                started: Instant::now(),
+                request: sys::request_content(),
+            });
+        let info = displays::display_info(index)?;
+        if let Some(lookup) = pending
+            && let Ok(mut slot) = self.pending.lock()
+        {
+            *slot = Some(lookup);
+        }
+        Ok(info)
     }
 
     /// Plan 16 MD2: every ScreenCaptureKit display gets its own pipeline.
@@ -200,6 +231,16 @@ impl DisplaySource for MacDisplaySource {
             )
         })?;
         let display_id = displays::display_id(config.display_index)?;
+        let pending = self
+            .pending
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+            .filter(|entry| {
+                config.display_index == 0
+                    && can_adopt_display(entry.id, display_id, entry.started.elapsed())
+            });
+        let content = pending.map_or_else(sys::request_content, |entry| entry.request);
         let session = SessionConfig {
             display_id,
             codec,
@@ -229,7 +270,7 @@ impl DisplaySource for MacDisplaySource {
             .name("oyna-capture".to_owned())
             .spawn(move || {
                 run_capture(
-                    session,
+                    (session, content),
                     config,
                     thread_shared,
                     timeline,
@@ -305,6 +346,7 @@ struct SessionShared {
     /// pixels, so a keyframe request on a static screen re-encodes this one
     /// instead of waiting for the next change.
     last_frame: Mutex<Option<(sys::RetainedBuffer, u64)>>,
+    first_image: std::sync::Condvar,
     /// Drops frames before the encoder while the person paused sharing.
     pause: Option<Arc<AtomicBool>>,
     /// Luma thumbnail of the last encoded frame. ScreenCaptureKit reports
@@ -492,7 +534,11 @@ impl sys::CaptureDelegate for FrameDelegate {
         // catch-up cannot send an older picture after it.
         let mut signatures = self.shared.signatures();
         if let Ok(mut frame) = self.shared.last_frame.lock() {
+            let first = frame.is_none();
             *frame = Some((sys::RetainedBuffer(buffer.clone()), pts_us));
+            if first {
+                self.shared.first_image.notify_one();
+            }
         }
         if !self.shared.logged_format.swap(true, Ordering::Relaxed) {
             let (width, height, format) = sys::pixel_buffer_description(&buffer);
@@ -535,6 +581,20 @@ impl sys::CaptureDelegate for FrameDelegate {
         let force = self.shared.force_keyframe.swap(false, Ordering::Relaxed);
         encoder.encode(&buffer, pts_us, now_us, force);
         self.shared.stats.captured.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn wait_for_image(&self, timeout: Duration) -> bool {
+        let frame = self
+            .shared
+            .last_frame
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (frame, _) = self
+            .shared
+            .first_image
+            .wait_timeout_while(frame, timeout, |image| image.is_none())
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        frame.is_some()
     }
 
     fn prime(&self, buffer: &sys::RetainedBuffer, pts_us: u64) {
@@ -587,7 +647,7 @@ impl sys::CaptureDelegate for FrameDelegate {
 // taken by value rather than cloned twice.
 #[allow(clippy::needless_pass_by_value)]
 fn run_capture(
-    mut session: SessionConfig,
+    (mut session, content): (SessionConfig, sys::ContentRequest),
     config: CaptureConfig,
     shared: Arc<SessionShared>,
     timeline: Arc<MediaTimeline>,
@@ -609,7 +669,7 @@ fn run_capture(
             .store(sys::monotonic_now_us(), Ordering::Relaxed);
     }
 
-    let mut running = match start_session(session, &shared, &timeline, sink) {
+    let mut running = match start_session(session, content, &shared, &timeline, sink) {
         Ok(running) => running,
         Err(error) => {
             let _ = ready.send(Err(error));
@@ -726,12 +786,12 @@ impl Running {
 
 fn start_session(
     session: SessionConfig,
+    content: sys::ContentRequest,
     shared: &Arc<SessionShared>,
     timeline: &Arc<MediaTimeline>,
     sink: Arc<dyn FrameSink>,
 ) -> Result<Running, String> {
-    let content = sys::request_content();
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let encoder = Arc::new(start_encoder(&session, Arc::clone(&sink), timeline)?);
     tracing::debug!(
         encoder_us = started.elapsed().as_micros() as u64,
@@ -960,7 +1020,10 @@ impl Drop for MacCaptureHandle {
 
 #[cfg(test)]
 mod tests {
-    use super::{SIGNATURE_HEIGHT, SIGNATURE_WIDTH, UNCHANGED_DIFF, signature_diff};
+    use super::{
+        SIGNATURE_HEIGHT, SIGNATURE_WIDTH, UNCHANGED_DIFF, can_adopt_display, signature_diff,
+    };
+    use std::time::Duration;
 
     #[test]
     fn startup_still_cannot_replace_a_live_frame_or_prime_while_paused() {
@@ -988,6 +1051,13 @@ mod tests {
         *shared.last_frame.lock().unwrap() = Some((live, 4));
         delegate.prime(&still, 3);
         assert_eq!(shared.last_frame.lock().unwrap().as_ref().unwrap().1, 4);
+    }
+
+    #[test]
+    fn only_a_recent_lookup_for_the_same_display_can_be_adopted() {
+        assert!(can_adopt_display(5, 5, Duration::from_millis(249)));
+        assert!(!can_adopt_display(5, 6, Duration::ZERO));
+        assert!(!can_adopt_display(5, 5, Duration::from_millis(250)));
     }
 
     fn blank() -> Vec<u8> {

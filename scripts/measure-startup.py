@@ -24,6 +24,39 @@ NEGOTIATION = re.compile(
 )
 
 
+# A stage is always measured on one clock, in one line. In particular, a
+# capture reconfiguration may emit setup without a new viewer opening.
+STAGES = {
+    "capture": ("oyna_capture_setup", ("content_wait", "filter_ready", "live"), r" fallback=(true|false)"),
+    "keyframe": ("oyna_host_startup", ("capture_to_keyframe", "encode"),
+                 r" bytes=[0-9]{1,15} paused=(true|false) codec=[0-9]{1,3}"),
+    "decoder": ("oyna_decoder", ("create", "surface_wait", "arrival_to_feed"), ""),
+}
+
+
+def collect_stage(lines, stage):
+    marker, columns, suffix = STAGES[stage]
+    fields = " ".join(name + r"_us=([0-9]{1,15})" for name in columns)
+    pattern = re.compile(r"\b" + marker + " " + fields + suffix + r"\s*$")
+    groups = collections.defaultdict(list)
+    rejected = 0
+    for line in lines:
+        if marker + " " not in line:
+            continue
+        match = pattern.search(line)
+        if not match:
+            rejected += 1
+            continue
+        values = list(map(int, match.groups()[:len(columns)]))
+        if stage == "capture" and values[0] > values[1]:
+            rejected += 1
+            continue
+        group = {"capture": "fallback", "keyframe": "paused"}.get(stage)
+        key = f"{group}={match.groups()[-1]}" if group else "android"
+        groups[key].append(values)
+    return groups, rejected
+
+
 def collect_negotiation(lines):
     """One condition per log. Never pair unrelated startup and negotiation lines."""
     groups = collections.defaultdict(list)
@@ -98,13 +131,17 @@ def main():
                         help="Fail if the total complete sample count differs from the number of attempts")
     parser.add_argument("--budget-ms", type=int,
                         help="Require complete results and p95 strictly below this many milliseconds")
-    parser.add_argument("--negotiation", action="store_true",
+    detail = parser.add_mutually_exclusive_group()
+    detail.add_argument("--negotiation", action="store_true",
                         help="Summarize mobile negotiation milestones separately from presentation")
+    detail.add_argument("--stage", choices=STAGES,
+                        help="Report host capture setup, first keyframe or Android decoder diagnostics")
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args()
     if args.expected_attempts is not None and args.expected_attempts < 1:
         parser.error("--expected-attempts must be positive")
-    if args.negotiation and (args.origin or args.budget_ms is not None):
+    diagnostic = args.negotiation or args.stage is not None
+    if diagnostic and (args.origin or args.budget_ms is not None):
         parser.error("--origin and --budget-ms require presentation records")
     if args.budget_ms is not None and (args.budget_ms <= 0 or not args.expected_attempts or not args.origin):
         parser.error("--budget-ms requires a positive limit, --origin and --expected-attempts")
@@ -134,10 +171,23 @@ def main():
         ])
         assert rejected == 5
         assert groups == {"android": [[300, 400, 15, 225]], "ios": [[None, 700, 21, None]]}
+        setup = "oyna_capture_setup content_wait_us=15 filter_ready_us=25 live_us=60 fallback=false"
+        groups, rejected = collect_stage([setup, setup.replace("false", "true"),
+                                           setup.replace("25", "5"), "oyna_capture_setup partial"], "capture")
+        assert rejected == 2 and groups == {"fallback=true": [[15, 25, 60]], "fallback=false": [[15, 25, 60]]}
+        host = "oyna_host_startup capture_to_keyframe_us=90 encode_us=30 bytes=300 paused=false codec=1"
+        assert collect_stage([host, setup], "keyframe") == ({"paused=false": [[90, 30]]}, 0)
+        decode = "oyna_decoder create_us=30 surface_wait_us=0 arrival_to_feed_us=3"
+        assert collect_stage([decode, decode + " extra"], "decoder") == ({"android": [[30, 0, 3]]}, 1)
         print("Startup log checks passed")
         return 0
     with fileinput.input(args.logs, encoding="utf-8", errors="replace") as lines:
-        groups, rejected = collect_negotiation(lines) if args.negotiation else collect(lines, args.origin)
+        if args.stage:
+            groups, rejected = collect_stage(lines, args.stage)
+        elif args.negotiation:
+            groups, rejected = collect_negotiation(lines)
+        else:
+            groups, rejected = collect(lines, args.origin)
     if rejected:
         print(f"Ignored {rejected} incomplete or out-of-order startup records", file=sys.stderr)
     completed = sum(map(len, groups.values()))
@@ -154,16 +204,18 @@ def main():
         print(message, file=sys.stderr)
     else:
         passed = args.expected_attempts is None or completed == args.expected_attempts
-    if args.negotiation:
+    if args.stage:
+        print("group n statistic " + " ".join(name + "_ms" for name in STAGES[args.stage][1]))
+    elif args.negotiation:
         print("platform n statistic claim_ms auth_ready_ms hello_after_auth_ms ack_after_hello_ms")
     else:
         print("platform origin endpoint n statistic " + " ".join(c + "_ms" for c in COLUMNS))
     for key, rows in sorted(groups.items()):
-        fields = (key,) if args.negotiation else key
+        fields = (key,) if diagnostic else key
         for label, reducer in (("median", statistics.median), ("p95", percentile95)):
             print(*fields, len(rows), label,
                   *("-" if v[0] is None else f"{reducer(v) / 1000:.3f}" for v in zip(*rows)))
-    return int(not passed or (args.negotiation and rejected > 0))
+    return int(not passed or (diagnostic and rejected > 0))
 
 
 if __name__ == "__main__":
