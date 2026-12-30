@@ -883,7 +883,8 @@ class ConnectActivity : ComponentActivity() {
         // SurfaceView latch without competing with a window transition.
         addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
         val wifi = linkWifi.also { linkWifi = null }
-        val ticket = ViewerDial.pending.begin(host, port, identity, code, wifi) { acquireViewerWifi() }
+        val ticket = ViewerDial.pending.begin(host, port, identity, code, wifi,
+            applicationContext::viewerWifiNetwork) { acquireViewerWifi() }
         putExtra(ViewerDial.EXTRA_TICKET, ticket)
         prepareViewer()
     }

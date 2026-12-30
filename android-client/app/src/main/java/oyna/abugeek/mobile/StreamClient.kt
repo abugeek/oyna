@@ -1375,6 +1375,7 @@ class StreamClient(
             }
             throw IOException("host rejected hello (status $lastAckStatus)")
         }
+        if (activeTls != null) dial?.accepted()
         if (startup?.pending == true) {
             dial?.timings(authenticatedNs)?.let { Log.i(TAG, it) }
             Log.i(TAG, "oyna_negotiation platform=android claim_us=${(claimedNs - openedNs) / 1000} " +

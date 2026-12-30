@@ -43,6 +43,8 @@ STAGES = {
     "decoder": ("oyna_decoder", ("create", "surface_wait", "arrival_to_feed"), ""),
     "dial": ("oyna_dial", ("dispatch", "tcp", "tls", "proof", "adopt"),
              r"(?: redial=(?:true|false))? path=(device|pinned|upgrade)"),
+    "tcp": ("oyna_tcp", ("lookup", "connect", "backup_delay"),
+            r" route=(direct|redial|original|backup|reuse) saved=(true|false)"),
 }
 
 
@@ -66,6 +68,14 @@ def collect_stage(lines, stage):
         if stage == "codec-open":
             adopted, primed = match.groups()[-2:]
             groups[f"adopted={adopted} primed={primed}"].append(values)
+            continue
+        if stage == "tcp":
+            route, saved = match.groups()[-2:]
+            raced = route in ("original", "backup")
+            if raced != (values[2] > 0) or values[2] > values[1] or (saved == "true" and not raced):
+                rejected += 1
+                continue
+            groups[f"route={route} saved={saved}"].append(values)
             continue
         if stage == "lookup":
             early, standby = match.groups()[-2:]
@@ -242,6 +252,16 @@ def main():
         ], "dial")
         assert rejected == 6
         assert groups == {f"path={path}": [[1, 223, 71, 19, 3]] for path in ("pinned", "upgrade", "device")}
+        tcp = "oyna_tcp lookup_us=850 connect_us=33750 backup_delay_us=24000 route=backup saved=true"
+        reuse = "oyna_tcp lookup_us=51 connect_us=1200 backup_delay_us=0 route=reuse saved=false"
+        groups, rejected = collect_stage([
+            tcp, reuse, dial, tcp.replace("24000", "0"), tcp.replace("24000", "34000"),
+            tcp.replace("backup saved", "other saved"), reuse.replace("false", "true"),
+            reuse.replace("51", "-1"), tcp + " extra",
+        ], "tcp")
+        assert rejected == 6
+        assert groups == {"route=backup saved=true": [[850, 33750, 24000]],
+                          "route=reuse saved=false": [[51, 1200, 0]]}
         print("Startup log checks passed")
         return 0
     with fileinput.input(args.logs, encoding="utf-8", errors="replace") as lines:

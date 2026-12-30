@@ -168,10 +168,11 @@ python3 scripts/measure-startup.py --origin connect --expected-attempts 20 --bud
 
 The negotiation timer starts when the viewer opens its connection. Android reports how far into the dial the viewer begins using it (`claim_ms`). Both platforms report when the stream can use authenticated TLS (`auth_ready_ms`). These milestones overlap. The next column measures the time from usable authentication through sending HELLO. Android also reports the time from that send through reading the ACK. A dash means the platform does not emit the milestone. An attempt can finish negotiation and fail to present. Keep missing presentations in the attempt count.
 
-On Android, save the `oyna_dial` lines alongside the negotiation and presentation records. For confirmed card and link launches, run the following command.
+On Android, save the `oyna_dial` lines alongside the negotiation and presentation records. For confirmed card and link launches, compare the two reports.
 
 ```sh
 python3 scripts/measure-startup.py --stage dial --expected-attempts 20 android.log
+python3 scripts/measure-startup.py --stage tcp --expected-attempts 20 android.log
 ```
 
 The dial reports independent durations on the phone's clock. Dispatch ends when the TCP worker starts. TCP includes address resolution and connect. TLS measures the remaining work after TCP connects, since the core prepares ClientHello concurrently. Proof covers the token exchange. Adoption covers the remaining wait for the viewer and any identity exchange or key setup. The record is emitted after a successful ACK. A missing record can indicate an unsuccessful dial or a different connection path. Keep every attempt in the presentation budget.
@@ -180,7 +181,14 @@ The dial reports independent durations on the phone's clock. Dispatch ends when 
 * `path=upgrade` tries the OPA2 token on a pinned channel. An older host can close the connection at this point. Proof then includes a fresh TCP connection, fresh pin verification and OPA1 authentication. No identity data is sent until the viewer claims the launch and the host has explicitly accepted OPA2.
 * `path=pinned` uses OPA1 directly. A standalone Rust host that only accepts OPA1 can select `oyna-opa1` through TLS ALPN. Android checks that selection after certificate verification, then proves the token and waits for the five-byte acceptance. This saves a second TCP and TLS connection on the first open. Upgrade-capable listeners and relays leave the selection unset. Without a selection Android tries OPA2 first unless it has a recent successful fallback for the same host, port and fingerprint. That hint expires after 60 seconds and a hit never renews it. Device TLS and one-off connections do not offer this protocol.
 
-On confirmation Android dispatches TCP before acquiring any missing Wi-Fi lock. For site-local and link-local addresses the first connect has a 150 ms timeout. A successful first connect in 25 ms or less shortens that to 75 ms for the same resolved address and port for 15 seconds. A slower first connect or timeout clears the hint. It changes only the timeout and supplies neither a destination nor credentials. On timeout the dial closes the socket and retries the same address once with the remainder of the four-second budget. Only the connected socket carries TLS. A refusal or TLS error cannot trigger this TCP retry. The dial line records `redial=true` when the retry connects. This flag is independent of a fresh connection for OPA1.
+On confirmation Android dispatches TCP before acquiring any missing Wi-Fi lock. The phone remembers a first connection that completed in at most 25 ms for 15 seconds. This hint applies only to the same resolved address and port. A slower first connection clears it.
+
+* For a numeric site-local address with a core identity, Android checks for an unused socket from the last successful race. Without one, a fast connection skips the Wi-Fi service lookup. If the first connection is still pending after 36 ms (24 ms with the hint), the worker checks for a Wi-Fi network without a VPN. On that network it can try the same address once more while keeping the first attempt alive. Only the first successful socket carries TLS. Both attempts share a four-second budget.
+* Other site-local and link-local launches keep the serial retry. After 150 ms (75 ms with the hint), the worker closes the pending socket and retries the same address once within the remaining budget. A refusal or TLS error never triggers a TCP retry. Remote destinations get one attempt.
+* After the viewer claims the launch, authenticates and accepts the HELLO reply, it may retain one fully connected, unused socket. The local address and Wi-Fi network must still match. The worker never waits for the other connection and schedules cleanup after 300 ms even if the reply stalls. It never opens a connection to replenish the spare.
+* The spare expires after four seconds and can be claimed once. The network handle, endpoint, core instance, authentication mode and certificate pin must match. Android polls a duplicate file descriptor with a zero timeout and rejects EOF, errors or unexpected input without reading bytes. Every launch still performs fresh TLS and authentication. The spare holds no pairing token or TLS session.
+
+The Android `oyna_tcp` record splits the dial's TCP time into address lookup and connection work, including any Wi-Fi or spare validation. `backup_delay_ms` falls within connection time. The routes are `direct`, `redial` for a serial retry, `original` or `backup` for the winning attempt in a race, and `reuse` for a claimed socket. `saved=true` records a spare offered after the ACK. The dial reports `redial=true` when the serial retry or the backup wins. The separate OPA1 fallback stays in the proof interval.
 
 A pinned link with a numeric site-local address or a recent matching login can hold a low-latency Wi-Fi lock for up to 1.5 seconds while the confirmation is visible. The numeric check cannot resolve hostnames. Dismissal, replacement or leaving the screen releases an unused lock. DNS, TCP and TLS still start only on confirmation. The launch hands its lock to the stream or releases it on expiry. Android requests expedited handling for the initial TCP socket and any OPA1 replacement until the ACK. Successful decoder probes are cached in memory. The viewer checks the display again for every stream.
 
@@ -189,6 +197,32 @@ Only a fresh ticket matching the endpoint, device runtime and credential can sta
 On iOS the engine starts on the Connect action and can bind the local UDP port during TLS setup. The listener's bounded datagram queue holds packets that beat the TCP ACK. The engine starts reading those packets after the ACK selects UDP and installs a decoder. If the view is still laying out, only the latest decoded frame waits for the layer. Retries use the existing limit and generation check. Only a Metal presentation timestamp completes the trace.
 
 For a separate ordering check, an isolated Rust test host delayed TCP ACK writes by 320 ms. All six iPhone UDP attempts presented. The host logged the first keyframe before releasing the ACK in every case. The median interval from accepted ACK to video was 67.9 ms. The delay itself exceeds the entire budget, so keep this test out of normal timing batches.
+
+#### Android Wi-Fi TCP establishment and reuse
+
+The reference viewer was `72fc5013`. A physical HONOR X8 running Android 13 used 2.4 GHz Wi-Fi for the stream and USB for instrumentation. The debug viewer opened a temporary pinned TLS link from Home. Timing started at Connect and ended at MediaCodec's SurfaceView presentation timestamp. Each tap also had to reveal the disconnect control. The release Rust host on the Mac streamed the live desktop view-only with encrypted H.264 over UDP, 30 fps, a 1280 × 720 limit, audio off and refresh matching off. These measurements cover pinned authentication. A trusted device card uses a different handshake.
+
+Each two-build comparison used four blocks of 18 taps with a fresh host in each block. The first tap in each Android process was cold. The others reopened the viewer from Home in the same process. The table gives median / nearest-rank p95 in milliseconds. Count a missing timestamp as a miss. Host callback and phone presentation intervals use separate clocks.
+
+| Run | Viewer | TCP | Tap to presentation | Below 300 ms |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Reference | 18.3 / 154.3 | 295.1 / 560.6 | 21/36 |
+| 1 | Wi-Fi lookup before TCP | 16.3 / 92.1 | 274.5 / 1031.2 | 22/36 |
+| 2 | Reference | 13.8 / 116.0 | 244.0 / 446.4 | 28/36 |
+| 2 | Deferred lookup, timed read | 14.6 / 145.7 | 258.6 / 362.5 | 30/36 |
+| 3 | Deferred lookup, timed read, one process | 14.4 / 58.2 | 237.5 / 332.2 | 22/25 |
+| 4 | Reference | 18.3 / 66.2 | 244.3 / 408.5 | 28/36 |
+| 4 | Deferred lookup, nonblocking poll | 12.3 / 98.2 | 226.1 / 360.0 | 29/36 |
+
+Runs 1 and 2 used three Android processes per block and six taps per process. Run 1 put the reference first and last. Run 2 reversed the order. On the three slowest updated taps in run 1, TCP took 13–31 ms. The Mac reported VideoToolbox callbacks after 686–2201 ms. On those taps, the phone presented a later picture after waiting 549–2072 ms from first output. In run 2 the original connection won all nine races. Seven unused sockets were claimed, with TCP times up to 20.6 ms including validation. Run 3 checked longer reconnect sequences separately. All five reuses presented within budget. The final build replaces the timed read with a nonblocking poll.
+
+Run 4 used two Android processes per block and nine taps per process, with the reference first and last. The original won seven races and the backup won one. Six of the eight unused sockets were claimed within the same process. Their median TCP time was 5.5 ms including validation, and all six presented within 265 ms. Treat that subset as descriptive. A launch can reuse only after a previous slow connection.
+
+Run 4 had a lower median TCP time but a higher TCP p95 on the final build. For reconnects, median TCP fell from 19.1 to 11.7 ms. Median presentation fell from 240.3 to 224.8 ms while p95 rose from 345.7 to 360.0 ms. The small samples and variability across reference blocks limit how much of the change can be attributed to the dial.
+
+The final build reached the target on 2/4 cold starts and 27/32 reconnects, compared with 1/4 and 27/32 on the reference. Five of its seven misses had TCP setup of at least 49 ms. The slowest tap took 424.5 ms including 126.2 ms of TCP and 111.2 ms waiting for the pinned proof. The other two misses had fast TCP. One waited 151 ms for presentation and the other waited 147 ms from negotiation to video. Across all four runs, variable host, network and presentation delays left the 300 ms p95 target unmet.
+
+Separate pilot runs recorded 8/18 reference and 3/12 experimental taps below budget. One experimental tap passed the UI check without a presentation timestamp and counted as a miss. The pilots used an earlier log format.
 
 #### Overlapping Android configuration with layout and testing late Mac callbacks
 

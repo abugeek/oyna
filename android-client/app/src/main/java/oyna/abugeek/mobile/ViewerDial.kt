@@ -67,24 +67,35 @@ internal class ViewerDial(
     private val core: Core?,
     private val code: String?,
     private val launchWifi: AtomicReference<Closeable?> = AtomicReference(null),
+    private val wifiNetwork: () -> Long? = { null },
+    private val spare: WifiSpare = WifiSpare(scope),
 ) {
     fun takeWifi(): Closeable? = launchWifi.getAndSet(null)
 
     val ticket = UUID.randomUUID().toString()
-    private val firstSocket = Socket()
-    private val activeSocket = AtomicReference<Socket?>(firstSocket)
+    private val sockets = LaunchSockets()
     val openedNs = System.nanoTime()
     private var workerNs = 0L
+    private var resolvedNs = 0L
     private var connectedNs = 0L
     private var verifiedNs = 0L
     private var acceptedNs = 0L
     private var direct = false
-    private var redial = false
     val connected = scope.async {
         workerNs = System.nanoTime()
-        val raw = connectLaunch(firstSocket, InetSocketAddress(host, port), recentLan, ::replaceSocket)
+        val target = InetSocketAddress(host, port)
+        val address = target.address
+        val resolveWifi: (() -> WifiRoute?)? = if (core != null && address?.isSiteLocalAddress == true && address.hostAddress == host) {
+            {
+                wifiNetwork()?.let { network ->
+                    val pin = if (code != null) PairingKey.parse(code)?.fingerprint ?: return@let null else null
+                    WifiRoute(target, network, core, pin)
+                }
+            }
+        } else null
+        resolvedNs = System.nanoTime()
+        val raw = sockets.open(scope, target, resolveWifi, spare, recentLan)
         connectedNs = System.nanoTime()
-        redial = raw !== firstSocket
         raw
     }
     // The core can build ClientHello while TCP connects. The stream awaits
@@ -121,17 +132,17 @@ internal class ViewerDial(
 
     // Expiry can race either retry. A discarded dial must never
     // publish a replacement or leave a blocked connect behind.
-    internal fun replaceSocket(socket: Socket): Socket {
-        val retry = Socket()
-        if (!activeSocket.compareAndSet(socket, retry)) {
-            retry.close()
-            throw IOException("dial closed")
-        }
-        socket.close()
-        return retry
-    }
+    internal fun replaceSocket(socket: Socket): Socket = sockets.replace(socket)
 
-    fun replaced(socket: Socket): Boolean = activeSocket.get() !== socket
+    fun replaced(socket: Socket): Boolean = sockets.replaced(socket)
+
+    fun accepted() {
+        val network = if (sockets.backupDelayUs > 0) wifiNetwork() else null
+        val saved = sockets.releaseOther(spare, network)
+        Log.i("Oyna", "oyna_tcp lookup_us=${(resolvedNs - workerNs) / 1000} " +
+            "connect_us=${(connectedNs - resolvedNs) / 1000} backup_delay_us=${sockets.backupDelayUs} " +
+            "route=${sockets.path} saved=$saved")
+    }
 
     // Read only after handshake.await(). Durations are on the dial's
     // worker, independent of when the activity claims a completed handshake.
@@ -142,6 +153,7 @@ internal class ViewerDial(
             direct -> "pinned"
             else -> "upgrade"
         }
+        val redial = sockets.path == "redial" || sockets.path == "backup"
         val done = if (acceptedNs == 0L) verifiedNs else acceptedNs
         return "oyna_dial dispatch_us=${(workerNs - openedNs) / 1000} tcp_us=${(connectedNs - workerNs) / 1000} " +
             "tls_us=${(verifiedNs - connectedNs) / 1000} proof_us=${(done - verifiedNs) / 1000} " +
@@ -154,7 +166,7 @@ internal class ViewerDial(
     fun discard() {
         connected.cancel()
         handshake.cancel()
-        runCatching { activeSocket.getAndSet(null)?.close() }
+        sockets.close()
         takeWifi()?.close()
     }
 
@@ -164,13 +176,21 @@ internal class ViewerDial(
         val pinnedLogin = PinnedLoginHint()
         val pending = PendingViewerDial(CoroutineScope(SupervisorJob() + Dispatchers.IO))
 
-        private const val CONNECT_MS = 4_000
+        internal const val CONNECT_MS = 4_000
         private val recentLan = RecentLanConnect()
 
         fun connect(socket: Socket, host: String, port: Int) {
             socket.tcpNoDelay = true
             socket.connect(InetSocketAddress(host, port), CONNECT_MS)
             socket.soTimeout = 15_000
+        }
+
+        internal fun openTcp(socket: Socket, target: InetSocketAddress, timeout: Int): Socket {
+            socket.tcpNoDelay = true
+            runCatching { socket.trafficClass = 0xB8 }
+            socket.connect(target, timeout)
+            socket.soTimeout = 15_000
+            return socket
         }
 
         // A lost LAN SYN can otherwise wait seconds for retransmission. Retry
@@ -183,23 +203,16 @@ internal class ViewerDial(
             replace: (Socket) -> Socket,
         ): Socket {
             val local = target.address?.let { it.isSiteLocalAddress || it.isLinkLocalAddress } == true
-            fun open(socket: Socket, timeout: Int): Socket {
-                socket.tcpNoDelay = true
-                runCatching { socket.trafficClass = 0xB8 }
-                socket.connect(target, timeout)
-                socket.soTimeout = 15_000
-                return socket
-            }
-            if (!local) return open(first, CONNECT_MS)
+            if (!local) return openTcp(first, target, CONNECT_MS)
             val start = System.nanoTime()
             return try {
                 val budget = recent?.budgetMs(target, start) ?: RecentLanConnect.DEFAULT_MS
-                open(first, budget).also { recent?.record(target, start, System.nanoTime()) }
+                openTcp(first, target, budget).also { recent?.record(target, start, System.nanoTime()) }
             } catch (timeout: SocketTimeoutException) {
                 recent?.forget(target)
                 val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
                 if (elapsed >= CONNECT_MS) throw timeout
-                open(replace(first), CONNECT_MS - elapsed.toInt())
+                openTcp(replace(first), target, CONNECT_MS - elapsed.toInt())
             }
         }
     }
@@ -240,6 +253,7 @@ internal class PendingViewerDial(
     private val lifetimeMs: Long = ViewerDial.LAUNCH_LIFETIME_MS,
 ) {
     private var pending: ViewerDial? = null
+    private val spare = WifiSpare(scope)
 
     fun begin(
         host: String,
@@ -247,11 +261,12 @@ internal class PendingViewerDial(
         core: Core?,
         code: String?,
         wifi: Closeable? = null,
+        wifiNetwork: () -> Long? = { null },
         acquireWifi: () -> Closeable? = { null },
     ): String {
         val radio = AtomicReference(wifi)
         val dial = try {
-            ViewerDial(scope, host, port, core, code, radio)
+            ViewerDial(scope, host, port, core, code, radio, wifiNetwork, spare)
         } catch (error: Exception) {
             wifi?.close()
             throw error
