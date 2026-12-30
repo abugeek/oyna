@@ -88,7 +88,9 @@ Android loads the viewer and transport libraries on a worker when a nearby paire
 
 On Android a paired card tap or a confirmed pinned link can start TCP and TLS while the viewer activity opens. The tap still starts the timer. The viewer must claim the single-use launch ticket within 1.5 seconds with the same endpoint, identity and pairing mode. The confirmed dial can prove the token on a verified TLS channel. Only the claiming viewer can exchange identities or send HELLO. Scanned links, one-off access and file selection keep their existing flow. A failed device handshake still requires device TLS.
 
-After a confirmed launch claims its ticket, Android can allocate one unconfigured MediaCodec while negotiation proceeds. Only the previous successful H.264 or HEVC format at the same endpoint supplies a hint. A matching codec and dimensions let the decoder take the component once. Allocation failure, a format change or expiry takes the regular path. A cancelled opening releases even a late allocation. The handoff has a 1.5-second lifetime. TextureView and unconfirmed launches skip this allocation.
+After a confirmed launch claims its ticket, Android can allocate one unconfigured MediaCodec while negotiation proceeds. On a cold open, the viewer looks up a hardware decoder for the requested H.264 or HEVC size. The host can scale or crop the picture. The decoder worker checks the codec and the component's support for the actual dimensions from the ACK before taking ownership. A previous successful decode at the same endpoint still requires an exact size match and is the only source of a first-layout size hint. No headers or surface size are assumed from the cold request.
+
+The handoff expires after 1.5 seconds. On mismatch, cancellation or expiry the component is released, including one that finishes allocating late. A failed handoff takes the ordinary allocation path. AV1, TextureView and unconfirmed launches skip this early allocation.
 
 On a cold SurfaceView open with no matching headers, Android can configure and start an H.264 or HEVC decoder once the ACK supplies geometry and the surface is ready. If video is still pending it leaves codec-specific data out of the format. The first valid keyframe supplies the parameter sets in a [MediaCodec configuration buffer](https://developer.android.com/reference/android/media/MediaCodec#CSD) before any picture data. If setup or submission fails the viewer can retry with that same keyframe and the headers in the format. A picture already waiting at layout takes the ordinary path.
 
@@ -175,6 +177,39 @@ Only a fresh ticket matching the endpoint, device runtime and credential can sta
 On iOS the engine starts on the Connect action and can bind the local UDP port during TLS setup. The listener's bounded datagram queue holds packets that beat the TCP ACK. The engine starts reading those packets after the ACK selects UDP and installs a decoder. If the view is still laying out, only the latest decoded frame waits for the layer. Retries use the existing limit and generation check. Only a Metal presentation timestamp completes the trace.
 
 For a separate ordering check, an isolated Rust test host delayed TCP ACK writes by 320 ms. All six iPhone UDP attempts presented. The host logged the first keyframe before releasing the ACK in every case. The median interval from accepted ACK to video was 67.9 ms. The delay itself exceeds the entire budget, so keep this test out of normal timing batches.
+
+#### VideoToolbox handoff and Android cold decoder allocation
+
+The physical HONOR X8 used the Android 13 debug viewer on 2.4 GHz Wi-Fi. USB carried instrumentation. Each attempt pressed the link confirmation button, waited for the MediaCodec surface timestamp and checked the disconnect control. The temporary pinned TLS link used encrypted UDP media from a release Rust Mac host, live desktop H.264 at 1114 × 720 and 30 fps, view-only, no audio or refresh switching. These results cover confirmed links. The 300 ms paired-card budget needs a separate run with device TLS.
+
+The reference was `671c57f0`. Each block started a Mac host and ran four fresh Android processes. Each process made one cold open and three reconnects. The time starts at Connect in the running home screen. The first open in each block also starts with an unused host. For the other three cold opens, first keyframes were 4.95–5.48 seconds apart across process restarts. The host prepared a new encoder after each successful disconnect. The updated host handed it off on all six returns across process restarts. The reference handed it off on none. Both handed it off on all 24 same-process reconnects.
+
+| Live measurement, ms | Reference | Updated |
+| --- | ---: | ---: |
+| Remaining decoder allocation wait, 8 cold opens, median | 35.6 | 4.9 |
+| Decoder configuration, cold median | 43.8 | 43.6 |
+| Surface ready, cold median | 167.0 | 170.8 |
+| Click to presentation, cold median | 385.0 | 449.7 |
+| VideoToolbox callback, 6 returns after process restart, median | 35.1 | 9.8 |
+| Click to presentation, same 6 returns, median | 367.0 | 364.6 |
+| Click to presentation, 24 reconnects, median / p95 | 258.8 / 361.3 | 286.1 / 542.6 |
+| VideoToolbox callback, all 32, median / p95 | 8.2 / 141.3 | 9.9 / 348.4 |
+| Click to presentation, all 32, median / p95 | 274.7 / 866.8 | 292.5 / 657.1 |
+| Below 300 ms, cold and reconnect | 0/8 and 19/24 | 0/8 and 17/24 |
+
+All eight updated cold opens took an early hardware component. Allocation overlapped negotiation and layout. The saved wait cannot be subtracted from total latency. Seven of the 15 updated misses were late at first video arrival, three more at decode and five more at presentation. The reference included a 999 ms presentation delay on one cold open. Neither condition met the p95 budget.
+
+In run order the blocks were updated, reference, reference, updated. Median runnable process counts sampled every two seconds on the Mac were 87, 30, 15 and 10. The blocks had 7, 10, 9 and 10 presentations below 300 ms out of 16. All three updated callbacks over 100 ms occurred in the busiest block. VideoToolbox accepted those frames within 1 ms and delivered the callbacks after 272, 348 and 419 ms, including on a prepared encoder. The change in load limits conclusions about overall latency.
+
+A discarded prototype requested completion through the first frame's timestamp on a worker after a 12 ms grace period. With three CPU workers, the maximum callback interval over ten opens was 31 ms with either implementation. With another hardware encoder active, the maximum over six opens was 39 ms on the reference and 41 ms with the prototype. This did not demonstrate a benefit, so live capture continues to use asynchronous delivery.
+
+To isolate the host change, the updated APK made 20 more opens, each in a fresh process. Four five-open blocks ran in reference, updated, updated, reference order. Mac builds and tests overlapped this run. Neither host met 300 ms on any attempt. Across all ten attempts per build, median click to presentation was 435.1 ms on the reference and 418.5 ms on the updated host.
+
+Excluding the first connection to each host left eight returns per build. The reference handed off no prepared encoders. The updated host handed off all eight. Median callback time fell from 25.9 to 9.0 ms, with maxima of 379.9 and 30.5 ms respectively. Median click to presentation fell from 401.7 to 366.9 ms. On the updated host, the first video reached the phone at a median of 284.6 ms. Decode and presentation still took a median of 46.4 and 43.4 ms respectively. Four of the eight attempts had already missed the deadline when video arrived.
+
+To isolate Android allocation, the updated host served four more blocks in updated APK, reference APK, reference APK, updated APK order while the Rust tests ran. Each block had five fresh processes with a cold open and a reconnect in each. All 40 taps presented. In ten cold opens per APK, the updated viewer adopted all ten early components. Median remaining allocation wait dropped from 36.0 to 4.4 ms, but the subsequent wait for a surface grew from 6.0 to 35.7 ms. The surface itself was ready at 173.6 versus 170.4 ms from the tap. The earlier allocation mostly shifted where the worker waited.
+
+Cold click to presentation had a median of 344.4 ms on the reference APK and 352.1 ms on the update. Neither had a cold presentation below 300 ms. On the updated APK, median first video arrival was 223.7 ms, followed by 63.8 ms for decode and 39.4 ms for presentation, measured separately. The reconnects reached the goal 3/10 and 4/10 times respectively. Both APKs saw VideoToolbox callbacks over 300 ms on the same host build. The encoder handoff reduces typical startup work after a short disconnect, but cannot guarantee callback timing.
 
 #### Android cold starts and LAN negotiation on the HONOR X8
 
@@ -278,7 +313,7 @@ All 18 updated reconnects took a completed display lookup. The longest remaining
 
 #### VideoToolbox callbacks and rapid reconnects
 
-After a stream delivers a keyframe and stops with sharing unpaused, the Rust Mac host can prepare one fresh encoder for a reconnect. This applies to constant quality at up to 1920 × 1080 and 60 fps. The slot expires three seconds after scheduling. The host prepares the original negotiated settings because adaptive changes during playback can differ from the next opening request. The display, codec, size, frame rate, bitrate, quality settings and cursor preference must all match.
+After a stream delivers a keyframe and stops with sharing unpaused, the Rust Mac host can prepare one fresh encoder for a reconnect. This applies to constant quality at up to 1920 × 1080 and 60 fps. The encoder slot expires six seconds after scheduling. Display metadata expires independently at three seconds, with the last 250 ms reserved for greeting completion. The earlier comparison below used a three-second encoder lifetime. The host prepares the original negotiated settings because adaptive changes during playback can differ from the next opening request. The display, codec, size, frame rate, bitrate, quality settings and cursor preference must all match.
 
 The new encoder receives one synthetic NV12 pattern without a media sink or timeline. Only its completed keyframe makes the encoder eligible for a single handoff. No previous screen image or compression session is reused. Opening capture still follows normal authorization. A busy, unfinished, mismatched or expired slot takes the regular startup path immediately. The first real picture requests its own keyframe.
 
@@ -416,7 +451,7 @@ python3 scripts/measure-startup.py --stage decoder --expected-attempts 20 androi
 * `capture_to_keyframe_ms` ends at the first encoded keyframe. `paused=true` describes a preconnect. The encoder interval overlaps host startup.
 * Android logs `oyna_activity` at first input when it has an ordered SurfaceView timeline. The four consecutive intervals end at entry to viewer `onCreate`, return from `setContentView`, completion of session setup in `onResume`, and the first `surfaceCreated` callback. Their sum approximates `surface_ms` to rounding precision. These intervals overlap the dial and negotiation.
 * Android logs `oyna_codec_open` once the first input is accepted. `surface_ms` runs from the tap or activity start to the first SurfaceView creation. It is zero for a texture. `configure_ms` totals the configuration and start calls up to first input, including any fallback. `adopted=true` records a component taken from the early allocation. `primed=true` means the current keyframe matched the parameter sets used to configure before arrival.
-* In `oyna_decoder`, `create_ms` measures the remaining wait for a component from decoder start after negotiation, including worker dispatch. Early allocation can overlap negotiation. `surface_wait_ms` is only the additional wait after allocation. `arrival_to_feed_ms` runs from the first accepted keyframe's arrival through input submission. Only the viewer's `oyna_startup` trace measures presentation.
+* In `oyna_decoder`, `create_ms` measures the remaining wait for a component from decoder start after negotiation, including worker dispatch. Early allocation can overlap negotiation. Check `adopted=true` on cold opens as well as repeats. A short `create_ms` includes any remaining handoff and size validation time. `surface_wait_ms` is only the additional wait after allocation. `arrival_to_feed_ms` runs from the first accepted keyframe's arrival through input submission. Only the viewer's `oyna_startup` trace measures presentation.
 
 #### Tracing a SurfaceView open with Perfetto
 

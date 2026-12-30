@@ -687,19 +687,38 @@ class VideoDecoder(
     companion object {
         @Volatile private var lastHeaders: Pair<DecoderFormat, Headers>? = null
 
-        internal fun prepareOpening(scope: CoroutineScope, source: String): OpeningDecoder<MediaCodec>? {
-            val hint = lastHeaders?.first?.takeIf { it.source == source } ?: return null
+        internal fun prepareOpening(
+            scope: CoroutineScope,
+            source: String,
+            request: StreamQuality,
+        ): OpeningDecoder<MediaCodec>? {
+            val hint = lastHeaders?.first?.takeIf { it.source == source }
+            val codec = hint?.codec ?: request.codec
+            if (codec != VideoCodec.H264 && codec != VideoCodec.HEVC) return null
             return OpeningDecoder(
-                scope, hint.codec, hint.width, hint.height,
+                scope, codec, hint?.let { it.width to it.height },
                 create = {
                     try {
-                        createDecoder(hint.codec, hint.width, hint.height)
+                        if (hint != null) {
+                            createDecoder(codec, hint.width, hint.height)
+                        } else {
+                            // The host can crop or scale the requested size. Open only
+                            // a hardware component and leave it unconfigured until ACK.
+                            DecoderCapabilities.decoderName(codec, request.width, request.height, hardwareOnly = true)
+                                ?.let { MediaCodec.createByCodecName(it) }
+                        }
                     } catch (error: Exception) {
                         Log.w(TAG, "early decoder unavailable", error)
                         null
                     }
                 },
                 release = { decoder -> runCatching { decoder.release() } },
+                supportsSize = { decoder, width, height ->
+                    runCatching {
+                        decoder.codecInfo.getCapabilitiesForType(codec.mime).videoCapabilities
+                            ?.isSizeSupported(width, height) == true
+                    }.getOrDefault(false)
+                },
             )
         }
 

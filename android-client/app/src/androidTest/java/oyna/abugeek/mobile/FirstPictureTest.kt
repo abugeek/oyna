@@ -8,11 +8,31 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class FirstPictureTest {
+    @Test
+    fun coldHardwareCanAcceptASmallerNegotiatedPicture() = runBlocking {
+        assumeTrue(DecoderCapabilities.hardwareSupports(VideoCodec.H264, 1280, 720))
+        assumeTrue(DecoderCapabilities.hardwareSupports(VideoCodec.H264, 960, 540))
+        val opening = checkNotNull(VideoDecoder.prepareOpening(
+            this, "cold-hardware-test", StreamQuality(width = 1280, height = 720)))
+        assertNull(opening.previousSize)
+        withTimeout(3_000) {
+            val component = checkNotNull(opening.take(VideoCodec.H264, 960, 540))
+            try {
+                assertTrue(component.codecInfo.isHardwareAccelerated)
+            } finally {
+                component.release()
+            }
+        }
+    }
+
     @Test
     fun singleIdrReachesSurfaceWithoutFollowupFrames() {
         // One black 720p IDR, x264 bframes=0:ref=1:threads=1, SEI removed.

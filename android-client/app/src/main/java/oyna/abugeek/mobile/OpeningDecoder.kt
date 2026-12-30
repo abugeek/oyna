@@ -12,10 +12,10 @@ import kotlinx.coroutines.launch
 internal class OpeningDecoder<T : Any>(
     scope: CoroutineScope,
     val codec: VideoCodec,
-    val width: Int,
-    val height: Int,
+    val previousSize: Pair<Int, Int>?,
     create: () -> T?,
-    release: (T) -> Unit,
+    private val release: (T) -> Unit,
+    private val supportsSize: (T, Int, Int) -> Boolean = { _, _, _ -> false },
     lifetimeMs: Long = ViewerDial.LAUNCH_LIFETIME_MS,
 ) {
     // A rendezvous keeps ownership with the producer even if the viewer
@@ -41,11 +41,16 @@ internal class OpeningDecoder<T : Any>(
     }
 
     suspend fun take(codec: VideoCodec, width: Int, height: Int): T? {
-        if (codec != this.codec || width != this.width || height != this.height) {
+        if (codec != this.codec || (previousSize != null && previousSize != (width to height))) {
             cancel()
             return null
         }
-        return handoff.receiveCatching().getOrNull()
+        val component = handoff.receiveCatching().getOrNull() ?: return null
+        // A cold component has no proven geometry. Check the actual ACK on
+        // the decoder worker before handing ownership to the input loop.
+        if (previousSize != null || supportsSize(component, width, height)) return component
+        release(component)
+        return null
     }
 
     fun cancel() {

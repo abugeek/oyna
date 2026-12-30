@@ -440,7 +440,7 @@ class MainActivity : ComponentActivity() {
             AspectSurfaceView(this).apply {
                 // Fit the first layout to the previous successful picture.
                 // The negotiated size still wins, including after rotation.
-                openingDecoder?.let { prepareLayout(it.width, it.height) }
+                openingDecoder?.previousSize?.let { (width, height) -> prepareLayout(width, height) }
             }
         }
         if (intent.getBooleanExtra("latencyProbe", false)) {
@@ -1011,7 +1011,7 @@ class MainActivity : ComponentActivity() {
         openingClient = opening
         stream.negotiate(dial)
         if (!intent.getBooleanExtra("textureView", false)) {
-            openingDecoder = VideoDecoder.prepareOpening(lifecycleScope, "$host:$port")
+            openingDecoder = VideoDecoder.prepareOpening(lifecycleScope, "$host:$port", quality)
         }
         // Android can create a viewer without ever resuming it. Release
         // only this unconsumed launch, even if another session has started.

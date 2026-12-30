@@ -11,7 +11,10 @@ use super::{DISPLAY_LOOKUP_TTL, SessionConfig};
 use crate::encoder::PreparedEncoder;
 use crate::sys;
 
-const STANDBY_TTL: Duration = Duration::from_secs(3);
+// A phone returning through a fresh process can take five seconds between
+// opens. Only the unused, primed compression session needs that extra time.
+const DISPLAY_TTL: Duration = Duration::from_secs(3);
+const ENCODER_TTL: Duration = Duration::from_secs(6);
 
 #[derive(Default)]
 pub(super) struct Standby(Mutex<Option<Offer>>);
@@ -31,7 +34,7 @@ struct Offer {
 
 impl Offer {
     fn matches(&self, requested: SessionConfig, elapsed: Duration) -> bool {
-        requested == self.session && elapsed < STANDBY_TTL
+        requested == self.session && elapsed < ENCODER_TTL
     }
 }
 
@@ -49,7 +52,7 @@ impl Standby {
             let mut slot = self.0.try_lock().ok()?;
             let offer = slot.as_mut()?;
             if offer.session.display_id != id
-                || offer.started.elapsed() >= STANDBY_TTL.saturating_sub(DISPLAY_LOOKUP_TTL)
+                || offer.started.elapsed() >= DISPLAY_TTL.saturating_sub(DISPLAY_LOOKUP_TTL)
             {
                 return None;
             }
@@ -93,11 +96,11 @@ impl Standby {
         let queue = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
             DispatchQoS::UserInitiated,
         ));
-        // Both jobs hold weak references. An old expiry must never remove
+        // Timers hold weak references. An old expiry must never remove
         // another session's replacement, even after a quick reconnect.
         let weak = Arc::downgrade(self);
         let expire = weak.clone();
-        let when = DispatchTime::try_from(STANDBY_TTL).unwrap_or(DispatchTime::NOW);
+        let when = DispatchTime::try_from(ENCODER_TTL).unwrap_or(DispatchTime::NOW);
         if queue
             .after(when, move || {
                 if let Some(standby) = expire.upgrade() {
@@ -109,8 +112,21 @@ impl Standby {
             self.expire(started);
             return;
         }
+        let metadata = weak.clone();
+        let when = DispatchTime::try_from(DISPLAY_TTL).unwrap_or(DispatchTime::NOW);
+        if queue
+            .after(when, move || {
+                if let Some(standby) = metadata.upgrade() {
+                    standby.expire_display(started);
+                }
+            })
+            .is_err()
+        {
+            self.expire(started);
+            return;
+        }
         queue.exec_async(move || {
-            if weak.strong_count() == 0 || started.elapsed() >= STANDBY_TTL {
+            if weak.strong_count() == 0 || started.elapsed() >= DISPLAY_TTL {
                 return;
             }
             // Only prefetch metadata for the same authorized main display.
@@ -118,6 +134,18 @@ impl Standby {
             let display = sys::main_display_pixels()
                 .filter(|_| sys::main_display_id() == Some(session.display_id))
                 .map(|size| (size, sys::request_content()));
+            // Publish the independent lookup before a potentially slow
+            // hardware call. Expiry cannot be undone by a late preparation.
+            if let Some(standby) = weak.upgrade()
+                && let Ok(mut slot) = standby.0.lock()
+                && let Some(offer) = slot.as_mut()
+                && offer.started == started
+                && started.elapsed() < DISPLAY_TTL
+            {
+                offer.display = display;
+            } else {
+                return;
+            }
             let encoder = PreparedEncoder::prepare(
                 session.codec,
                 session.width,
@@ -133,12 +161,19 @@ impl Standby {
             {
                 if encoder.is_some() {
                     offer.encoder = encoder;
-                    offer.display = display;
                 } else {
                     *slot = None;
                 }
             }
         });
+    }
+
+    fn expire_display(&self, started: Instant) {
+        let display = self.0.lock().ok().and_then(|mut slot| {
+            let offer = slot.as_mut().filter(|offer| offer.started == started)?;
+            offer.display.take()
+        });
+        drop(display);
     }
 
     fn expire(&self, started: Instant) {
@@ -182,7 +217,7 @@ mod tests {
             display: None,
         };
         assert!(ready.matches(session, Duration::ZERO));
-        assert!(!ready.matches(session, STANDBY_TTL));
+        assert!(!ready.matches(session, ENCODER_TTL));
         for changed in [
             SessionConfig {
                 display_id: 2,
@@ -223,6 +258,36 @@ mod tests {
     }
 
     #[test]
+    fn a_cold_reopen_can_use_the_encoder_after_metadata_expires() {
+        let standby = Standby::default();
+        let session = settings();
+        let started = Instant::now();
+        *standby.0.lock().unwrap() = Some(Offer {
+            started,
+            session,
+            encoder: None,
+            display: Some(((1920, 1080), sys::ContentRequest::disconnected())),
+        });
+        standby.expire_display(started.checked_sub(Duration::from_millis(1)).unwrap());
+        assert!(
+            standby
+                .0
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .display
+                .is_some()
+        );
+        standby.expire_display(started);
+        let slot = standby.0.lock().unwrap();
+        let offer = slot.as_ref().unwrap();
+        assert!(offer.display.is_none());
+        assert!(offer.matches(session, Duration::from_secs(5)));
+        assert!(!offer.matches(session, ENCODER_TTL));
+    }
+
+    #[test]
     fn invalid_or_unfinished_display_offers_leave_the_encoder_slot_intact() {
         let standby = Standby::default();
         let session = settings();
@@ -245,7 +310,7 @@ mod tests {
                 .display
                 .is_some()
         };
-        install(STANDBY_TTL.saturating_sub(DISPLAY_LOOKUP_TTL));
+        install(DISPLAY_TTL.saturating_sub(DISPLAY_LOOKUP_TTL));
         assert!(standby.take_display(1, pixels, false).is_none());
         assert!(has_display());
         install(Duration::ZERO);
