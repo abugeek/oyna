@@ -200,7 +200,7 @@ class MainActivity : ComponentActivity() {
     private var editingPad by mutableStateOf(false)
 
     private val pointerCapture = PointerCapture()
-    private lateinit var keyboardInput: RemoteEditText
+    private var keyboardInput: RemoteEditText? = null
     private val keyRow = RemoteKeys { down, keysym -> client?.sendKey(down, keysym) }
     private var audioPlayer: AudioPlayer? = null
     private var clipboardFetchPending = false
@@ -244,7 +244,7 @@ class MainActivity : ComponentActivity() {
     private var wifiLock: java.io.Closeable? = null
     private var telemetry: StreamTelemetry? = null
     /** How the link feels, graded in Rust so every app agrees. One per session. */
-    private var linkHealth = LinkHealthHandle()
+    private lateinit var linkHealth: LinkHealthHandle
     @Volatile private var linkGrade = LinkGradeFfi.GOOD
     private var playbackClock: PlaybackClock? = null
     private var lastVideoSize: StreamClient.VideoSize? = null
@@ -261,7 +261,7 @@ class MainActivity : ComponentActivity() {
     private var openingDecoder: OpeningDecoder<MediaCodec>? = null
     private var openingClient: Pair<StreamClient, StreamTelemetry>? = null
     private var pads: ControllerInput? = null
-    private val modePolicy = ModePolicyHandle()
+    private val modePolicy by lazy(LazyThreadSafetyMode.NONE) { ModePolicyHandle() }
     private var mode by mutableStateOf(SessionModeFfi.DESK)
     private var modePinned = false
     private var modeClock: Job? = null
@@ -388,14 +388,15 @@ class MainActivity : ComponentActivity() {
         // sustain 1080p60 and fall behind the live stream. HEVC remains
         // available in Stream quality or with --ez h264 false for devices
         // that decode it well.
-        quality = StreamQuality.fromIntent(intent, StreamQuality.load(this))
+        val savedQuality = StreamQuality.load(this)
+        quality = StreamQuality.fromIntent(intent, savedQuality)
         // Intent extras are diagnostic overrides and may exceed the panel's
         // active rate. Persisted/normal launches are capped to the display so a
         // 60 Hz phone never keeps requesting 90/120 fps from an old profile.
         if (!intent.hasExtra("fps")) {
             quality = quality.copy(fps = quality.fps.coerceAtMost(maxDisplayHz())).normalized()
         }
-        StreamQuality.save(this, quality)
+        if (quality != savedQuality) StreamQuality.save(this, quality)
         pairingCode = (intent.getStringExtra("pairing") ?: intent.getStringExtra("pairingCode"))
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
@@ -515,18 +516,6 @@ class MainActivity : ComponentActivity() {
             statusVisible = false
         }
 
-        keyboardInput = RemoteEditText(this).apply {
-            alpha = 0.01f
-            isCursorVisible = false
-        }
-        root.addView(
-            keyboardInput,
-            FrameLayout.LayoutParams(2.px, 2.px, Gravity.BOTTOM or Gravity.START),
-        )
-        keyboardInput.setOnFocusChangeListener { _, focused ->
-            keysVisible = focused
-            if (!focused) keyRow.reset()
-        }
         // Let the first traversal create the decoder's surface without
         // measuring the entire controls tree. The curtain is a separate
         // child so revealing video does not wait on a recomposition.
@@ -544,6 +533,7 @@ class MainActivity : ComponentActivity() {
             mountControls.run()
         }
         setContentView(root)
+        startup.contentReady(System.nanoTime())
         hideSystemBars()
         // The connect screen's fields leave the IME up. With
         // `adjustNothing` the keyboard then sits over the stream for the whole
@@ -3254,14 +3244,27 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun toggleKeyboard() {
-        if (keyboardInput.hasFocus()) {
+        // AppCompatEditText loads text styling and IME support on first use.
+        // Only a session that actually opens the keyboard needs that work.
+        val input = keyboardInput ?: RemoteEditText(this).also { editor ->
+            editor.alpha = 0.01f
+            editor.isCursorVisible = false
+            editor.setOnFocusChangeListener { _, focused ->
+                keysVisible = focused
+                if (!focused) keyRow.reset()
+            }
+            root.addView(editor, FrameLayout.LayoutParams(2.px, 2.px, Gravity.BOTTOM or Gravity.START))
+            keyboardInput = editor
+        }
+        if (input.hasFocus()) {
             hideKeyboard()
             return
         }
-        keyboardInput.requestFocus()
-        keyboardInput.postDelayed({
-            WindowCompat.getInsetsController(window, keyboardInput)
-                .show(WindowInsetsCompat.Type.ime())
+        input.requestFocus()
+        input.postDelayed({
+            if (input.hasFocus()) {
+                WindowCompat.getInsetsController(window, input).show(WindowInsetsCompat.Type.ime())
+            }
         }, 100)
     }
 
@@ -3524,9 +3527,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun hideKeyboard() {
-        WindowCompat.getInsetsController(window, keyboardInput)
-            .hide(WindowInsetsCompat.Type.ime())
-        keyboardInput.clearFocus()
+        WindowCompat.getInsetsController(window, root).hide(WindowInsetsCompat.Type.ime())
+        keyboardInput?.clearFocus()
         root.requestFocus()
     }
 
@@ -3585,6 +3587,7 @@ class MainActivity : ComponentActivity() {
         hideSystemBars()
         resumedForVideo = true
         startSession()
+        startup.resumed(System.nanoTime())
     }
 
     override fun onPause() {

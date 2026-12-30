@@ -173,8 +173,8 @@ class VideoDecoder(
             ).apply { isDaemon = true }
         }.asCoroutineDispatcher()
         job = scope.launch(inputDispatcher) {
-            // On a repeat connection, configure in parallel with host capture.
-            // Only a matching in-band keyframe can use this component.
+            // The ACK supplies geometry. Codec-specific data must come from
+            // the current keyframe or match a previous successful decode.
             val formatKey = source?.let { DecoderFormat(it, codec, width, height, fps) }
             val previous = lastHeaders?.takeIf { it.first == formatKey }?.second
             var prepared: MediaCodec? = null
@@ -196,7 +196,7 @@ class VideoDecoder(
                 val surfaceNs = System.nanoTime()
                 var firstInput = startup?.pending == true
                 var configureNs = 0L
-                fun configureHeaders(headers: Headers): MediaCodec? {
+                fun configureHeaders(headers: Headers?): MediaCodec? {
                     val candidate = prepared
                     prepared = null
                     val before = System.nanoTime()
@@ -204,7 +204,11 @@ class VideoDecoder(
                     configureNs += System.nanoTime() - before
                     return configured
                 }
-                var warmed = previous?.let { configureHeaders(it) }
+                // A cold SurfaceView can configure while capture is starting.
+                // Leave CSD out of the format and submit it before any video.
+                val early = reportRenders && formatKey != null && codec != VideoCodec.AV1 &&
+                    startup?.waitingForVideo() == true
+                var warmed = if (previous != null || early) configureHeaders(previous) else null
                 var primed = false
                 var configureFailures = 0
                 var waitingForKeyframe = false
@@ -219,7 +223,15 @@ class VideoDecoder(
                         if (warmed != null && headers != null && headers.matches(previous)) {
                             active = warmed
                             primed = true
+                        } else if (warmed != null && previous == null && headers != null &&
+                            queueConfig(warmed, headers)
+                        ) {
+                            active = warmed
+                            val cache = if (formatKey != null && headers.cacheable) formatKey to headers else null
+                            startOutput(warmed, cache)
+                            Log.i(TAG, "cold decoder accepted in-band configuration")
                         } else {
+                            // A rejected config buffer must not cost a new IDR.
                             if (warmed != null) releaseCodec(warmed)
                             if (headers != null && isActive) {
                                 active = configureHeaders(headers)
@@ -260,6 +272,7 @@ class VideoDecoder(
                         } else if (firstInput) {
                             firstInput = false
                             val feedNs = System.nanoTime()
+                            startup?.activityTimings()?.let { Log.i(TAG, it) }
                             Log.i(TAG, "oyna_codec_open surface_us=${startup?.surfaceUs() ?: 0} " +
                                 "configure_us=${configureNs / 1000} adopted=$adopted primed=$primed")
                             Log.i(TAG, "oyna_decoder create_us=${(createdNs - requestedNs) / 1000} " +
@@ -309,6 +322,16 @@ class VideoDecoder(
         val cacheable get() = first != null && first.size <= 4096 && (second?.size ?: 0) <= 4096 - first.size
         fun matches(other: Headers?) = other != null &&
             first.contentEquals(other.first) && second.contentEquals(other.second)
+
+        fun writeConfig(buffer: ByteBuffer): Boolean {
+            val prefix = first ?: return false
+            if (prefix.size > buffer.remaining() || (second?.size ?: 0) > buffer.remaining() - prefix.size) {
+                return false
+            }
+            buffer.put(prefix)
+            second?.let { buffer.put(it) }
+            return true
+        }
     }
 
     private fun headersFor(codec: VideoCodec, frame: StreamClient.Frame): Headers? {
@@ -335,7 +358,7 @@ class VideoDecoder(
         height: Int,
         fps: Int,
         videoCodec: VideoCodec,
-        headers: Headers,
+        headers: Headers?,
         prepared: MediaCodec?,
         owner: CoroutineScope,
     ): MediaCodec? {
@@ -344,8 +367,8 @@ class VideoDecoder(
         val mime = videoCodec.mime
         return try {
             val format = MediaFormat.createVideoFormat(mime, width, height)
-            headers.first?.let { format.setByteBuffer("csd-0", ByteBuffer.wrap(it)) }
-            headers.second?.let { format.setByteBuffer("csd-1", ByteBuffer.wrap(it)) }
+            headers?.first?.let { format.setByteBuffer("csd-0", ByteBuffer.wrap(it)) }
+            headers?.second?.let { format.setByteBuffer("csd-1", ByteBuffer.wrap(it)) }
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 4 * 1024 * 1024)
             format.setInteger(MediaFormat.KEY_PRIORITY, 0)
             // Request maximum VPU clock (Short.MAX_VALUE) so Qualcomm/Exynos/MediaTek
@@ -400,10 +423,12 @@ class VideoDecoder(
                 candidate = null
                 listener = null
                 decoded = 0
-                val cache = if (source != null && headers.cacheable) {
-                    DecoderFormat(source, videoCodec, width, height, fps) to headers
-                } else null
-                startOutput(decoder, cache)
+                if (headers != null) {
+                    val cache = if (source != null && headers.cacheable) {
+                        DecoderFormat(source, videoCodec, width, height, fps) to headers
+                    } else null
+                    startOutput(decoder, cache)
+                }
             }
             Log.i(TAG, "decoder configured ${videoCodec.label} ${width}x$height@$fps")
             decoder
@@ -457,6 +482,23 @@ class VideoDecoder(
         return output
     }
 
+    // MediaCodec accepts one Annex B config buffer for AVC (SPS + PPS)
+    // and HEVC (VPS + SPS + PPS). Never submit this after a format with CSD.
+    private fun queueConfig(decoder: MediaCodec, headers: Headers): Boolean {
+        return try {
+            val index = decoder.dequeueInputBuffer(5_000)
+            if (index < 0) return false
+            val buffer = decoder.getInputBuffer(index) ?: return false
+            buffer.clear()
+            if (!headers.writeConfig(buffer)) return false
+            decoder.queueInputBuffer(index, 0, buffer.position(), 0L, MediaCodec.BUFFER_FLAG_CODEC_CONFIG)
+            true
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "decoder rejected in-band configuration", error)
+            false
+        }
+    }
+
     /** Returns false when the frame could not be queued and decode must resync. */
     private fun feed(decoder: MediaCodec, frame: StreamClient.Frame): Boolean {
         val index = decoder.dequeueInputBuffer(INPUT_TIMEOUT_US)
@@ -480,7 +522,9 @@ class VideoDecoder(
         return true
     }
 
+    @Synchronized
     private fun startOutput(decoder: MediaCodec, cache: Pair<DecoderFormat, Headers>?) {
+        if (codec !== decoder) return
         val thread = Thread({ drainLoop(decoder, cache) }, "oyna-decode-out").apply {
             priority = Thread.MAX_PRIORITY
             isDaemon = true

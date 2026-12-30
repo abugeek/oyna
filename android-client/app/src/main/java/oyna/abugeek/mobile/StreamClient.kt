@@ -1147,6 +1147,32 @@ class StreamClient(
         }
     }
 
+    // Local setup only. The connection loop closes both resources on
+    // cancellation or failed login. Nothing reads the socket before ACK.
+    private fun prepareUdp() {
+        udpPort = 0
+        udpSessionId = 0
+        if (!wantsUdp) return
+        try {
+            val datagram = DatagramSocket()
+            udpSocket = datagram
+            datagram.soTimeout = 3
+            datagram.receiveBufferSize = UDP_RECEIVE_BUFFER
+            runCatching { datagram.trafficClass = 0xB8 }
+            val session = Random.nextInt(1, Int.MAX_VALUE)
+            udpReceiver = Oyn2Receiver(session, pairing?.token)
+            udpPort = datagram.localPort
+            udpSessionId = session
+            Log.i(TAG, "OYN2 UDP listening")
+        } catch (error: Exception) {
+            Log.w(TAG, "OYN2 UDP setup failed; using TCP", error)
+            runCatching { udpSocket?.close() }
+            udpSocket = null
+            udpReceiver?.close()
+            udpReceiver = null
+        }
+    }
+
     private suspend fun connectOnce(dial: ViewerDial?, startNs: Long) {
         if (pairingInvalid) {
             throw IOException("invalid pairing code")
@@ -1161,6 +1187,9 @@ class StreamClient(
         val openedNs = dial?.openedNs ?: startNs
         startup?.opening(openedNs)
         val claimedNs = System.nanoTime()
+        // A claimed dial is already connecting and authenticating on its own
+        // worker. Use that wait to bind the port we will advertise in HELLO.
+        if (dial != null) prepareUdp()
         suspend fun openRaw(warm: ViewerDial?): Socket {
             val raw = warm?.connected?.await() ?: Socket()
             socket = raw
@@ -1307,34 +1336,7 @@ class StreamClient(
         }
         handshakeComplete = false
         waitingForKeyframe = false
-        udpPort = 0
-        udpSessionId = 0
-        if (wantsUdp) {
-            try {
-                val datagram = DatagramSocket().apply {
-                    soTimeout = 3
-                    receiveBufferSize = UDP_RECEIVE_BUFFER
-                    // Prefer WMM voice/expedited handling on APs that respect
-                    // the DSCP marking. Failure is harmless on older stacks.
-                    runCatching { trafficClass = 0xB8 }
-                }
-                val session = Random.nextInt(1, Int.MAX_VALUE)
-                val receiver = Oyn2Receiver(session, pairing?.token)
-                udpSocket = datagram
-                udpReceiver = receiver
-                udpPort = datagram.localPort
-                udpSessionId = session
-                Log.i(TAG, "OYN2 UDP listening on ${datagram.localPort} session=$session")
-            } catch (error: Exception) {
-                Log.w(TAG, "OYN2 UDP setup failed; using TCP", error)
-                runCatching { udpSocket?.close() }
-                udpSocket = null
-                udpReceiver?.close()
-                udpReceiver = null
-                udpPort = 0
-                udpSessionId = 0
-            }
-        }
+        if (dial == null) prepareUdp()
         val hello = helloPacket()
         synchronized(lock) {
             val stream = output ?: throw IOException("stream closed before hello")
@@ -2328,6 +2330,12 @@ class StreamClient(
         ((bytes[offset].toInt() and 0xFF) shl 8) or (bytes[offset + 1].toInt() and 0xFF)
 
     companion object {
+        /** The generated bindings perform their library and ABI checks on first use. */
+        internal fun prepareRuntime() {
+            uniffi.oyna_viewer_ffi.uniffiEnsureInitialized()
+            Oyn2Receiver.available
+        }
+
         private const val TAG = "Oyna"
         /** TLS alerts a host sends to a device it does not trust yet. */
         private val REFUSED_ALERTS = listOf("AccessDenied", "BadCertificate", "CertificateUnknown", "UnknownCA")

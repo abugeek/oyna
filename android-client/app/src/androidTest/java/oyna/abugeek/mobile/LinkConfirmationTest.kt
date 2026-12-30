@@ -9,12 +9,24 @@ import androidx.test.core.app.ActivityScenario
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
 class LinkConfirmationTest {
     @get:Rule val ui = createEmptyComposeRule()
+
+    @Test fun onlyPrivateLiteralsCanWakeWifiWithoutARecentPin() {
+        assertTrue(privateLanLiteral("192.168.1.8"))
+        assertTrue(privateLanLiteral("172.16.0.1"))
+        assertTrue(privateLanLiteral("10.0.0.5"))
+        assertFalse(privateLanLiteral("172.32.0.1"))
+        assertFalse(privateLanLiteral("127.0.0.1"))
+        assertFalse(privateLanLiteral("desktop.local"))
+        assertFalse(privateLanLiteral("192.168.1.8.example"))
+    }
 
     @Test fun evenARecentPinWaitsForConnect() {
         val host = "127.0.0.1"

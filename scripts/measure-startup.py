@@ -34,6 +34,7 @@ STAGES = {
     "prepare": ("oyna_vt_prepare", ("prepare",), r" standby=(true|false)"),
     "submit": ("oyna_vt_startup", ("submit",), ""),
     "callback": ("oyna_vt_output", ("callback", "assembly"), ""),
+    "activity": ("oyna_activity", ("launch", "content", "resume", "layout"), ""),
     "codec-open": ("oyna_codec_open", ("surface", "configure"),
                    r" adopted=(true|false) primed=(true|false)"),
     "decoder": ("oyna_decoder", ("create", "surface_wait", "arrival_to_feed"), ""),
@@ -71,7 +72,7 @@ def collect_stage(lines, stage):
             groups[f"early={early} standby={standby}"].append(values)
             continue
         group = {"capture": "fallback", "keyframe": "paused", "prepare": "standby", "dial": "path"}.get(stage)
-        key = f"{group}={match.groups()[-1]}" if group else ("android" if stage == "decoder" else "macos")
+        key = f"{group}={match.groups()[-1]}" if group else ("android" if stage in ("decoder", "activity") else "macos")
         groups[key].append(values)
     return groups, rejected
 
@@ -154,7 +155,7 @@ def main():
     detail.add_argument("--negotiation", action="store_true",
                         help="Summarize mobile negotiation milestones separately from presentation")
     detail.add_argument("--stage", choices=STAGES,
-                        help="Report display lookup, capture, VideoToolbox, first keyframe, Android dial or decoder timings")
+                        help="Report display lookup, capture, VideoToolbox, first keyframe, Android activity, dial or decoder timings")
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args()
     if args.expected_attempts is not None and args.expected_attempts < 1:
@@ -213,6 +214,9 @@ def main():
         assert collect_stage([opening, opening.replace("false", "true"), opening + " extra",
                               opening.replace("80000", "-1"), opening.replace("true", "yes")], "codec-open") == (
             {"adopted=true primed=false": [[80000, 30000]], "adopted=true primed=true": [[80000, 30000]]}, 3)
+        activity = "oyna_activity launch_us=12 content_us=80 resume_us=0 layout_us=32"
+        assert collect_stage([activity, activity + " extra", activity.replace("12", "-1"),
+                              activity.split(" layout")[0], opening], "activity") == ({"android": [[12, 80, 0, 32]]}, 3)
         decode = "oyna_decoder create_us=30 surface_wait_us=0 arrival_to_feed_us=3"
         assert collect_stage([decode, decode + " extra"], "decoder") == ({"android": [[30, 0, 3]]}, 1)
         dial = "oyna_dial dispatch_us=1 tcp_us=223 tls_us=71 proof_us=19 adopt_us=3 path=pinned"

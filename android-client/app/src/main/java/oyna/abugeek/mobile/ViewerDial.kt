@@ -109,6 +109,8 @@ internal class ViewerDial(
                 // Older hosts close on OPA2. Verify a fresh TLS connection
                 // and prove OPA1 while the viewer is still starting.
                 val retry = replaceSocket(socket)
+                // Keep the same Wi-Fi traffic class through the legacy proof.
+                runCatching { retry.trafficClass = 0xB8 }
                 connect(retry, host, port)
                 provePinned(retry, CoreTls.connectLegacy(core, retry, code), key, PinnedProof.PINNED)
             }

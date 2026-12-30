@@ -53,16 +53,23 @@ class FirstPictureTest {
                 arrived.countDown()
             }
             val frames = Channel<StreamClient.Frame>(1)
-            val decoder = VideoDecoder(PlaybackClock(), source = "single-idr")
+            val start = System.nanoTime()
+            val trace = FirstFrameTrace(0, start)
+            // Use a distinct source for late layout. The second run can
+            // configure before arrival without a previous parameter set.
+            val source = if (it == 0) "late-layout" else "single-idr"
+            val decoder = VideoDecoder(PlaybackClock(), startup = trace, source = source).apply {
+                reportRenders = it == 1
+            }
             try {
-                val start = System.nanoTime()
                 val window = CompletableDeferred<Surface>()
                 decoder.start({ window.await() }, 1280, 720, 30, codec, frames)
                 // Exercise both orders, including a lone IDR queued before
                 // layout that has no following frame to wake the decoder.
                 if (it != 0) window.complete(surface)
-                Thread.sleep(50)
+                Thread.sleep(if (it == 1) 200 else 50)
                 val frame = StreamClient.Frame(data, 1_000L, true, offset = offset)
+                trace.received(frame.arrivedNs)
                 assertTrue(frames.trySend(frame).isSuccess)
                 if (it == 0) window.complete(surface)
                 assertTrue("No picture from the initial IDR", arrived.await(3, TimeUnit.SECONDS))

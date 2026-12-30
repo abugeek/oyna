@@ -84,9 +84,13 @@ adb shell am instrument -w \
   oyna.abugeek.android.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
+Android loads the viewer and transport libraries on a worker when a nearby paired device appears or the confirmation for a pinned link opens. Automatic quality checks decoder limits there too. No decoder is allocated for discovery or a dialog. The viewer creates its remote text editor only when the person opens the keyboard.
+
 On Android a paired card tap or a confirmed pinned link can start TCP and TLS while the viewer activity opens. The tap still starts the timer. The viewer must claim the single-use launch ticket within 1.5 seconds with the same endpoint, identity and pairing mode. The confirmed dial can prove the token on a verified TLS channel. Only the claiming viewer can exchange identities or send HELLO. Scanned links, one-off access and file selection keep their existing flow. A failed device handshake still requires device TLS.
 
 After a confirmed launch claims its ticket, Android can allocate one unconfigured MediaCodec while negotiation proceeds. Only the previous successful H.264 or HEVC format at the same endpoint supplies a hint. A matching codec and dimensions let the decoder take the component once. Allocation failure, a format change or expiry takes the regular path. A cancelled opening releases even a late allocation. The handoff has a 1.5-second lifetime. TextureView and unconfirmed launches skip this allocation.
+
+On a cold SurfaceView open with no matching headers, Android can configure and start an H.264 or HEVC decoder once the ACK supplies geometry and the surface is ready. If video is still pending it leaves codec-specific data out of the format. The first valid keyframe supplies the parameter sets in a [MediaCodec configuration buffer](https://developer.android.com/reference/android/media/MediaCodec#CSD) before any picture data. If setup or submission fails the viewer can retry with that same keyframe and the headers in the format. A picture already waiting at layout takes the ordinary path.
 
 After negotiation Android can configure MediaCodec using the last successfully decoded H.264 or HEVC headers for that endpoint, codec, geometry and frame rate. The process keeps one hint of at most 4 KiB. It checks the current keyframe's parameter sets before queuing any video. Different headers require a fresh decoder. The first picture skips backlog dropping and removes the opening cover without a transition. The timing endpoint is still the MediaCodec surface timestamp or texture update.
 
@@ -164,13 +168,51 @@ The dial reports independent durations on the phone's clock. Dispatch ends when 
 
 On confirmation Android dispatches TCP before acquiring any missing Wi-Fi lock. For site-local and link-local addresses the first connect has a 150 ms timeout. A successful first connect in 25 ms or less shortens that to 75 ms for the same resolved address and port for 15 seconds. A slower first connect or timeout clears the hint. It changes only the timeout and supplies neither a destination nor credentials. On timeout the dial closes the socket and retries the same address once with the remainder of the four-second budget. Only the connected socket carries TLS. A refusal or TLS error cannot trigger this TCP retry. The dial line records `redial=true` when the retry connects. This flag is independent of a fresh connection for OPA1.
 
-A repeat link can wake the local Wi-Fi radio for up to 1.5 seconds while the confirmation is visible. Dismissal, replacement or leaving the screen releases an unused lock. DNS, TCP and TLS still start only on confirmation. The launch hands its lock to the stream or releases it on expiry. Android requests expedited handling for the initial TCP socket until the ACK. Automatic quality probes hardware decoder limits on a worker during launch, caches successful results in memory and checks the display again for every stream.
+A pinned link with a numeric site-local address or a recent matching login can hold a low-latency Wi-Fi lock for up to 1.5 seconds while the confirmation is visible. The numeric check cannot resolve hostnames. Dismissal, replacement or leaving the screen releases an unused lock. DNS, TCP and TLS still start only on confirmation. The launch hands its lock to the stream or releases it on expiry. Android requests expedited handling for the initial TCP socket and any OPA1 replacement until the ACK. Successful decoder probes are cached in memory. The viewer checks the display again for every stream.
 
-Only a fresh ticket matching the endpoint, device runtime and credential can start stream negotiation before resume. Expiry also closes any replacement socket. The viewer waits for resume before processing the ACK and delivering media. One-off visits and file picking keep the regular lifecycle. The first stream request always follows authentication.
+Only a fresh ticket matching the endpoint, device runtime and credential can start stream negotiation before resume. The claimed launch can bind its local UDP port while authentication runs. Expiry closes an unclaimed dial, including a replacement socket. A failed login or cancellation closes the local UDP resources. The viewer waits for resume before processing the ACK and delivering media. One-off visits and file picking keep the regular lifecycle. The first stream request always follows authentication.
 
 On iOS the engine starts on the Connect action and can bind the local UDP port during TLS setup. The listener's bounded datagram queue holds packets that beat the TCP ACK. The engine starts reading those packets after the ACK selects UDP and installs a decoder. If the view is still laying out, only the latest decoded frame waits for the layer. Retries use the existing limit and generation check. Only a Metal presentation timestamp completes the trace.
 
 For a separate ordering check, an isolated Rust test host delayed TCP ACK writes by 320 ms. All six iPhone UDP attempts presented. The host logged the first keyframe before releasing the ACK in every case. The median interval from accepted ACK to video was 67.9 ms. The delay itself exceeds the entire budget, so keep this test out of normal timing batches.
+
+#### Android cold starts and LAN negotiation on the HONOR X8
+
+The Android 13 debug viewer pressed Connect on a temporary pinned link over 2.4 GHz Wi-Fi. Each press had to reach the MediaCodec surface timestamp and show the disconnect control. USB carried instrumentation only. The comparison used `e3abb4ec` and the updated APK on the same phone. The release Mac host served view-only H.264 at 30 fps over UDP, with audio and refresh switching off. The live desktop was 1114 × 720. No paired-card timing is implied.
+
+Each condition kept one host running. A separate opening with the updated APK measured the first connection after host launch. Eight six-open batches followed. Each batch launched a fresh Android process. Its first click used the upgrade path, followed by five pinned reconnects in that process. Cold timing begins at Connect after the link dialog appears. It excludes loading the home screen. Live order was updated, reference, reference, updated, updated, reference, reference, updated. Replay reversed that order. The four cold observations per build are descriptive. For the 20 reconnects and the 24 combined opens, pairs are median / nearest-rank p95 in milliseconds.
+
+| Live desktop | Reference | Updated |
+| --- | ---: | ---: |
+| Cold claim, median | 149.9 | 81.2 |
+| Cold surface ready, median | 285.7 | 186.1 |
+| Cold first video to input submission, median | 52.2 | 9.4 |
+| Cold click to presentation, median | 710.1 | 515.9 |
+| Reconnect negotiation | 90.5 / 221.4 | 93.6 / 152.6 |
+| Reconnect click to presentation | 318.5 / 807.7 | 291.4 / 1009.9 |
+| All TCP connects | 20.0 / 122.3 | 28.3 / 84.3 |
+| All negotiations | 110.8 / 257.7 | 101.8 / 181.5 |
+| Video arrival to presentation | 82.8 / 211.9 | 75.2 / 121.7 |
+| Host capture to first keyframe | 87.8 / 597.7 | 105.9 / 800.0 |
+| All clicks to presentation | 353.8 / 1134.3 | 308.4 / 1018.3 |
+| Below 300 ms, cold and reconnect | 0/4 and 9/20 | 0/4 and 11/20 |
+
+The separate live host launch took 403 ms. The updated phone used in-band configuration on all four cold opens. TCP redials fell from four to one, though the median TCP time rose. Negotiation includes overlapping viewer work and the host response. These observations cannot isolate the effect of the Wi-Fi lock. Reconnect presentation p95 worsened. Seven updated host keyframes alone took at least 300 ms. The longest click took 2,795 ms, including a 2,463 ms VideoToolbox callback interval. Eight of the 13 misses were already late by first video arrival. One more passed the deadline during decode and four during presentation.
+
+Replay removed live capture and encoding while keeping the phone on Wi-Fi. It used the same two-second synthetic H.264 clip for both builds. The clip was encoded at 1114 × 720 and the mock host advertised 1280 × 720. The first packet was much smaller than a desktop keyframe. Compare builds within each condition.
+
+| Wi-Fi replay | Reference | Updated |
+| --- | ---: | ---: |
+| Cold surface ready, median | 281.8 | 184.4 |
+| Cold click to presentation, median | 441.3 | 368.8 |
+| Reconnect click to presentation | 245.1 / 291.2 | 238.6 / 259.2 |
+| All negotiations | 82.2 / 232.6 | 71.2 / 152.6 |
+| All clicks to presentation | 251.6 / 449.4 | 240.3 / 401.8 |
+| Below 300 ms, cold and reconnect | 0/4 and 20/20 | 0/4 and 20/20 |
+
+The separate replay host launch took 319 ms. On all four updated cold opens video arrived before decoder setup finished. None used in-band configuration. Median arrival to presentation rose from 199.6 to 219.3 ms as the earlier arrival overlapped more phone setup. Only the reconnect replay met the 300 ms p95 budget on both builds. The live desktop and fresh starts still missed it.
+
+A previous replay run stopped when Android lost the UI automation connection during the sixth updated attempt. It recorded one host launch, six reference presentations, five updated presentations and one incomplete attempt. The full replay comparison above restarted both builds and keeps that interrupted run separate.
 
 #### Android decoder and first display slot on the HONOR X8
 
@@ -361,6 +403,7 @@ python3 scripts/measure-startup.py --stage prepare --expected-attempts 20 host.l
 python3 scripts/measure-startup.py --stage submit --expected-attempts 20 host.log
 python3 scripts/measure-startup.py --stage callback --expected-attempts 20 host.log
 python3 scripts/measure-startup.py --stage keyframe --expected-attempts 20 host.log
+python3 scripts/measure-startup.py --stage activity --expected-attempts 20 android.log
 python3 scripts/measure-startup.py --stage codec-open --expected-attempts 20 android.log
 python3 scripts/measure-startup.py --stage decoder --expected-attempts 20 android.log
 ```
@@ -371,6 +414,7 @@ python3 scripts/measure-startup.py --stage decoder --expected-attempts 20 androi
 * `oyna_vt_startup` reports `submit_ms` in the analyzer. It measures from the first accepted image's local capture timestamp to return from the VideoToolbox submission call. It includes any work before that call. The encoder can deliver output asynchronously, even before the call returns. Compare it with `encode_ms` on the same Mac. A resize or encoder switch can create another submission record.
 * `oyna_vt_output` measures the interval from the capture timestamp to entry into the first usable keyframe callback (`callback_ms`), followed by sample processing through Annex-B assembly (`assembly_ms`). Callback time includes encoder work and callback scheduling. Submission overlaps that interval. Never add submission and callback times or subtract percentiles to infer queueing time.
 * `capture_to_keyframe_ms` ends at the first encoded keyframe. `paused=true` describes a preconnect. The encoder interval overlaps host startup.
+* Android logs `oyna_activity` at first input when it has an ordered SurfaceView timeline. The four consecutive intervals end at entry to viewer `onCreate`, return from `setContentView`, completion of session setup in `onResume`, and the first `surfaceCreated` callback. Their sum approximates `surface_ms` to rounding precision. These intervals overlap the dial and negotiation.
 * Android logs `oyna_codec_open` once the first input is accepted. `surface_ms` runs from the tap or activity start to the first SurfaceView creation. It is zero for a texture. `configure_ms` totals the configuration and start calls up to first input, including any fallback. `adopted=true` records a component taken from the early allocation. `primed=true` means the current keyframe matched the parameter sets used to configure before arrival.
 * In `oyna_decoder`, `create_ms` measures the remaining wait for a component from decoder start after negotiation, including worker dispatch. Early allocation can overlap negotiation. `surface_wait_ms` is only the additional wait after allocation. `arrival_to_feed_ms` runs from the first accepted keyframe's arrival through input submission. Only the viewer's `oyna_startup` trace measures presentation.
 

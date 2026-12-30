@@ -1,6 +1,7 @@
 package oyna.abugeek.mobile
 
 import android.content.Intent
+import android.net.InetAddresses
 import android.os.Bundle
 import android.util.Log
 import android.view.HapticFeedbackConstants
@@ -29,6 +30,10 @@ import uniffi.oyna_core_ffi.Core
 import uniffi.oyna_core_ffi.Permissions
 import uniffi.oyna_core_ffi.Platform
 import uniffi.oyna_core_ffi.TrustedDevice
+
+/** Parse literals only. Resolving a link's hostname must wait for confirmation. */
+internal fun privateLanLiteral(host: String): Boolean =
+    InetAddresses.isNumericAddress(host) && InetAddresses.parseNumericAddress(host).isSiteLocalAddress
 
 /**
  * The code this app's own scanner read last. Scanning is the person's yes; the
@@ -421,6 +426,20 @@ class ConnectActivity : ComponentActivity() {
         confirmLink(host, launch, scanned)
     }
 
+    private var preparingViewer = false
+
+    /** Load local viewer code and codec metadata while a real destination
+     * is on screen. No address lookup, socket, or decoder allocation. */
+    private fun prepareViewer() {
+        if (preparingViewer) return
+        preparingViewer = true
+        val context = applicationContext
+        lifecycleScope.launch(Dispatchers.Default) {
+            StreamClient.prepareRuntime()
+            if (StreamQuality.load(context).automaticQuality) PolicyCapabilities.prepareDecoders()
+        }
+    }
+
     private var linkWifi: Closeable? = null
 
     private fun releaseLinkWifi(lock: Closeable?) {
@@ -434,12 +453,11 @@ class ConnectActivity : ComponentActivity() {
         val code = launch.getStringExtra("pairing")?.trim()
         val key = if (scanned == null) PairingKey.parse(code) else null
         val port = launch.getIntExtra("port", RememberedDevices.DEFAULT_PORT)
-        // Only wake the local radio for a recently verified repeat link.
-        // Even DNS and TCP must wait until the person presses Connect.
+        if (key != null) prepareViewer()
         releaseLinkWifi(linkWifi)
-        val radio = if (key != null && ViewerDial.pinnedLogin.matches(host, port, key.fingerprint)) {
-            acquireViewerWifi()
-        } else null
+        val wakeRadio = key != null && (privateLanLiteral(host) ||
+            ViewerDial.pinnedLogin.matches(host, port, key.fingerprint))
+        val radio = if (wakeRadio) acquireViewerWifi() else null
         if (radio != null) {
             linkWifi = radio
             lifecycleScope.launch {
@@ -647,6 +665,9 @@ class ConnectActivity : ComponentActivity() {
     private fun renderDevices() {
         if (place != R.id.place_devices) return
         val all = cards()
+        if (visible && !preparingViewer && all.any { it.known && it.device != null && it.nearby != null }) {
+            prepareViewer()
+        }
         cardsById = all.associateBy { it.id }
         refreshPreviews(all)
         devices = DevicesUi(
@@ -858,9 +879,7 @@ class ConnectActivity : ComponentActivity() {
         val wifi = linkWifi.also { linkWifi = null }
         val ticket = ViewerDial.pending.begin(host, port, identity, code, wifi) { acquireViewerWifi() }
         putExtra(ViewerDial.EXTRA_TICKET, ticket)
-        lifecycleScope.launch(Dispatchers.Default) {
-            if (StreamQuality.load(applicationContext).automaticQuality) PolicyCapabilities.prepareDecoders()
-        }
+        prepareViewer()
     }
 
     /** [purpose] is a yes/no extra of [MainActivity]: "oneOff" to help someone once, "sendFiles" to pick files first. */

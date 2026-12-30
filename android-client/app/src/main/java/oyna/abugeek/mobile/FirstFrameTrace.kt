@@ -10,6 +10,9 @@ class FirstFrameTrace(tapNs: Long, createdNs: Long, linkTapNs: Long = 0L) {
         recent(linkTapNs, createdNs) -> "link" to linkTapNs
         else -> "activity" to createdNs
     }
+    private val created = createdNs
+    private var content = 0L
+    private var resumed = 0L
     private var surface = 0L
     private var open = 0L
     private var stream = 0L
@@ -17,6 +20,15 @@ class FirstFrameTrace(tapNs: Long, createdNs: Long, linkTapNs: Long = 0L) {
     private var decoded = 0L
     @Volatile var pending = true
         private set
+
+    @Synchronized fun contentReady(now: Long) { if (content == 0L) content = now }
+    @Synchronized fun resumed(now: Long) { if (resumed == 0L) resumed = now }
+
+    @Synchronized fun activityTimings(): String? {
+        if (content < created || resumed < content || surface < resumed) return null
+        return "oyna_activity launch_us=${(created - action.second) / 1000} content_us=${(content - created) / 1000} " +
+            "resume_us=${(resumed - content) / 1000} layout_us=${(surface - resumed) / 1000}"
+    }
 
     @Synchronized fun surfaceReady(now: Long) {
         if (surface == 0L) surface = now
@@ -27,6 +39,7 @@ class FirstFrameTrace(tapNs: Long, createdNs: Long, linkTapNs: Long = 0L) {
     @Synchronized fun opening(now: Long) { if (open == 0L) open = now }
     @Synchronized fun negotiated(now: Long) { if (stream == 0L) stream = now }
     @Synchronized fun received(now: Long) { if (video == 0L) video = now }
+    @Synchronized fun waitingForVideo(): Boolean = pending && video == 0L
     @Synchronized fun ready(now: Long) { if (decoded == 0L) decoded = now }
 
     /** The controls timeout can coincide with the first decode on a busy link. */

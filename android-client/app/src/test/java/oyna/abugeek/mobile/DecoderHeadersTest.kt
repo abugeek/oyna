@@ -1,5 +1,6 @@
 package oyna.abugeek.mobile
 
+import java.nio.ByteBuffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -34,6 +35,18 @@ class DecoderHeadersTest {
         assertFalse(saved.matches(VideoDecoder.Headers(byteArrayOf(1), byteArrayOf(0))))
         assertFalse(saved.matches(VideoDecoder.Headers(byteArrayOf(1))))
         assertFalse(saved.matches(null))
+    }
+
+    @Test fun coldConfigurationWritesWholeParameterSetsInOrderOrNothing() {
+        val avc = VideoDecoder.Headers(byteArrayOf(1, 2), byteArrayOf(3))
+        val full = ByteBuffer.allocate(3)
+        assertTrue(avc.writeConfig(full))
+        assertArrayEquals(byteArrayOf(1, 2, 3), full.array())
+        val short = ByteBuffer.allocate(2)
+        assertFalse(avc.writeConfig(short))
+        assertFalse(VideoDecoder.Headers(null).writeConfig(short))
+        assertTrue(VideoDecoder.Headers(byteArrayOf(4, 5)).writeConfig(short))
+        assertArrayEquals(byteArrayOf(4, 5), short.array())
     }
 
     @Test fun retainOnlySmallAnnexBHeaders() {

@@ -4,6 +4,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FirstFrameTraceTest {
+    @Test fun activityDurationsUseTheFirstEventsOnTheTapClock() {
+        val trace = FirstFrameTrace(1_000_000, 3_000_000)
+        trace.contentReady(6_000_000)
+        trace.contentReady(7_000_000)
+        trace.resumed(8_000_000)
+        assertNull(trace.activityTimings())
+        trace.resumed(10_000_000)
+        trace.surfaceReady(12_000_000)
+        assertEquals("oyna_activity launch_us=2000 content_us=3000 resume_us=2000 layout_us=4000",
+            trace.activityTimings())
+        assertEquals(11_000L, trace.surfaceUs())
+        assertTrue(trace.pending)
+    }
+
+    @Test fun incompleteOrReorderedActivityEventsDoNotReportDurations() {
+        val trace = FirstFrameTrace(0, 2_000_000)
+        trace.surfaceReady(3_000_000)
+        assertNull(trace.activityTimings())
+        trace.contentReady(2_000_000)
+        trace.resumed(4_000_000)
+        assertNull(trace.activityTimings())
+    }
+
     @Test fun firstSurfaceUsesTheTapOriginAndIsNotAPresentation() {
         val trace = FirstFrameTrace(0, 2_000_000, linkTapNs = 1_000_000)
         assertEquals(0L, trace.surfaceUs())
@@ -16,7 +39,9 @@ class FirstFrameTraceTest {
     @Test fun onlyAnUnpresentedRecentPictureCanDelayControls() {
         val trace = FirstFrameTrace(0, 1_000_000)
         assertFalse(trace.pictureInFlight(5_000_000))
+        assertTrue(trace.waitingForVideo())
         trace.received(10_000_000)
+        assertFalse(trace.waitingForVideo())
         assertFalse(trace.pictureInFlight(9_999_999))
         assertTrue(trace.pictureInFlight(10_000_000))
         trace.received(90_000_000)
