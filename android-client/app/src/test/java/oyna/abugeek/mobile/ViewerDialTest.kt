@@ -87,4 +87,16 @@ class ViewerDialTest {
             }
         }
     }
+
+    @Test fun pinnedLoginHintRequiresTheSameEndpointAndPinAndExpiresWithoutSliding() {
+        val hint = PinnedLoginHint()
+        val fingerprint = ByteArray(32) { 1 }
+        assertFalse(hint.matches(host, port, fingerprint, 0L))
+        hint.record(host, port, fingerprint, 0L)
+        assertFalse(hint.matches("localhost", port, fingerprint, 1L))
+        assertFalse(hint.matches(host, port + 1, fingerprint, 1L))
+        assertFalse(hint.matches(host, port, ByteArray(32), 1L))
+        assertTrue(hint.matches(host, port, fingerprint, 59_999_999_999L))
+        assertFalse(hint.matches(host, port, fingerprint, 60_000_000_000L))
+    }
 }

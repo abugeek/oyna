@@ -255,6 +255,8 @@ impl FrameSink for MediaSink {
             self.first_keyframe.call_once(|| {
                 tracing::info!(
                     capture_to_keyframe_us = start.elapsed().as_micros() as u64,
+                    encode_us = frame.send_host_us.saturating_sub(frame.capture_host_us),
+                    bytes = frame.data.len(),
                     paused = self.paused.load(Ordering::Relaxed),
                     codec = self.codec,
                     "oyna_host_startup"

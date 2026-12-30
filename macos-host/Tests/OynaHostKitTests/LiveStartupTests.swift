@@ -33,11 +33,15 @@ final class LiveStartupTests: XCTestCase {
             guard PairingCode.key(from: code) != nil else { return XCTFail("Invalid rig pin") }
             auth = .pinned(code: code)
         }
+        // Match ViewerModel.viewerConfig for a desktop card, or retain the
+        // common 720p H.264 configuration used by the phone comparisons.
+        let desktop = env["OYNA_RIG_DESKTOP"] == "1"
         let config = ViewerConfig(
             host: env["OYNA_RIG_HOST"] ?? "127.0.0.1",
             port: try XCTUnwrap(UInt16(env["OYNA_RIG_PORT"] ?? "5901")),
             deviceDir: identity.path, instanceName: "Startup test", auth: auth,
-            width: 1280, height: 720, fps: 30, bitrateKbps: 20_000, codec: 1, udp: false
+            width: desktop ? 2560 : 1280, height: desktop ? 1440 : 720,
+            fps: desktop ? 60 : 30, bitrateKbps: 20_000, codec: desktop ? 2 : 1, udp: desktop
         )
         let app = NSApplication.shared
         let oldPolicy = app.activationPolicy()
@@ -66,7 +70,7 @@ final class LiveStartupTests: XCTestCase {
             layer.frame = view.bounds
             view.layer?.addSublayer(layer)
             defer { layer.removeFromSuperlayer() }
-            let sink = try LiveFrames(layer: layer, trace: trace)
+            let sink = try LiveFrames(layer: layer, trace: trace, config: config)
             let session = try await Task.detached {
                 trace.mark(.open)
                 return try RemoteSession.connect(config: config, events: sink)
@@ -93,18 +97,26 @@ final class LiveStartupTests: XCTestCase {
 private final class LiveFrames: ViewerEvents, @unchecked Sendable {
     private let renderer: OynaRenderer
     private let trace: FirstFrameTrace
+    private let config: ViewerConfig
     private let queue = DispatchQueue(label: "oyna.live.viewer", qos: .userInteractive)
 
-    init(layer: CAMetalLayer, trace: FirstFrameTrace) throws {
+    init(layer: CAMetalLayer, trace: FirstFrameTrace, config: ViewerConfig) throws {
         self.trace = trace
+        self.config = config
         renderer = try OynaRenderer()
         renderer.attach(to: layer)
     }
 
     func onInfo(info: ViewerStreamInfo) {
         trace.mark(.stream)
+        XCTAssertTrue(info.encrypted)
+        XCTAssertEqual(info.udp, config.udp)
+        XCTAssertEqual(info.codec, config.codec)
+        guard let codec = OynaStreamCore.VideoCodec(rawValue: info.codec) else {
+            return XCTFail("Unknown codec")
+        }
         queue.async { [self] in
-            renderer.configure(codec: .h264, width: Int(info.width), height: Int(info.height))
+            renderer.configure(codec: codec, width: Int(info.width), height: Int(info.height))
         }
     }
 

@@ -1282,25 +1282,26 @@ fn control_messages_retarget_the_encoder_within_the_host_limits() {
     assert_eq!(state.keyframes.load(Ordering::Relaxed), 1);
 }
 
+struct WaitingAudio(Mutex<std::sync::mpsc::Receiver<()>>);
+impl crate::backend::AudioSource for WaitingAudio {
+    fn opus_available(&self) -> bool {
+        false
+    }
+    fn start(
+        &self,
+        _: crate::backend::AudioConfig,
+    ) -> Result<Box<dyn crate::backend::AudioHandle>, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))
+            .expect("video released audio");
+        Err("no audio".into())
+    }
+}
+
 #[tokio::test]
 async fn capture_overlaps_audio_but_tcp_video_follows_capabilities() {
-    struct WaitingAudio(Mutex<std::sync::mpsc::Receiver<()>>);
-    impl crate::backend::AudioSource for WaitingAudio {
-        fn opus_available(&self) -> bool {
-            false
-        }
-        fn start(
-            &self,
-            _: crate::backend::AudioConfig,
-        ) -> Result<Box<dyn crate::backend::AudioHandle>, String> {
-            self.0
-                .lock()
-                .unwrap()
-                .recv_timeout(Duration::from_secs(10))
-                .expect("video released audio");
-            Err("no audio".into())
-        }
-    }
     let (finish_open, wait_for_video) = std::sync::mpsc::channel();
     let state = Arc::new(FakeState {
         finish_open: Some(Mutex::new(wait_for_video)),
@@ -1313,7 +1314,9 @@ async fn capture_overlaps_audio_but_tcp_video_follows_capabilities() {
     let (mut client, host_side) = tokio::io::duplex(64 * 1_024);
     let server = tokio::spawn(async move {
         crate::session::serve_client(
-            host_side,
+            // A quiet screen can have just one packet. The ACK and the
+            // first keyframe must each make it through a buffered writer.
+            tokio::io::BufStream::new(host_side),
             peer(),
             &test_config(),
             &backends,
@@ -4076,6 +4079,77 @@ async fn session_both_audio_mode_never_mutes_host_when_speaker_mute_zero_precede
 
     drop(client);
     let _ = server.await;
+}
+
+#[tokio::test]
+async fn preconnect_udp_activation_does_not_wait_for_audio_capabilities() {
+    let state = Arc::new(FakeState {
+        immediate_frame: Some(tokio::sync::Notify::new()),
+        ..FakeState::default()
+    });
+    let (release, wait) = std::sync::mpsc::channel();
+    let mut backends = test_backends(&state, FakePrompter::control());
+    backends.audio = Some(Arc::new(WaitingAudio(Mutex::new(wait))));
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let (mut client, host_side) = tokio::io::duplex(8192);
+    let server = tokio::spawn(async move {
+        crate::session::serve_client(
+            host_side,
+            local_peer(),
+            &test_config(),
+            &backends,
+            ViewerAccess::new(false, Instant::now()),
+            MediaKeys::default(),
+            None,
+        )
+        .await
+    });
+    let hello = Hello {
+        version: 1,
+        codec: Codec::H264.wire_id(),
+        flags: oyna_protocol::HELLO_FLAG_PRECONNECT,
+        width: 1280,
+        height: 720,
+        fps: 60,
+        bitrate_kbps: 8_000,
+        quality: 0,
+        codec_mask: None,
+        udp_port: Some(socket.local_addr().unwrap().port()),
+        udp_session: Some(17),
+    };
+    client.write_all(&hello.packet()).await.unwrap();
+    assert_eq!(next_packet(&mut client).await.0, TYPE_ACK);
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        state.immediate_frame.as_ref().unwrap().notified(),
+    )
+    .await
+    .expect("IDR cached while audio is blocked");
+    client
+        .write_all(&control(oyna_protocol::CONTROL_ACTIVATE, 0))
+        .await
+        .unwrap();
+    let mut receiver = oyna_transport::Receiver::new(17);
+    let mut buffer = [0; 2048];
+    let frame = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let n = socket.recv(&mut buffer).await.unwrap();
+            if let Some(frame) = receiver
+                .ingest_datagram(&buffer[..n], Instant::now())
+                .unwrap()
+            {
+                break frame;
+            }
+        }
+    })
+    .await
+    .expect("first UDP video before audio starts");
+    assert!(frame.keyframe);
+    assert_eq!(frame.data, b"first");
+    release.send(()).unwrap();
+    assert_eq!(next_packet(&mut client).await.0, TYPE_CAPABILITIES);
+    drop(client);
+    let _ = server.await.unwrap();
 }
 
 #[tokio::test]

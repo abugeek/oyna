@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 /// The transports an Oyna viewer may use to reach a host. There is
 /// deliberately no plaintext case (plan 13 SEC1).
@@ -51,5 +52,26 @@ public enum ViewerSecurity {
         }
         let text = detail.lowercased()
         return !(text.contains("alert") || text.contains("certificate") || text.contains("unknown ca"))
+    }
+}
+
+/// Remember one authenticated OPA1-only endpoint briefly. This selects the
+/// first pinned exchange to try. It never authorizes a connection.
+public actor PinnedLoginHint {
+    private var last: (NWEndpoint, [UInt8], ContinuousClock.Instant)?
+
+    public init() {}
+
+    public func record(_ endpoint: NWEndpoint, fingerprint: [UInt8],
+                       now: ContinuousClock.Instant = .now) {
+        guard fingerprint.count == 32 else { return }
+        last = (endpoint, fingerprint, now)
+    }
+
+    public func matches(_ endpoint: NWEndpoint, fingerprint: [UInt8],
+                        now: ContinuousClock.Instant = .now) -> Bool {
+        guard let (address, pin, observed) = last else { return false }
+        return address == endpoint && pin == fingerprint && now >= observed &&
+            now - observed < .seconds(60)
     }
 }

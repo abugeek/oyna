@@ -84,3 +84,20 @@ internal class PendingViewerDial(private val scope: CoroutineScope, private val 
         return null
     }
 }
+
+/** The last endpoint that required OPA1. A hit only selects a pinned
+ * exchange, and never skips verification or extends its own expiry. */
+internal class PinnedLoginHint {
+    private class Entry(val host: String, val port: Int, val fingerprint: ByteArray, val observedNs: Long)
+    @Volatile private var last: Entry? = null
+
+    fun record(host: String, port: Int, fingerprint: ByteArray, now: Long = System.nanoTime()) {
+        if (fingerprint.size == 32) last = Entry(host, port, fingerprint.copyOf(), now)
+    }
+
+    fun matches(host: String, port: Int, fingerprint: ByteArray, now: Long = System.nanoTime()): Boolean {
+        val entry = last ?: return false
+        return entry.host == host && entry.port == port && entry.fingerprint.contentEquals(fingerprint) &&
+            now - entry.observedNs in 0L until TimeUnit.SECONDS.toNanos(60)
+    }
+}

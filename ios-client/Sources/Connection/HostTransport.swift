@@ -10,6 +10,7 @@ import OynaStreamCore
 /// TLS handshake. There is no plaintext path: a host that offers neither is
 /// refused before the TCP connection is opened (plan 13 SEC1).
 actor HostTransport {
+    private static let pinnedLogin = PinnedLoginHint()
     private let settings: ConnectionSettings
     private var connection: NWConnection
     private var sequence: UInt32 = 0
@@ -66,10 +67,24 @@ actor HostTransport {
             throw ClientError.insecureHost
         }
         DebugLog.write("transport open \(transport == .pinnedTLS ? "pinned" : "device")")
-        try await waitReady()
+        // A previous OPA1 success lets us skip a rejected OPA2 probe and
+        // its extra TCP/TLS handshake. Still verify the pin and token anew.
+        let directPin: Data?
+        if transport == .pinnedTLS, let legacyCode,
+           let credential = PairingCode.key(from: legacyCode), credential.count == 64,
+           await Self.pinnedLogin.matches(connection.endpoint, fingerprint: Array(credential.prefix(32))) {
+            directPin = credential
+        } else {
+            directPin = nil
+            try await waitReady()
+        }
         do {
             switch transport {
             case .pinnedTLS:
+                if let directPin {
+                    try await openPinnedLegacyOPA1(credential: directPin)
+                    break
+                }
                 guard let legacyCode, !legacyCode.isEmpty else {
                     throw ClientError.insecureHost
                 }
@@ -92,6 +107,7 @@ actor HostTransport {
                     }
                     DebugLog.write("long-code upgrade unavailable (\(upgradeError)); trying OPA1 pinned TLS")
                     try await openPinnedLegacyOPA1(credential: credential)
+                    await Self.pinnedLogin.record(connection.endpoint, fingerprint: Array(credential.prefix(32)))
                 }
             case .deviceTLS:
                 let start = oneOff ? AsyncCoreTls.connectOnce : AsyncCoreTls.connect

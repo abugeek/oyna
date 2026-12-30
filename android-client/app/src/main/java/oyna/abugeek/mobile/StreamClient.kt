@@ -1180,7 +1180,14 @@ class StreamClient(
                 upgraded = try {
                     val code = pairingCode ?: ""
                     val session = dial?.handshake?.await() ?: CoreTls.connectLegacy(core, raw, code)
-                    CoreTls.upgradeLegacy(session, core, raw, code, pairing.token)
+                    if (pinnedLogin.matches(host, port, pairing.fingerprint)) {
+                        // Already pinned by startLegacySession. Send OPA1 on
+                        // this connection instead of opening a second one.
+                        authenticatePairing(TlsOutput(raw, session), DataInputStream(TlsInput(raw, session)))
+                        session
+                    } else {
+                        CoreTls.upgradeLegacy(session, core, raw, code, pairing.token)
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -1200,7 +1207,8 @@ class StreamClient(
                 secure.startHandshake()
                 socket = secure
                 input = DataInputStream(BufferedInputStream(secure.inputStream))
-                authenticatePairing(secure, input)
+                authenticatePairing(secure.outputStream, input)
+                if (core != null) pinnedLogin.record(host, port, pairing.fingerprint)
                 candidate = secure
             }
         } else {
@@ -1531,12 +1539,11 @@ class StreamClient(
         return secure
     }
 
-    private fun authenticatePairing(secure: SSLSocket, input: DataInputStream) {
+    private fun authenticatePairing(stream: OutputStream, input: DataInputStream) {
         val key = pairing ?: throw IOException("pairing key missing")
         val message = ByteArray(36)
         MAGIC_OPA1.copyInto(message, 0)
         key.token.copyInto(message, 4)
-        val stream = secure.outputStream
         stream.write(message)
         stream.flush()
         val reply = ByteArray(5)
@@ -2306,6 +2313,7 @@ class StreamClient(
         /** TLS alerts a host sends to a device it does not trust yet. */
         private val REFUSED_ALERTS = listOf("AccessDenied", "BadCertificate", "CertificateUnknown", "UnknownCA")
         private val MAGIC = byteArrayOf('O'.code.toByte(), 'Y'.code.toByte(), 'N'.code.toByte(), '1'.code.toByte())
+        private val pinnedLogin = PinnedLoginHint()
         private val MAGIC_OPA1 =
             byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '1'.code.toByte())
         private const val HEADER_SIZE = 16

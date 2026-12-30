@@ -44,9 +44,7 @@ use transport::{
 pub enum Auth {
     /// Plain OYN1: no TLS, no identity. Only a host that accepts anyone.
     Plain,
-    /// Trusted-device TLS with this viewer's identity. Falls back to
-    /// [`Auth::Plain`] when the host does not know the device, which is what
-    /// the Tauri client does before the first pairing.
+    /// Trusted-device TLS with this viewer's identity. Unknown peers require pairing.
     Device,
     /// Mutual TLS with a host outside the trust store. The host may only let
     /// this watch.
@@ -264,18 +262,30 @@ impl ViewerRuntime {
                 .filter(|entry| entry.matches(request, self.device.as_ref()));
             (ready, pending)
         };
-        let pre_opened = if let Some(entry) = ready {
-            Some(entry.session)
-        } else if let Some(entry) = pending {
-            // Never pay the background handshake timeout on a stalled hover.
-            // Dropping the receiver cancels that dial before the cold retry.
-            tokio::time::timeout(Duration::from_millis(80), entry.session)
-                .await
-                .ok()
-                .and_then(Result::ok)
-        } else {
-            None
-        };
+        // Include both the pending ACK and the activation write in the same
+        // click budget. Drop a broken or blocked standby before a fresh dial.
+        let pre_opened = tokio::time::timeout(Duration::from_millis(80), async {
+            let mut opened = match ready {
+                Some(entry) => entry.session,
+                None => pending?.session.await.ok()?,
+            };
+            if opened.standby && !request.preconnect {
+                // on_info can synchronously prepare a native decoder. Release
+                // the host's cached IDR before entering that callback, even on
+                // a single-thread executor. Readers still start after on_info.
+                let activate = oyna_protocol::ControlEvent {
+                    command: oyna_protocol::CONTROL_ACTIVATE,
+                    value: 0,
+                };
+                opened.write_half.write_all(&activate.packet()).await.ok()?;
+                opened.write_half.flush().await.ok()?;
+                opened.standby = false;
+            }
+            Some(opened)
+        })
+        .await
+        .ok()
+        .flatten();
 
         let opened = match pre_opened {
             Some(session) => {

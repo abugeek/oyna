@@ -43,3 +43,103 @@ fn a_zero_point_size_falls_back_to_the_video_size() {
     assert_eq!(point_extent(f32::NAN, 720), 720.0);
     assert_eq!(point_extent(2560.4, 1280), 2560.0);
 }
+
+fn standby_socket(viewer: &ViewerRuntime, request: &ConnectRequest) -> tokio::io::DuplexStream {
+    let (client, server) = tokio::io::duplex(4096);
+    let (read_half, write_half) = tokio::io::split(Box::new(client) as session::BoxedStream);
+    viewer.preconnect_pool.lock().ready = Some(PreconnectedEntry {
+        request: request.clone(),
+        device: None,
+        created_at: std::time::Instant::now(),
+        session: OpenedSession {
+            standby: true,
+            info: StreamInfo {
+                width: 640,
+                height: 360,
+                fps: 30,
+                codec: Codec::H264,
+                encrypted: false,
+                media: MediaTransport::Tcp,
+                display_id: 0,
+                point_width: 640.0,
+                point_height: 360.0,
+                input_space: InputSpace::VideoPixels,
+                udp_source_port: 0,
+                uplink_nack: false,
+                tls_resumed: false,
+                connect_duration_ms: 0,
+            },
+            read_half,
+            write_half,
+            udp: None,
+            device: None,
+            host_key: None,
+            wifi_guard: None,
+        },
+    });
+    server
+}
+
+#[tokio::test]
+async fn broken_standby_falls_back_to_the_original_authentication() {
+    struct Empty;
+    impl SessionSink for Empty {}
+
+    let viewer = ViewerRuntime::new().with_isolated_preconnect_pool();
+    let mut request = ConnectRequest::new("127.0.0.1", 0);
+    request.auth = Auth::Device;
+    drop(standby_socket(&viewer, &request));
+    assert!(matches!(
+        viewer.connect(&request, Arc::new(Empty)).await,
+        Err(ViewerError::NoIdentity { .. })
+    ));
+}
+
+#[tokio::test]
+async fn standby_is_activated_before_native_setup_even_on_one_thread() {
+    use std::pin::Pin;
+    use std::task::{Context, Waker};
+    use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
+    use tokio::sync::Mutex;
+
+    struct Setup(Mutex<tokio::io::DuplexStream>);
+    impl SessionSink for Setup {
+        fn on_info(&self, _: &StreamInfo) {
+            let mut server = self.0.try_lock().unwrap();
+            let mut bytes = [0; 64];
+            let mut packet = ReadBuf::new(&mut bytes);
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(
+                Pin::new(&mut *server)
+                    .poll_read(&mut cx, &mut packet)
+                    .is_ready()
+            );
+            assert_eq!(
+                packet.filled(),
+                oyna_protocol::ControlEvent {
+                    command: oyna_protocol::CONTROL_ACTIVATE,
+                    value: 0,
+                }
+                .packet()
+            );
+        }
+    }
+    let viewer = ViewerRuntime::new().with_isolated_preconnect_pool();
+    let request = ConnectRequest::new("127.0.0.1", 0);
+    let setup = Arc::new(Setup(Mutex::new(standby_socket(&viewer, &request))));
+    let handle = viewer.connect(&request, setup.clone()).await.unwrap();
+    // The normal writer must not activate the same connection twice.
+    let mut server = setup.0.lock().await;
+    let next = oyna_protocol::ControlEvent {
+        command: oyna_protocol::CONTROL_REQUEST_CAPABILITIES,
+        value: 0,
+    }
+    .packet();
+    let mut actual = vec![0; next.len()];
+    tokio::time::timeout(Duration::from_secs(1), server.read_exact(&mut actual))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(actual, next);
+    handle.close();
+}

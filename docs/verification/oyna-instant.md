@@ -90,12 +90,13 @@ After negotiation Android can prepare MediaCodec using the last successfully dec
 
 The Mac viewer can start a standby connection after 120 ms of hovering over a nearby My Device with a current preview. The Rust viewer declines on battery, expires a ready connection after three seconds and compares both the complete request and the identity runtime on click. Windows hands the standby off before activating the window, so a focus change from the click cannot cancel it. On both platforms include the immediate click case where no standby was available. Keep the pointer off the card for more than three seconds before each such trial.
 
-The Rust host can enqueue its first keyframe before native capture setup returns. A desktop viewer that adopts a standby queues activation before requesting capabilities or starting clock probes. During capture setup only an initial activation command can take this shortcut. Any other first packet stays in wire order for normal handling. TCP still sends the acknowledgement and capabilities first. The regression test holds audio startup until video is encoded, then holds the capture handle until the viewer receives the keyframe.
+The desktop viewer writes and flushes activation before calling native renderer setup. Any pending ACK and the activation write share the same 80 ms limit. A failed handoff drops the socket and opens a fresh session with the original authentication. During capture and audio startup, the Rust host handles only a leading activation command early. Other packets retain their wire order. UDP can release the cached keyframe while audio opens. TCP flushes the ACK, sends capabilities before media and flushes the first keyframe even if the screen stays still.
 
 ```sh
 cargo test -p oyna-host-engine capture_overlaps_audio_but_tcp_video_follows_capabilities
 cargo test -p oyna-host-engine preconnect
 cargo test -p oyna-viewer --test session preconnect
+cargo test -p oyna-viewer --lib standby
 ```
 
 ### Live first-frame checks
@@ -129,6 +130,60 @@ For device TLS, replace `OYNA_RIG_KEY_FILE` with `OYNA_RIG_DEVICE_DIR` pointing 
 The Rust Mac host prepares and immediately releases a small H.264 session once in the background, after a screen recording permission check. It submits no pixels during warmup. After an authorized video open, the initial still and live capture use the same window exclusions and can proceed concurrently. The first complete live frame disqualifies any later still. A stop or display resize revokes pending still delivery.
 
 The Swift Mac host emits `oyna_host_startup` for a live stream. Its local clock starts after authentication. The total ends at the successful HELLO acknowledgement and includes display lookup, encoder creation, capture setup and other preparation. The capture interval ends when the first fresh complete image or successful capture start permits the acknowledgement. Never subtract timestamps from different devices.
+
+### First video delivery and warm opens
+
+The Rust host reports `capture_to_keyframe_us`, `encode_us` and encoded bytes on `oyna_host_startup`. The second interval runs from the frame's capture timestamp to encoded output, including any queueing. It is part of the capture interval. The separate `oyna_first_tcp_video` line measures the first keyframe packet write and flush on the host. Its byte count includes framing. Only the viewer can measure arrival, decoding and presentation.
+
+For a Mac desktop card request, set `OYNA_RIG_DESKTOP=1` in the live Metal test above. This requests HEVC over UDP at up to 2560 × 1440 and 60 fps. The default requests H.264 over TCP at up to 1280 × 720 and 30 fps. Both check the negotiated codec, encryption and transport. For an encoded-only comparison, start a paired loopback test host, set `PORT` to its listening port and use a disposable file-backed viewer directory. This test opens that directory directly and simulates mains power in its own process.
+
+```sh
+for udp in 0 1; do
+  OYNA_FILE_KEYSTORE=1 OYNA_RIG_DEVICE_DIR="$DISPOSABLE_VIEWER_DIR" \
+    OYNA_RIG_PORT="$PORT" OYNA_RIG_UDP="$udp" \
+    cargo test -p oyna-host-ffi --test warm_delivery -- --ignored --nocapture
+done
+```
+
+#### Paired Mac loopback
+
+The test host captured a real desktop in view-only mode with audio off. The Metal timer starts at viewer open, after any standby lead, and ends at first presentation. The warm trials used a separate test build that scoped the Rust mains-power override to `pre_connect_host` on loopback. The installed app still skips automatic standby on battery. These trials exclude card UI, hover debounce and LAN transit.
+
+| H.264 over TCP to Metal | Standby lead | Below 300 ms | Median ms | p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 0 ms | 16/20 | 245.7 | 367.6 |
+| Updated | 0 ms | 35/40 | 252.8 | 413.7 |
+| Baseline | 100 ms | 20/20 | 125.9 | 209.3 |
+| Updated | 100 ms | 20/20 | 156.1 | 202.9 |
+| Baseline | 500 ms | 40/40 | 54.0 | 157.2 |
+| Updated | 500 ms | 40/40 | 73.8 | 159.5 |
+
+Both builds met the local warm budget. The updated build had slower warm medians. With 500 ms of standby, the median wait for encoded video after negotiation fell from 9.7 to 9.1 ms while the median interval from decoded output to Metal rose from 31.0 to 51.3 ms. Host load and presentation timing varied between runs. Immediate opens missed the target in both builds.
+
+The desktop preset negotiated HEVC over UDP at 2056 × 1328 and 60 fps. The first immediate open took 748 ms, including a 540 ms host capture startup. The slowest 100 ms standby trial took 385 ms, with 175 ms between decode and presentation. Both are included below.
+
+| Updated HEVC over UDP to Metal | Below 300 ms | Median ms | p95 ms |
+| --- | ---: | ---: | ---: |
+| Immediate | 13/20 | 261.8 | 365.8 |
+| 100 ms standby lead | 19/20 | 122.6 | 264.6 |
+| 500 ms standby lead | 20/20 | 56.1 | 90.5 |
+
+The separate H.264 encoded-only test alternated immediate opens and a 500 ms lead. Across two runs of 20 per condition, the median / p95 from foreground open to the first complete keyframe was 161.0 / 195.9 ms immediate and 9.3 / 15.3 ms warm over TCP. UDP measured 166.1 / 175.8 ms immediate and 17.5 / 23.1 ms warm. These intervals exclude hardware decode and presentation.
+
+#### Physical phones over Wi-Fi
+
+The Android timer started on the link confirmation button and ended at Surface presentation. The iPhone timer started on Connect and ended at Metal presentation. Both used a pinned link to the same Rust Mac host at 1114 × 720, H.264, 30 fps, view-only and no audio. Each row includes the first open and 19 repeats. Only one iPhone UDP trial finished below 300 ms.
+
+| Builds and transport | Android median / p95 ms | iPhone median / p95 ms |
+| --- | ---: | ---: |
+| Baseline TCP | 421.7 / 485.7 | 768.1 / 994.9 |
+| Updated clients, original TCP host | 523.1 / 1313.7 | 651.9 / 1244.2 |
+| Updated clients and TCP host | 384.5 / 484.2 | 493.2 / 643.0 |
+| Updated clients and UDP host | 399.0 / 504.1 | 579.4 / 718.5 |
+
+The phones remember one endpoint and certificate fingerprint for 60 seconds after a successful pinned OPA1 login following an unsuccessful upgrade. A match skips the OPA2 probe. It stores no token, and each new connection still verifies TLS and the token. Device TLS uses a separate path. Rejected probes fell from 40 per 40 opens to two. The sequential batches varied enough that the timing change cannot be attributed to this optimization alone.
+
+In the updated TCP run, median negotiation took 112.6 ms on Android and 251.6 ms on iPhone. The median wait for video after negotiation was 178.7 and 188.1 ms respectively. On its own clock the host took 133.2 ms median to produce a keyframe, including 28.8 ms of encoding. The first TCP write and flush took 44 µs median and 96 µs p95. These tests leave paired LAN card performance unverified, including Windows.
 
 ### Android startup regression check
 

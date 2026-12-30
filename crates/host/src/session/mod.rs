@@ -175,10 +175,13 @@ where
     let (audio_tx, mut audio_rx) = mpsc::channel::<Vec<u8>>(64);
     let writer = tokio::spawn(async move {
         while let Some(packet) = opening_rx.recv().await {
-            if write_half.write_all(&packet).await.is_err() {
+            // The viewer can be waiting for the ACK while native capture
+            // opens. Do not rely on a later packet to drain buffered TLS.
+            if write_half.write_all(&packet).await.is_err() || write_half.flush().await.is_err() {
                 return;
             }
         }
+        let mut awaiting_idr = true;
         loop {
             tokio::select! {
                 biased;
@@ -188,8 +191,24 @@ where
                     }
                 }
                 Some(packet) = packet_rx.recv() => {
+                    let first_idr = awaiting_idr && protocol::decode_header(&packet).is_ok_and(|header| {
+                        header.raw_type == protocol::TYPE_VIDEO && header.flags & protocol::VIDEO_FLAG_KEYFRAME != 0
+                    });
+                    let started = first_idr.then(Instant::now);
                     if write_half.write_all(&packet).await.is_err() {
                         break;
+                    }
+                    if let Some(started) = started {
+                        // A static display may never emit a follow-up packet.
+                        if write_half.flush().await.is_err() {
+                            break;
+                        }
+                        awaiting_idr = false;
+                        tracing::info!(
+                            bytes = packet.len(),
+                            write_us = started.elapsed().as_micros() as u64,
+                            "oyna_first_tcp_video"
+                        );
                     }
                 }
                 else => break,
@@ -640,12 +659,77 @@ where
     // Resolve optional capabilities while the native workers are opening.
     // Only the audio flags depend on the result of an open.
     let wake = wake_interfaces(trust.is_some(), backends.wake.as_deref());
-    let audio_result = match audio_started {
-        Some(task) => Some(
-            task.await
-                .unwrap_or_else(|error| Err(format!("audio worker: {error}"))),
-        ),
-        None => None,
+    // Run `read_packet` in its own task so `tokio::select!` only polls a
+    // cancel-safe `mpsc::Receiver`: firing `cursor_tick` or a notice mid-frame
+    // can never cancel a partial `read_exact` and desynchronize OYN1 framing.
+    let (reader_tx, mut reader_rx) = tokio::sync::mpsc::channel(64);
+    let reader_task = tokio::spawn(async move {
+        loop {
+            let packet = tokio::select! {
+                () = reader_tx.closed() => break,
+                packet = read_packet(&mut read_half) => packet,
+            };
+            match packet {
+                Ok(packet) => {
+                    if reader_tx.send(Ok(packet)).await.is_err() {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    let _ = reader_tx.send(Err(format!("read packet: {error}"))).await;
+                    break;
+                }
+            }
+        }
+    });
+
+    // A viewer promoting a standby sends ACTIVATE first. The native capture
+    // may already have encoded a picture inside open(). Release it immediately
+    // on activation, preserving the ACK / capabilities / TCP media order.
+    // Leave every other first packet for normal dispatch, in wire order.
+    let mut deferred = None;
+    // Poll the activation while either native backend is starting. UDP can
+    // carry the cached IDR even if audio has not reported its capabilities.
+    let (audio_result, opened) = {
+        let opening = async {
+            let audio = async {
+                match audio_started {
+                    Some(task) => Some(
+                        task.await
+                            .unwrap_or_else(|error| Err(format!("audio worker: {error}"))),
+                    ),
+                    None => None,
+                }
+            };
+            let video = async {
+                tokio::select! {
+                    biased;
+                    result = &mut video_start => Some(result),
+                    () = sink.tcp_picture_ready.notified() => None,
+                }
+            };
+            tokio::join!(audio, video)
+        };
+        tokio::pin!(opening);
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut opening => break result,
+                packet = reader_rx.recv(), if preconnect_deadline.is_some() && deferred.is_none() => {
+                    let activate = matches!(&packet,
+                        Some(Ok((protocol::TYPE_CONTROL, payload)))
+                        if protocol::ControlEvent::parse(payload)
+                            .is_some_and(|event| event.command == protocol::CONTROL_ACTIVATE)
+                    );
+                    if activate && preconnect_deadline.is_some_and(|d| tokio::time::Instant::now() < d) {
+                        preconnect_deadline = None;
+                        sink.activate();
+                    } else {
+                        deferred = Some(packet);
+                    }
+                }
+            }
+        }
     };
     let audio_capture = match audio_result {
         Some(Ok(capture)) => Some(capture),
@@ -695,55 +779,6 @@ where
             .is_some()
             .then(oyna_protocol::CursorCapability::current),
     );
-    // Run `read_packet` in its own task so `tokio::select!` only polls a
-    // cancel-safe `mpsc::Receiver`: firing `cursor_tick` or a notice mid-frame
-    // can never cancel a partial `read_exact` and desynchronize OYN1 framing.
-    let (reader_tx, mut reader_rx) = tokio::sync::mpsc::channel(64);
-    let reader_task = tokio::spawn(async move {
-        loop {
-            let packet = tokio::select! {
-                () = reader_tx.closed() => break,
-                packet = read_packet(&mut read_half) => packet,
-            };
-            match packet {
-                Ok(packet) => {
-                    if reader_tx.send(Ok(packet)).await.is_err() {
-                        break;
-                    }
-                }
-                Err(error) => {
-                    let _ = reader_tx.send(Err(format!("read packet: {error}"))).await;
-                    break;
-                }
-            }
-        }
-    });
-
-    // A viewer promoting a standby sends ACTIVATE first. The native capture
-    // may already have encoded a picture inside open(). Release it immediately
-    // on activation, preserving the ACK / capabilities / TCP media order.
-    // Leave every other first packet for normal dispatch, in wire order.
-    let mut deferred = None;
-    let opened = loop {
-        tokio::select! {
-            biased;
-            result = &mut video_start => break Some(result),
-            () = sink.tcp_picture_ready.notified() => break None,
-            packet = reader_rx.recv(), if preconnect_deadline.is_some() && deferred.is_none() => {
-                let activate = matches!(&packet,
-                    Some(Ok((protocol::TYPE_CONTROL, payload)))
-                    if protocol::ControlEvent::parse(payload)
-                        .is_some_and(|event| event.command == protocol::CONTROL_ACTIVATE)
-                );
-                if activate && preconnect_deadline.is_some_and(|d| tokio::time::Instant::now() < d) {
-                    preconnect_deadline = None;
-                    sink.activate();
-                } else {
-                    deferred = Some(packet);
-                }
-            }
-        }
-    };
     if let Err(error) = opening_tx.send(capabilities.packet()).await {
         tracing::debug!(?error, "opening_tx.send failed");
     }

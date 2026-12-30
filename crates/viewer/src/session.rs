@@ -118,7 +118,7 @@ pub(crate) struct UdpSession {
 
 /// A negotiated session that has not started its tasks yet.
 pub(crate) struct OpenedSession {
-    /// The HELLO on this socket requested paused video.
+    /// HELLO requested paused video and ACTIVATE has not been written yet.
     pub(crate) standby: bool,
     pub(crate) info: StreamInfo,
     pub(crate) read_half: BoxedReadHalf,
@@ -1639,8 +1639,8 @@ pub(crate) fn attach(shared: &Arc<SessionShared>, opened: OpenedSession, resumed
         cursor_captured: AtomicBool::new(false),
         _wifi_guard: wifi_guard,
     });
-    // Queue activation before the capabilities request, clock probes and any
-    // shell callbacks. The host can then act on it while capture is opening.
+    // An explicitly paused session may resume after the shell activated it.
+    // A foreground standby handoff already wrote ACTIVATE before attach.
     if standby && !shared.preconnected.load(Ordering::SeqCst) {
         link.send_control(oyna_protocol::CONTROL_ACTIVATE, 0);
     }
