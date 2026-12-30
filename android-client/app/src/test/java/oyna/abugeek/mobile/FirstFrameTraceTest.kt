@@ -27,6 +27,16 @@ class FirstFrameTraceTest {
             trace.codecTimings(6_000_000, 7_000_000, 9_000_000))
     }
 
+    @Test fun stagingOverlapsLayoutButReadinessRequiresTheRealSurface() {
+        val trace = FirstFrameTrace(1_000_000, 2_000_000)
+        trace.negotiated(3_000_000)
+        trace.surfaceReady(7_000_000)
+        assertEquals("oyna_codec_ready dispatch_us=1000 acquire_us=0 ready_us=8000",
+            trace.codecTimings(4_000_000, 5_000_000, 9_000_000, staged = true))
+        assertNull(trace.codecTimings(4_000_000, 5_000_000, 6_000_000, staged = true))
+        assertNull(trace.codecTimings(4_000_000, 3_000_000, 9_000_000, staged = true))
+    }
+
     @Test fun activityDurationsUseTheFirstEventsOnTheTapClock() {
         val trace = FirstFrameTrace(1_000_000, 3_000_000)
         trace.contentReady(6_000_000)

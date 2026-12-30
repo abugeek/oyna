@@ -1,11 +1,13 @@
 package oyna.abugeek.mobile
 
+import android.graphics.SurfaceTexture
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import android.view.Surface
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -221,28 +223,46 @@ class VideoDecoder(
                     null
                 }
                 val createdNs = System.nanoTime()
-                // Component allocation does not need a window. Wait only
-                // before configure, and release an orphan in finally.
-                val surface = awaitSurface()
-                if (!isActive) return@launch
-                val surfaceNs = System.nanoTime()
                 var firstInput = startup?.pending == true
-                var configureNs = 0L
+                val timing = if (firstInput) SetupTiming() else null
+                var surfaceNs = 0L
+                var waitNs = 0L
                 var readyNs = 0L
-                fun configureHeaders(headers: Headers?): MediaCodec? {
+                var configureNs = 0L
+                var surface: Surface? = null
+                suspend fun display(): Surface {
+                    surface?.let { return it }
+                    val before = System.nanoTime()
+                    val view = awaitSurface()
+                    surfaceNs = System.nanoTime()
+                    waitNs = surfaceNs - before
+                    surface = view
+                    return view
+                }
+                suspend fun configureHeaders(headers: Headers?, stage: Boolean = false): MediaCodec? {
+                    val output = if (stage) null else display()
+                    if (!isActive) return null
                     val candidate = prepared
                     prepared = null
                     val before = System.nanoTime()
-                    val configured = configure(surface, width, height, fps, codec, headers, candidate, this)
+                    val priorWait = waitNs
+                    val configured = configure(output, width, height, fps, codec, headers, candidate,
+                        timing, this) { display() }
                     readyNs = System.nanoTime()
-                    configureNs += readyNs - before
+                    configureNs += readyNs - before - (waitNs - priorWait)
                     return configured
                 }
-                // A cold SurfaceView can configure while capture is starting.
-                // Leave CSD out of the format and submit it before any video.
+                // The first negotiated AVC component can start while Android
+                // lays out the SurfaceView. No input goes to the temporary
+                // surface. A rejected switch leaves the entire IDR available.
+                val stage = adopted && reportRenders && formatKey != null && codec == VideoCodec.H264 &&
+                    firstInput && startup?.surfaceUs() == 0L
+                var warmed = if (stage) configureHeaders(previous, stage = true) else null
+                display()
+                if (!isActive) return@launch
                 val early = reportRenders && formatKey != null && codec != VideoCodec.AV1 &&
                     startup?.waitingForVideo() == true
-                var warmed = if (previous != null || early) configureHeaders(previous) else null
+                if (warmed == null && (previous != null || early)) warmed = configureHeaders(previous)
                 var primed = false
                 var configureFailures = 0
                 var waitingForKeyframe = false
@@ -307,12 +327,18 @@ class VideoDecoder(
                         } else if (firstInput) {
                             firstInput = false
                             val feedNs = System.nanoTime()
+                            if (timing != null) {
+                                val otherNs = configureNs - timing.configureNs - timing.startNs
+                                Log.i(TAG, "oyna_mediacodec configure_us=${timing.configureNs / 1000} " +
+                                    "start_us=${timing.startNs / 1000} other_us=${otherNs / 1000} staged=${timing.staged}")
+                            }
                             startup?.activityTimings()?.let { Log.i(TAG, it) }
-                            startup?.codecTimings(requestedNs, surfaceNs, readyNs)?.let { Log.i(TAG, it) }
+                            val acquiredNs = if (stage) createdNs else surfaceNs
+                            startup?.codecTimings(requestedNs, acquiredNs, readyNs, stage)?.let { Log.i(TAG, it) }
                             Log.i(TAG, "oyna_codec_open surface_us=${startup?.surfaceUs() ?: 0} " +
                                 "configure_us=${configureNs / 1000} adopted=$adopted primed=$primed")
                             Log.i(TAG, "oyna_decoder create_us=${(createdNs - requestedNs) / 1000} " +
-                                "surface_wait_us=${(surfaceNs - createdNs) / 1000} " +
+                                "surface_wait_us=${waitNs / 1000} " +
                                 "arrival_to_feed_us=${(feedNs - frame.arrivedNs) / 1000}")
                         }
                     } catch (error: IllegalStateException) {
@@ -395,20 +421,28 @@ class VideoDecoder(
         }
     }
 
-    private fun configure(
-        surface: Surface,
+    private class SetupTiming(var configureNs: Long = 0, var startNs: Long = 0, var staged: Boolean = false)
+
+    private suspend fun configure(
+        surface: Surface?,
         width: Int,
         height: Int,
         fps: Int,
         videoCodec: VideoCodec,
         headers: Headers?,
         prepared: MediaCodec?,
+        timing: SetupTiming?,
         owner: CoroutineScope,
+        display: suspend () -> Surface,
     ): MediaCodec? {
+        var stagingTexture: SurfaceTexture? = null
+        var stagingSurface: Surface? = null
         var candidate = prepared
         var listener: HandlerThread? = null
         val mime = videoCodec.mime
         return try {
+            val output = surface ?: Surface(SurfaceTexture(false).also { stagingTexture = it })
+                .also { stagingSurface = it }
             val format = MediaFormat.createVideoFormat(mime, width, height)
             headers?.first?.let { format.setByteBuffer("csd-0", ByteBuffer.wrap(it)) }
             headers?.second?.let { format.setByteBuffer("csd-1", ByteBuffer.wrap(it)) }
@@ -425,20 +459,24 @@ class VideoDecoder(
             candidate = decoder
             applyVendorLowLatency(decoder.name, format)
             // Let the render looper start while the vendor configures its buffers.
-            if (reportRenders) {
+            val displayHandler = vsync?.renderHandler
+            if (reportRenders && displayHandler == null) {
                 listener = HandlerThread(
                     "oyna-render",
                     android.os.Process.THREAD_PRIORITY_DISPLAY,
                 ).also { it.start() }
             }
+            val configuring = System.nanoTime()
             try {
-                decoder.configure(format, surface, null, 0)
+                decoder.configure(format, output, null, 0)
             } catch (error: RuntimeException) {
                 Log.w(TAG, "max operating rate rejected by ${decoder.name}; retrying at ${fps}fps", error)
                 format.setInteger(MediaFormat.KEY_OPERATING_RATE, fps)
-                decoder.configure(format, surface, null, 0)
+                decoder.configure(format, output, null, 0)
+            } finally {
+                timing?.configureNs += System.nanoTime() - configuring
             }
-            if (listener != null) {
+            if (reportRenders) {
                 var firstRender = true
                 decoder.setOnFrameRenderedListener(
                     { source, ptsUs, nanoTime ->
@@ -456,10 +494,22 @@ class VideoDecoder(
                             }
                         }
                     },
-                    Handler(listener.looper),
+                    displayHandler ?: Handler(checkNotNull(listener).looper),
                 )
             }
-            decoder.start()
+            val starting = System.nanoTime()
+            try {
+                decoder.start()
+            } finally {
+                timing?.startNs += System.nanoTime() - starting
+            }
+            if (surface == null) {
+                if (!owner.isActive) return null
+                val view = display()
+                if (!owner.isActive) return null
+                decoder.setOutputSurface(view)
+                timing?.staged = true
+            }
             synchronized(this) {
                 // stop() can run while the vendor is inside configure/start.
                 if (!owner.isActive) return null
@@ -478,12 +528,17 @@ class VideoDecoder(
             }
             Log.i(TAG, "decoder configured ${videoCodec.label} ${width}x$height@$fps")
             decoder
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
-            Log.e(TAG, "decoder configure failed", error)
+            if (surface == null) Log.w(TAG, "early surface setup rejected, retrying on display", error)
+            else Log.e(TAG, "decoder configure failed", error)
             null
         } finally {
             listener?.quitSafely()
             candidate?.let { runCatching { it.release() } }
+            stagingSurface?.release()
+            stagingTexture?.release()
         }
     }
 

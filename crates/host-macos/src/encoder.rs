@@ -15,6 +15,9 @@ use crate::annexb::{self, ParameterSetCache, WireCodec};
 use crate::sys::{self, VtEncoder};
 use crate::timeline::MediaTimeline;
 
+mod recovery;
+pub(crate) use recovery::OpeningRecovery;
+
 /// How the encoder spends the negotiated bitrate.
 ///
 /// `Quality` is the default: constant visual quality with the negotiated
@@ -46,6 +49,8 @@ const CAPTURE_HOST_HISTORY: usize = 32;
 struct OpeningPicture {
     submitted: OnceLock<(u64, u64)>,
     delivered: AtomicBool,
+    recovery_pts: OnceLock<u64>,
+    closed: AtomicBool,
 }
 
 impl OpeningPicture {
@@ -168,6 +173,20 @@ impl sys::VtOutput for EncoderCallback {
         let Ok(mut buffer) = self.buffer.lock() else {
             return;
         };
+        // A software IDR is independent of the hardware reference chain.
+        // Always restart that chain with its own IDR and parameter sets.
+        let mut pts_us = encoded.pts_us;
+        if callback.is_some()
+            && let Some(&previous) = self.opening.recovery_pts.get()
+            && !self.opening.delivered.load(Ordering::Relaxed)
+        {
+            if !keyframe || !recovery::independent_idr(sets, &units, payload) {
+                return;
+            }
+            // The primary IDR can describe the very same capture. Keep its
+            // timestamp distinct from the IDR and its bounded refreshes.
+            pts_us = pts_us.max(previous.saturating_add(recovery::PRIMARY_OFFSET));
+        }
         buffer.clear();
         annexb::write_access_unit(&mut buffer, sets, &units, payload);
 
@@ -175,7 +194,7 @@ impl sys::VtOutput for EncoderCallback {
         let frame = EncodedFrame {
             data: &buffer,
             keyframe,
-            pts_us: self.stream_pts(encoded.pts_us),
+            pts_us: self.stream_pts(pts_us),
             capture_host_us,
             send_host_us: sys::monotonic_now_us(),
         };
@@ -295,16 +314,18 @@ impl PreparedEncoder {
         let callback = Arc::new(EncoderCallback::new(sink, self.codec, timeline));
         self.output.target.set(callback.clone()).ok()?;
         Some(Encoder {
-            encoder: Mutex::new(self.encoder),
+            session: Mutex::new(self.encoder),
             callback,
+            recovery: None,
         })
     }
 }
 
 /// One encoder session plus its callback.
 pub(crate) struct Encoder {
-    encoder: Mutex<VtEncoder>,
+    session: Mutex<VtEncoder>,
     callback: Arc<EncoderCallback>,
+    pub(crate) recovery: Option<OpeningRecovery>,
 }
 
 impl Encoder {
@@ -337,21 +358,22 @@ impl Encoder {
             callback.clone(),
         )?;
         Ok(Self {
-            encoder: Mutex::new(encoder),
+            session: Mutex::new(encoder),
             callback,
+            recovery: None,
         })
     }
 
     /// Encodes one captured buffer.
     pub(crate) fn encode(
         &self,
-        buffer: &objc2_core_video::CVImageBuffer,
+        buffer: &sys::CapturedBuffer,
         pts_us: u64,
         capture_host_us: u64,
         force_keyframe: bool,
     ) {
         self.callback.note_capture_host(pts_us, capture_host_us);
-        let Ok(encoder) = self.encoder.lock() else {
+        let Ok(encoder) = self.session.lock() else {
             return;
         };
         if let Err(status) = encoder.encode(
@@ -367,6 +389,9 @@ impl Encoder {
         self.callback.opening.submitted.get_or_init(|| {
             let submit_us = sys::monotonic_now_us().saturating_sub(capture_host_us);
             tracing::info!(submit_us, "oyna_vt_startup");
+            if let Some(recovery) = &self.recovery {
+                recovery.arm(&self.callback, buffer, pts_us, capture_host_us);
+            }
             (pts_us, capture_host_us)
         });
     }
@@ -381,15 +406,20 @@ impl Encoder {
 
     /// Latches a new bitrate; the caller requests a keyframe separately.
     pub(crate) fn set_bitrate_bps(&self, bitrate_bps: u32) {
-        if let Ok(encoder) = self.encoder.lock() {
+        if let Ok(encoder) = self.session.lock() {
             encoder.set_bitrate(bitrate_bps / 1000);
         }
     }
 
     /// Flushes buffered frames and releases the session.
     pub(crate) fn finish(&self) {
-        if let Ok(mut encoder) = self.encoder.lock() {
+        self.callback.opening.closed.store(true, Ordering::Release);
+        if let Ok(mut encoder) = self.session.lock() {
             encoder.finish();
+        }
+        // Serialize with a recovery that had already entered the sink.
+        if self.recovery.is_some() {
+            drop(self.callback.buffer.lock());
         }
     }
 }

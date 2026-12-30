@@ -34,10 +34,12 @@ STAGES = {
     "prepare": ("oyna_vt_prepare", ("prepare",), r" standby=(true|false)"),
     "submit": ("oyna_vt_startup", ("submit",), ""),
     "callback": ("oyna_vt_output", ("callback", "assembly"), ""),
+    "recovery": ("oyna_vt_recovery", ("elapsed",), ""),
     "activity": ("oyna_activity", ("launch", "content", "resume", "layout"), ""),
     "codec-open": ("oyna_codec_open", ("surface", "configure"),
                    r" adopted=(true|false) primed=(true|false)"),
     "codec-ready": ("oyna_codec_ready", ("dispatch", "acquire", "ready"), ""),
+    "mediacodec": ("oyna_mediacodec", ("configure", "start", "other"), r" staged=(true|false)"),
     "decoder": ("oyna_decoder", ("create", "surface_wait", "arrival_to_feed"), ""),
     "dial": ("oyna_dial", ("dispatch", "tcp", "tls", "proof", "adopt"),
              r"(?: redial=(?:true|false))? path=(device|pinned|upgrade)"),
@@ -72,7 +74,8 @@ def collect_stage(lines, stage):
                 continue
             groups[f"early={early} standby={standby}"].append(values)
             continue
-        group = {"capture": "fallback", "keyframe": "paused", "prepare": "standby", "dial": "path"}.get(stage)
+        group = {"capture": "fallback", "keyframe": "paused", "prepare": "standby",
+                 "dial": "path", "mediacodec": "staged"}.get(stage)
         android = stage in ("decoder", "activity", "codec-ready")
         key = f"{group}={match.groups()[-1]}" if group else ("android" if android else "macos")
         groups[key].append(values)
@@ -212,6 +215,12 @@ def main():
         output = "oyna_vt_output callback_us=43000 assembly_us=21"
         assert collect_stage([output, output + " extra", output.replace("21", "-1"),
                               output.split(" assembly")[0], submit], "callback") == ({"macos": [[43000, 21]]}, 3)
+        recovery = "oyna_vt_recovery elapsed_us=88000"
+        assert collect_stage([recovery, recovery + " extra", output], "recovery") == ({"macos": [[88000]]}, 1)
+        codec = "oyna_mediacodec configure_us=12000 start_us=26000 other_us=1300 staged=true"
+        assert collect_stage([codec, codec.replace("true", "false"), codec.replace("true", "0"),
+                              codec.replace("12000", "-1"), codec + " extra"], "mediacodec") == (
+            {"staged=true": [[12000, 26000, 1300]], "staged=false": [[12000, 26000, 1300]]}, 3)
         opening = "oyna_codec_open surface_us=80000 configure_us=30000 adopted=true primed=false"
         assert collect_stage([opening, opening.replace("false", "true"), opening + " extra",
                               opening.replace("80000", "-1"), opening.replace("true", "yes")], "codec-open") == (

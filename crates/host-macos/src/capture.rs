@@ -22,7 +22,9 @@ use standby::Standby;
 
 use crate::annexb::WireCodec;
 use crate::displays;
-use crate::encoder::{DEFAULT_QUALITY_FACTOR, Encoder, QUALITY_MAX_FPS, constant_quality_for};
+use crate::encoder::{
+    DEFAULT_QUALITY_FACTOR, Encoder, OpeningRecovery, QUALITY_MAX_FPS, constant_quality_for,
+};
 use crate::sys;
 use crate::timeline::MediaTimeline;
 
@@ -409,7 +411,23 @@ impl DisplaySource for MacDisplaySource {
             Some(encoder) => Ok(encoder),
             None => start_encoder(&session, sink, &self.timeline),
         }
-        .map(Arc::new);
+        .map(|mut encoder| {
+            if session.codec == WireCodec::H264
+                && session.constant_quality()
+                && session.width <= 1920
+                && session.height <= 1080
+            {
+                encoder.recovery = Some(OpeningRecovery {
+                    width: session.width,
+                    height: session.height,
+                    bitrate_kbps: session.bitrate_bps / 1_000,
+                    fps: session.fps,
+                    stop: Arc::clone(&stop),
+                    pause: shared.pause.clone(),
+                });
+            }
+            Arc::new(encoder)
+        });
         if let Ok(encoder) = &encoder {
             tracing::info!(
                 prepare_us = started.elapsed().as_micros() as u64,

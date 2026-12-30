@@ -1748,6 +1748,49 @@ pub(crate) struct VtEncoder {
 }
 
 impl VtEncoder {
+    /// Independent software path for an overdue H.264 opening. Never
+    /// fall back to the busy hardware encoder or the platform default.
+    pub(crate) fn software_avc(
+        width: u32,
+        height: u32,
+        bitrate_kbps: u32,
+        fps: u32,
+        output: Arc<dyn VtOutput>,
+    ) -> Option<Self> {
+        let codec = WireCodec::H264;
+        let keys = vt_keys();
+        let disabled: &CFType = CFBoolean::new(false);
+        let id = CFString::from_static_str("com.apple.videotoolbox.videoencoder.h264");
+        let settings = CFDictionary::from_slices(
+            &[keys.spec_hardware_accelerated, keys.spec_encoder_id],
+            &[disabled, &id],
+        );
+        let output = Arc::new(VtOutputHolder(output));
+        let refcon = Arc::as_ptr(&output).cast_mut().cast::<c_void>();
+        let session = create_session(codec, width, height, Some(&settings), refcon)?;
+        let encoder = Self {
+            session: Some(VtSession(session)),
+            _output: output,
+            codec,
+            rate_control: RateControl::Vbr,
+            quality_factor: 0.0,
+        };
+        let session = encoder.session.as_ref()?.session();
+        configure_session(
+            session,
+            codec,
+            fps,
+            bitrate_kbps,
+            RateControl::Vbr,
+            0.0,
+            false,
+        );
+        // Permit compact inter-frame refreshes of the same picture.
+        set_bool(session, keys.allow_temporal_compression, true);
+        prepare(session).ok()?;
+        Some(encoder)
+    }
+
     /// Creates a session, retrying the same three encoder specifications as the
     /// Swift host and re-applying the settings to whichever survived.
     ///
@@ -1892,16 +1935,24 @@ impl VtEncoder {
         }
     }
 
+    /// Wait for output on a private software session before scheduling its refresh.
+    pub(crate) fn complete_pending(&self) {
+        if let Some(session) = &self.session {
+            // SAFETY: the session is live. An invalid timestamp selects all pending frames.
+            unsafe {
+                session.session().complete_frames(invalid_time());
+            }
+        }
+    }
+
     /// Flushes buffered frames, then invalidates the session.
     pub(crate) fn finish(&mut self) {
-        let Some(session) = self.session.take() else {
-            return;
-        };
-        // SAFETY: We own the only session reference; `complete_frames` may be
-        // called with an invalid timestamp to mean "everything pending".
-        unsafe {
-            session.session().complete_frames(invalid_time());
-            session.session().invalidate();
+        self.complete_pending();
+        if let Some(session) = self.session.take() {
+            // SAFETY: we own the session and have drained its pending frames.
+            unsafe {
+                session.session().invalidate();
+            }
         }
     }
 }

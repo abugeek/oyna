@@ -68,6 +68,42 @@ class FirstPictureTest {
 
     @Test
     fun singleIdrReachesSurfaceWithoutFollowupFrames() {
+        checkPicture(VideoCodec.H264, blackIdr(), 0)
+    }
+
+    @Test
+    fun stagedOpeningBindsTheRealSurfaceBeforeASingleIdr() = runBlocking {
+        assumeTrue(DecoderCapabilities.hardwareSupports(VideoCodec.H264, 1280, 720))
+        val source = "staged-idr"
+        val opening = checkNotNull(VideoDecoder.prepareOpening(this, source, StreamQuality(width = 1280, height = 720)))
+        val texture = SurfaceTexture(false)
+        val surface = Surface(texture)
+        val arrived = CountDownLatch(1)
+        texture.setOnFrameAvailableListener { arrived.countDown() }
+        val frames = Channel<StreamClient.Frame>(1)
+        val trace = FirstFrameTrace(0, System.nanoTime())
+        val decoder = VideoDecoder(PlaybackClock(), startup = trace, source = source).apply { reportRenders = true }
+        try {
+            val window = CompletableDeferred<Surface>()
+            decoder.start({ window.await() }, MutableStateFlow(StreamClient.VideoSize(1280, 720, 30, VideoCodec.H264, "test")),
+                frames, opening)
+            val frame = StreamClient.Frame(blackIdr(), 1_000L, true)
+            trace.received(frame.arrivedNs)
+            assertTrue(frames.trySend(frame).isSuccess)
+            assertTrue(!arrived.await(200, TimeUnit.MILLISECONDS))
+            trace.surfaceReady(System.nanoTime())
+            window.complete(surface)
+            assertTrue(arrived.await(4, TimeUnit.SECONDS))
+        } finally {
+            decoder.stop()
+            opening.cancel()
+            frames.close()
+            surface.release()
+            texture.release()
+        }
+    }
+
+    private fun blackIdr(): ByteArray {
         // One black 720p IDR, x264 bframes=0:ref=1:threads=1, SEI removed.
         val idr = Base64.decode(
             "AAAAAWdkAB+stAKALdgIgAAAAwCAAAAZB4wZUAAAAAFo7w8siwAAAWWIhAr//vZzfAprbbCVLgV292aj5dCS5fsQ" +
@@ -76,7 +112,7 @@ class FirstPictureTest {
                 "AAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADANmB",
             Base64.DEFAULT,
         )
-        checkPicture(VideoCodec.H264, idr, 0)
+        return idr
     }
 
     @Test

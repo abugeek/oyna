@@ -1,5 +1,6 @@
 package oyna.abugeek.mobile
 
+import android.os.Handler
 import android.os.HandlerThread
 import android.view.Choreographer
 
@@ -31,6 +32,11 @@ class VsyncAligner(refreshRateHz: Float) {
     @Volatile
     private var running = true
 
+    // The short MediaCodec render reports can use this session's display
+    // looper. Readers must never wait for the looper to start.
+    @Volatile internal var renderHandler: Handler? = null
+        private set
+
     /** Vsync assigned to the previous frame; only touched by the decoder output thread. */
     private var lastSlotNs = 0L
 
@@ -53,6 +59,7 @@ class VsyncAligner(refreshRateHz: Float) {
     // Accessing thread.looper in the constructor blocks the first layout.
     private val thread = object : HandlerThread("oyna-vsync", android.os.Process.THREAD_PRIORITY_DISPLAY) {
         override fun onLooperPrepared() {
+            renderHandler = Handler(looper)
             if (running) Choreographer.getInstance().postFrameCallback(callback)
         }
     }.also { it.start() }

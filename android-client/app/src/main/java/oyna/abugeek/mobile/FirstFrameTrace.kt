@@ -37,12 +37,17 @@ class FirstFrameTrace(tapNs: Long, createdNs: Long, linkTapNs: Long = 0L) {
     @Synchronized fun surfaceUs(): Long = if (surface == 0L) 0 else (surface - action.second) / 1000L
 
     /** Separate dispatch after the ACK from time waiting on the two prerequisites. */
-    @Synchronized fun codecTimings(requested: Long, acquired: Long, ready: Long): String? {
+    @Synchronized fun codecTimings(
+        requested: Long, acquired: Long, ready: Long, staged: Boolean = false,
+    ): String? {
+        // A staged decoder already owns the component at surface creation.
+        // Binding the view after start() is setup time, not an allocation wait.
+        val available = if (staged) maxOf(acquired, surface) else acquired
         if (stream == 0L || surface == 0L || requested < stream ||
-            acquired < maxOf(surface, requested) || ready < acquired
+            acquired < requested || available < surface || ready < available
         ) return null
         return "oyna_codec_ready dispatch_us=${(requested - stream) / 1000} " +
-            "acquire_us=${(acquired - maxOf(surface, stream)) / 1000} ready_us=${(ready - action.second) / 1000}"
+            "acquire_us=${(available - maxOf(surface, stream)) / 1000} ready_us=${(ready - action.second) / 1000}"
     }
 
     @Synchronized fun opening(now: Long) { if (open == 0L) open = now }
