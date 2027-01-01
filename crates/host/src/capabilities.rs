@@ -66,6 +66,8 @@ pub struct Capabilities {
     /// The `viewOnly` flag: this viewer may watch but not control, so it can
     /// say so instead of offering controls the host ignores.
     pub view_only: bool,
+    /// This viewer may use the clipboard.
+    pub clipboard: bool,
     /// The `clipboardSync` object: this paired device may turn on automatic
     /// clipboard sync.
     pub clipboard_sync: bool,
@@ -103,6 +105,7 @@ impl Capabilities {
             adv_key: false,
             cursor: None,
             view_only: false,
+            clipboard: true,
             clipboard_sync: false,
             clipboard_pictures: false,
             send_files: false,
@@ -202,6 +205,15 @@ impl Capabilities {
         self
     }
 
+    /// Offer text and pictures under the same session permissions.
+    #[must_use]
+    pub(crate) fn with_clipboard(mut self, access: crate::ViewerAccess, pictures: bool) -> Self {
+        self.clipboard = access.may_eventually_allow(crate::HostAction::ClipboardRead)
+            || access.may_eventually_allow(crate::HostAction::ClipboardWrite);
+        let offered = self.clipboard && pictures;
+        self.with_clipboard_pictures(offered)
+    }
+
     /// Says pictures travel on the clipboard, not only text.
     #[must_use]
     pub const fn with_clipboard_pictures(mut self, offered: bool) -> Self {
@@ -254,6 +266,7 @@ impl Capabilities {
                 adv_key: self.adv_key,
                 cursor: self.cursor,
                 view_only: self.view_only,
+                clipboard_denied: !self.clipboard,
                 clipboard_sync: self.clipboard_sync,
                 clipboard_pictures: self.clipboard_pictures,
                 send_files: self.send_files,

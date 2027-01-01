@@ -24,6 +24,7 @@
     <string name="clipboard_sent">Boshqa qurilmaga yuborildi</string>
     <string name="clipboard_only_text">Boshqa qurilma buferdan faqat matn oladi</string>
     <string name="clipboard_picture_failed">Bu rasmni yuborib bo‘lmadi</string>
+    <string name="clipboard_no_reply">Boshqa qurilma bufer so‘roviga javob bermadi.</string>
     <string name="clipboard_requested">Boshqa qurilmadan bufer so‘ralmoqda…</string>
     <string name="clipboard_received">Boshqa qurilmadan nusxalandi</string>
     <string name="display_title">Ekranni tanlash</string>

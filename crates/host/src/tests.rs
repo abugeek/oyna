@@ -111,6 +111,8 @@ struct FakeState {
     scrolls: Mutex<Vec<(i16, i16)>>,
     keys: Mutex<Vec<(bool, u32)>>,
     clipboard: Mutex<String>,
+    pictures: bool,
+    picture: Mutex<Vec<u8>>,
     sink: SinkSlot,
 }
 
@@ -281,6 +283,15 @@ impl GamepadSink for RecordingPadSink {
 struct FakeClipboard(Arc<FakeState>);
 
 impl Clipboard for FakeClipboard {
+    fn carries_pictures(&self) -> bool {
+        self.0.pictures
+    }
+
+    fn write_picture(&self, picture: &[u8]) -> bool {
+        *self.0.picture.lock().unwrap() = picture.to_vec();
+        true
+    }
+
     fn read_text(&self) -> Option<String> {
         self.0.clipboard.lock().ok().map(|text| text.clone())
     }
@@ -1018,6 +1029,27 @@ fn capabilities_advertise_the_host_frame_rate_ceiling() {
             json.get("maxFps").is_none(),
             "{absent:?} must not be advertised"
         );
+    }
+}
+
+#[test]
+fn clipboard_capabilities_follow_viewer_access() {
+    let now = Instant::now();
+    let trusted = ViewerAccess::new(false, now);
+    let mut visitor = trusted;
+    visitor.mark_one_off();
+    let mut denied = trusted;
+    denied.deny_clipboard();
+    for (access, allowed) in [
+        (visitor, false),
+        (ViewerAccess::new(true, now), false),
+        (denied, false),
+        (trusted, true),
+    ] {
+        let caps = Capabilities::new(1920, 1080, true, true, "PC").with_clipboard(access, true);
+        let json: serde_json::Value = serde_json::from_slice(&caps.payload()).expect("JSON");
+        assert_eq!(json["clipboard"], allowed);
+        assert_eq!(json.get("clipboardPictures").is_some(), allowed);
     }
 }
 
@@ -1997,6 +2029,68 @@ async fn a_trusted_viewer_with_files_is_not_prompted() {
 
     drop(client);
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[test]
+fn one_off_control_never_grants_clipboard() {
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01";
+    for visitor in [true, false] {
+        let state = Arc::new(FakeState {
+            pictures: true,
+            clipboard: Mutex::new("host".into()),
+            ..FakeState::default()
+        });
+        // Drop the runtime before checking the clipboard so any blocking picture write has finished.
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let start = Instant::now()
+                    .checked_sub(ONE_OFF_CONTROL_DELAY + Duration::from_secs(1))
+                    .unwrap();
+                let mut access = ViewerAccess::new(false, start);
+                if visitor {
+                    access.mark_one_off();
+                    access.delay_control_at(start, ONE_OFF_CONTROL_DELAY);
+                }
+                let (mut client, server) = spawn_file_session(&state, &Arc::default(), access);
+                client.write_all(&hello_packet()).await.unwrap();
+                assert_eq!(next_packet(&mut client).await.0, TYPE_ACK);
+                let (kind, payload) = next_packet(&mut client).await;
+                assert_eq!(kind, TYPE_CAPABILITIES);
+                let caps: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+
+                for packet in [
+                    control(oyna_protocol::CONTROL_CLIPBOARD_READ, 0),
+                    oyna_protocol::clipboard_packet("visitor"),
+                    oyna_protocol::clipboard_picture_packet(png, 0).unwrap(),
+                    oyna_protocol::key_packet(true, 0x61),
+                    ping_packet(1),
+                ] {
+                    client.write_all(&packet).await.unwrap();
+                }
+                if !visitor {
+                    let (kind, text) = next_packet(&mut client).await;
+                    assert_eq!(kind, oyna_protocol::TYPE_CLIPBOARD);
+                    assert_eq!(text, b"host");
+                }
+                assert_eq!(next_packet(&mut client).await.0, TYPE_PONG);
+                assert_eq!(*state.keys.lock().unwrap(), [(true, 0x61)]);
+                assert_eq!(caps.get("clipboardPictures").is_some(), !visitor);
+                assert!(caps.get("clipboardSync").is_none());
+                drop(client);
+                let _ = server.await.unwrap();
+            });
+        assert_eq!(
+            *state.clipboard.lock().unwrap(),
+            if visitor { "host" } else { "visitor" }
+        );
+        assert_eq!(
+            state.picture.lock().unwrap().as_slice(),
+            if visitor { &[][..] } else { png.as_slice() }
+        );
+    }
 }
 
 #[tokio::test]

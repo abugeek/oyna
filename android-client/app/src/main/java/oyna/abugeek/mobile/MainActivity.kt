@@ -82,6 +82,8 @@ import uniffi.oyna_viewer_ffi.OrientationFfi
 import uniffi.oyna_viewer_ffi.SessionModeFfi
 import uniffi.oyna_viewer_ffi.TouchLayoutHandle
 
+internal val StreamClient.HostFeatures.canUseClipboard: Boolean get() = clipboard && !viewOnly
+
 /**
  * Full-screen Android presenter with Compose controls, a native surface, a MediaCodec
  * decoder, and an IME bridge for remote text input.
@@ -199,7 +201,12 @@ class MainActivity : ComponentActivity() {
     private var keyboardInput: RemoteEditText? = null
     private val keyRow = RemoteKeys { down, keysym -> client?.sendKey(down, keysym) }
     private var audioPlayer: AudioPlayer? = null
-    private var clipboardFetchPending = false
+    private var clipboardDialog: OynaDialog? = null
+    private var clipboardFetch: Job? = null
+        set(value) {
+            field?.cancel()
+            field = value
+        }
 
     /**
      * Automatic clipboard sync with the person's own computer. [lastSyncedText]
@@ -861,7 +868,7 @@ class MainActivity : ComponentActivity() {
         add(if (ink == null) R.string.quick_draw else R.string.quick_done) { toggleDrawing() }
         add(R.string.quick_still) { markPicture(surfaceView) }
         add(R.string.picture_text) { readPicture(surfaceView, ::rememberSynced) }
-        if (features?.clipboard == true && !watchOnly) add(R.string.clipboard_title) { showClipboard() }
+        if (features?.canUseClipboard == true) add(R.string.clipboard_title) { showClipboard() }
         if (features != null && features.displays.size > 1 && !watchOnly) {
             add(R.string.more_display, features.displays.size.toString()) { showDisplays() }
         }
@@ -1208,7 +1215,7 @@ class MainActivity : ComponentActivity() {
         }
         startModeClock()
         audioPlayer = player
-        clipboardFetchPending = false
+        clipboardFetch = null
         sessionJob = lifecycleScope.launch {
             if (developer) launch {
                 stream.status.collect { status -> statusText = getString(R.string.status_generic, status) }
@@ -1279,6 +1286,11 @@ class MainActivity : ComponentActivity() {
                     // SET_MODE is sent: a command nothing would answer is worse
                     // than no command.
                     gameAvailable = features.game
+                    if (moreItems != null) showMoreMenu()
+                    if (!features.canUseClipboard) {
+                        clipboardDialog?.dismiss()
+                        clipboardFetch = null
+                    }
                     if (features.game &&
                         intent.getBooleanExtra("gameMode", false) &&
                         mode != SessionModeFfi.GAME
@@ -1665,6 +1677,8 @@ class MainActivity : ComponentActivity() {
         lastGamepadScrollAt = 0L
         sessionJob?.cancel()
         sessionJob = null
+        clipboardDialog?.dismiss()
+        clipboardFetch = null
         if (::touchPad.isInitialized) {
             touchPad.releaseAll()
             touchPad.showControls(false)
@@ -3279,13 +3293,14 @@ class MainActivity : ComponentActivity() {
 
     private fun showClipboard() {
         val stream = client ?: return
-        if (!stream.features.value.clipboard) {
-            return
-        }
-        OynaDialog(this)
+        fun available() = client === stream && stream.features.value.canUseClipboard
+        if (!available()) return
+        clipboardDialog = OynaDialog(this)
+            .setOnDismissListener { clipboardDialog = null }
             .setTitle(R.string.clipboard_title)
             .setMessage(R.string.clipboard_help)
             .setPositiveButton(R.string.clipboard_send) { _, _ ->
+                if (!available()) return@setPositiveButton
                 val clip = getSystemService(ClipboardManager::class.java)?.primaryClip
                 val picture = ClipboardPictures.find(clip)
                 val text = textOf(clip)
@@ -3299,17 +3314,24 @@ class MainActivity : ComponentActivity() {
                 } else if (text.isNullOrEmpty()) {
                     Toast.makeText(this, R.string.clipboard_empty, Toast.LENGTH_SHORT).show()
                 } else {
+                    if (!available()) return@setPositiveButton
                     stream.sendClipboard(text)
                     Toast.makeText(this, R.string.clipboard_sent, Toast.LENGTH_SHORT).show()
                 }
             }
             .setNeutralButton(R.string.clipboard_fetch) { _, _ ->
-                clipboardFetchPending = true
+                if (!available()) return@setNeutralButton
+                clipboardFetch = lifecycleScope.launch {
+                    // A picture may be 4 MB, so leave time for a slow link.
+                    delay(30_000)
+                    clipboardFetch = null
+                    Toast.makeText(this@MainActivity, R.string.clipboard_no_reply, Toast.LENGTH_SHORT).show()
+                }
                 stream.requestClipboard()
                 Toast.makeText(this, R.string.clipboard_requested, Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton(R.string.close, null)
-            .show()
+            .also { it.show() }
     }
 
     /** Names who asks for which device; only Allow lets the request through. */
@@ -3333,10 +3355,10 @@ class MainActivity : ComponentActivity() {
     private fun onHostClipboard(text: String) {
         // Only text the person asked for with Fetch replaces their clipboard;
         // anything else (a replayed value, an unasked push) is left alone.
-        if (!clipboardFetchPending) return
+        if (clipboardFetch == null) return
         val manager = getSystemService(ClipboardManager::class.java)
         manager?.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
-        clipboardFetchPending = false
+        clipboardFetch = null
         Log.i("Oyna", "clipboard copied to device chars=${text.length}")
         Toast.makeText(this, R.string.clipboard_received, Toast.LENGTH_SHORT).show()
     }
@@ -3392,8 +3414,8 @@ class MainActivity : ComponentActivity() {
             val manager = getSystemService(ClipboardManager::class.java) ?: return
             if (sentNewerPhoneCopy(stream, manager, null)) return
         } else {
-            if (!clipboardFetchPending) return
-            clipboardFetchPending = false
+            if (clipboardFetch == null) return
+            clipboardFetch = null
         }
         lifecycleScope.launch {
             val copied = withContext(Dispatchers.IO) { ClipboardPictures.put(this@MainActivity, picture.file) }
@@ -3410,6 +3432,7 @@ class MainActivity : ComponentActivity() {
     private fun sendPicture(stream: StreamClient, picture: Uri, done: (Boolean) -> Unit = {}) {
         lifecycleScope.launch {
             val file = withContext(Dispatchers.IO) { ClipboardPictures.fileToSend(this@MainActivity, picture) }
+            if (client !== stream || !stream.features.value.canUseClipboard || !stream.clipboardPicturesOffered) return@launch
             if (file != null) stream.sendClipboardPicture(file)
             done(file != null)
         }

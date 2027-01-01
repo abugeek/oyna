@@ -761,11 +761,7 @@ where
     )
     .with_files(files.as_ref().map(SessionFiles::capability))
     .with_clipboard_sync(extras.clipboard_sync_offered())
-    .with_clipboard_pictures(
-        backends.clipboard.carries_pictures()
-            && (access.may_eventually_allow(HostAction::ClipboardRead)
-                || access.may_eventually_allow(HostAction::ClipboardWrite)),
-    )
+    .with_clipboard(access, backends.clipboard.carries_pictures())
     .with_send_files(extras.send_files_offered())
     .with_multi_display(multi_offered)
     .with_wake(wake)

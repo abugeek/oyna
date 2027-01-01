@@ -27,6 +27,17 @@ jobs:
       - name: Run Workspace Tests
         run: cargo test --workspace
 
+  cargo-deny:
+    name: Rust Dependency Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked --version 0.22.3
+      - name: Check Advisories, Bans, Licenses and Sources
+        run: cargo deny check
+
   winui-tests:
     name: Windows UI Unit & Contract Tests
     runs-on: windows-latest

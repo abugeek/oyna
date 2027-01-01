@@ -360,6 +360,8 @@ pub struct CapabilityExtras<'a> {
     /// This viewer may watch but not control. Informational: the host refuses
     /// the input either way, this only lets the viewer say so.
     pub view_only: bool,
+    /// Keep legacy builders enabled unless the session denies clipboard access.
+    pub clipboard_denied: bool,
     /// Automatic clipboard sync (`CONTROL_CLIPBOARD_SYNC`); only for a paired
     /// device that may read and write this host's clipboard.
     pub clipboard_sync: bool,
@@ -415,7 +417,7 @@ pub fn capabilities_packet_with_extras(
         "version": 1,
         "audio": audio,
         "audioCodecs": codecs,
-        "clipboard": true,
+        "clipboard": !extras.clipboard_denied,
         "displays": [{
             "id": 0,
             "name": display_name,
@@ -557,6 +559,7 @@ pub fn capabilities_packet_with_options(
             touch: false,
             pause: false,
             view_only: false,
+            clipboard_denied: false,
             clipboard_sync: false,
             clipboard_pictures: false,
             send_files: false,

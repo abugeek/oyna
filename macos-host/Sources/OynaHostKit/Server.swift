@@ -596,6 +596,8 @@ final class ClientSession {
     private var viewOnly: Bool
     /// One-off sessions get control only after this instant.
     private var controlAfter: Date?
+    // Only visitors have a control deadline. Passing it unlocks input only.
+    private var canUseClipboard: Bool { !viewOnly && controlAfter == nil }
     private var canControl: Bool {
         !viewOnly && (controlAfter.map { Date() >= $0 } ?? true)
     }
@@ -1245,7 +1247,7 @@ final class ClientSession {
                     }
                 }
             case .clipboard:
-                guard canControl, payload.count <= 65_536, let text = String(data: payload, encoding: .utf8) else { continue }
+                guard canUseClipboard, payload.count <= 65_536, let text = String(data: payload, encoding: .utf8) else { continue }
                 if options.mockStream == nil { HostClipboard.write(text) }
                 else { log("MOCK clipboard received bytes=\(payload.count)") }
             case .trust:
@@ -1319,7 +1321,7 @@ final class ClientSession {
                 log("client audio: \(encoding.map { $0.capabilityName } ?? "off")\(route)")
             }
         case .clipboardRead:
-            guard canControl else { return }
+            guard canUseClipboard else { return }
             let text = options.mockStream == nil ? HostClipboard.read() : "Oyna mock clipboard"
             sendPacket(type: .clipboard, flags: 0, payload: OYN1Packet.clipboard(text).payload)
         case .selectDisplay:
@@ -1382,7 +1384,7 @@ final class ClientSession {
 
     private func sendCapabilities() {
         do {
-            let features = HostFeatures(audio: true, clipboard: true, displays: try availableDisplayList(),
+            let features = HostFeatures(audio: true, clipboard: canUseClipboard, displays: try availableDisplayList(),
                                         frameRateControl: options.mockStream == nil, heartbeat: true,
                                         audioCodecs: opusOffered ? ["pcm", "opus"] : ["pcm"])
             sendPacket(type: .capabilities, flags: 0, payload: try JSONEncoder().encode(features))
