@@ -122,6 +122,49 @@ impl Dev {
     }
 }
 
+#[test]
+fn drop_and_snapshot_policy() {
+    use Access::{Ask, Auto, Never};
+    use DeviceKind::{Personal, Saved};
+
+    let peer = Dev::new("Sender");
+    let key = peer.key();
+    for (kind, enabled, lan, relay, snapshots) in [
+        (None, false, Ask, Never, false),
+        (Some(Saved), true, Ask, Never, false),
+        (Some(Saved), false, Never, Never, false),
+        (Some(Personal), true, Auto, Auto, true),
+        (Some(Personal), false, Auto, Auto, false),
+    ] {
+        let dev = Dev::new("Receiver");
+        if let Some(kind) = kind {
+            dev.trusts(&peer, kind);
+            let mut switches = FeatureSwitches::default_for(kind);
+            switches.set(FeatureSwitches::DROP, enabled);
+            dev.trust().set_feature_switches(&key, switches).unwrap();
+        } else {
+            assert!(dev.device.standing(&key, false).is_err());
+        }
+        let standing = dev.device.standing(&key, kind.is_none()).unwrap();
+        assert_eq!(standing.access(Feature::Drop, Reach::Lan), lan);
+        assert_eq!(standing.access(Feature::Drop, Reach::Relay), relay);
+
+        let service = DropService::new(
+            dev.device.clone(),
+            Arc::new(App {
+                disk: Arc::default(),
+                events: mpsc::channel(1).0,
+            }),
+        );
+        service.set_receiving(Receiving::Known);
+        assert_eq!(
+            service.publish_shared(key, 6, "", vec![]).is_ok(),
+            snapshots,
+            "{kind:?}, Drop enabled: {enabled}"
+        );
+    }
+}
+
 /// A receiving device and everything it was told and saved.
 struct Receiver {
     dev: Dev,

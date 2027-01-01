@@ -4,7 +4,7 @@ use crate::{
     send::connect, wire::write,
 };
 use bytes::Bytes;
-use oyna_core::Permissions;
+use oyna_core::{Access, Feature, Permissions, Reach};
 use oyna_protocol::{
     HEADER_SIZE, PacketHeader, PacketType, TYPE_SHARED_ITEM, encode_into, files::names, packet,
 };
@@ -136,7 +136,19 @@ fn allowed(device: &DropDevice, key: &Key, mode: u8) -> bool {
     !store.is_revoked(key)
         && !store.is_once(key)
         && store.device(key).is_some_and(|d| {
-            d.is_mine()
+            let standing = crate::Standing {
+                kind: Some(d.kind),
+                switches: d.feature_switches,
+            };
+            // Publishing can precede a connection. Require automatic access
+            // on both possible TCP paths instead of assuming a local peer.
+            let automatic = |feature| {
+                [Reach::Lan, Reach::Relay]
+                    .into_iter()
+                    .all(|reach| standing.access(feature, reach) == Access::Auto)
+            };
+            // Snapshots also require the Drop switch on My Devices.
+            automatic(Feature::Drop)
                 && d.feature_switches.contains(FeatureSwitches::DROP)
                 && match mode {
                     1 => {
@@ -145,7 +157,7 @@ fn allowed(device: &DropDevice, key: &Key, mode: u8) -> bool {
                     }
                     2 => d.permissions.contains(Permissions::VIEW),
                     3 | 4 => {
-                        d.feature_switches.contains(FeatureSwitches::NOTIFICATIONS)
+                        automatic(Feature::Notifications)
                             && d.permissions.contains(Permissions::VIEW)
                     }
                     _ => true,
@@ -324,7 +336,7 @@ pub async fn read_shared(
         return Err(DENIED);
     }
     tokio::time::timeout(crate::IDLE_TIMEOUT, async {
-        let (mut reader, mut writer, peer) =
+        let (mut reader, mut writer, peer, _) =
             connect(device, address, false, Some(key), REQUEST).await?;
         if peer.shows != REQUEST {
             return Err(DENIED);

@@ -131,11 +131,11 @@ pub async fn send(
         DropTarget::Trusted(key) => (false, Some(key)),
         DropTarget::Nearby => (true, None),
     };
-    let (mut reader, mut writer, peer) = connect(device, address, nearby, wanted, 0).await?;
+    let (mut reader, mut writer, peer, early_preview) =
+        connect(device, address, nearby, wanted, 0).await?;
     let mut outgoing = Outgoing {
         nearby,
-        early_preview: peer.kind == Some(DeviceKind::Personal)
-            && peer.shows & DROP_EARLY_PREVIEW != 0,
+        early_preview,
         shows: peer.shows,
         preview: None,
     };
@@ -159,7 +159,7 @@ pub async fn send(
 ///
 /// A [`DropError`] when it is a stranger, or not receiving.
 pub async fn meet(device: &DropDevice, address: impl ToSocketAddrs) -> Result<DropPeer, DropError> {
-    let (mut reader, mut writer, peer) = connect(device, address, false, None, 0).await?;
+    let (mut reader, mut writer, peer, _) = connect(device, address, false, None, 0).await?;
     close(&mut reader, &mut writer).await;
     Ok(peer)
 }
@@ -177,7 +177,7 @@ pub async fn battery(
         return Err(DropError::NotReceiving);
     }
     tokio::time::timeout(Duration::from_secs(5), async {
-        let (mut reader, _writer, peer) =
+        let (mut reader, _writer, peer, _) =
             connect(device, address, false, Some(key), crate::BATTERY_REQUEST).await?;
         if peer.shows & crate::BATTERY_REQUEST == 0 {
             return Err(DropError::NotReceiving);
@@ -216,7 +216,7 @@ pub async fn request_action(
     {
         return Err(DropError::NotReceiving);
     }
-    let (mut reader, mut writer, peer) = tokio::time::timeout(
+    let (mut reader, mut writer, peer, _) = tokio::time::timeout(
         HANDSHAKE_TIMEOUT,
         connect(device, address, false, Some(key), crate::ACTION_REQUEST),
     )
@@ -257,7 +257,7 @@ pub(crate) async fn connect(
     nearby: bool,
     wanted: Option<Key>,
     request: u8,
-) -> Result<(Reader, Writer, DropPeer), DropError> {
+) -> Result<(Reader, Writer, DropPeer, bool), DropError> {
     let peers = if nearby {
         PeerVerification::AnyKeyForPairing
     } else {
@@ -278,6 +278,7 @@ pub(crate) async fn connect(
         return Err(DropError::WrongDevice);
     }
     device.standing(&key, nearby)?;
+    let address = tls.get_ref().0.peer_addr();
     let (reader, mut writer) = tokio::io::split(tls);
     let mut reader = PacketReader::new(reader);
     let shows = if request != 0 {
@@ -286,8 +287,15 @@ pub(crate) async fn connect(
         DROP_SHOWS_MOTION | DROP_SHOWS_PREVIEW
     };
     write(&mut writer, &device.hello(shows, nearby, &device.name)?).await?;
-    let peer = device.read_hello(&mut reader, key, nearby).await?;
-    Ok((reader, writer, peer))
+    let (peer, standing) = device.read_hello(&mut reader, key, nearby).await?;
+    let early_preview = peer.shows & DROP_EARLY_PREVIEW != 0
+        && address.is_ok_and(|addr| {
+            standing.access(
+                oyna_core::Feature::Drop,
+                crate::receive::reach_of(addr.ip()),
+            ) == oyna_core::Access::Auto
+        });
+    Ok((reader, writer, peer, early_preview))
 }
 
 struct Outgoing {
