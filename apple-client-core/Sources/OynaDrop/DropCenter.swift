@@ -145,7 +145,33 @@ public final class DropCenter: ObservableObject {
     }
 
     private var running = false
-    private var receiver: DropReceiver?
+    #if os(macOS)
+    public var onClipboardReceiver: ((DropReceiver?, Bool) -> Void)?
+
+    public func universalClipboard(_ key: Data) throws -> Bool {
+        try core.universalClipboard(publicKey: key)
+    }
+
+    public func setUniversalClipboard(_ key: Data, on: Bool) throws {
+        try core.setUniversalClipboard(publicKey: key, on: on)
+    }
+
+    private func updateClipboardPeers() {
+        receiver?.setClipboardPeers(peers: nearby.compactMap {
+            guard $0.platform == .macOs || $0.platform == .windows else { return nil }
+            return ClipboardPeer(publicKey: $0.key, host: $0.host, port: $0.port)
+        })
+    }
+    #endif
+
+    private var receiver: DropReceiver? {
+        didSet {
+            #if os(macOS)
+            if receiver == nil { onClipboardReceiver?(nil, false) }
+            updateClipboardPeers()
+            #endif
+        }
+    }
     private var spots: [DropSpot] = []
     private var resolving: Task<Void, Never>?
     private var ownID: Data?
@@ -242,6 +268,10 @@ public final class DropCenter: ObservableObject {
             }
         }
         receiver.setReceiving(receiving: receives ? .known : .off)
+        #if os(macOS)
+        // After setReceiving: the clipboard can't become active while it is off.
+        onClipboardReceiver?(receiver, receives)
+        #endif
         let advertisement = receiver.advertisement(platformWord: platformWord)
         ownID = advertisement.flatMap { readDropAdvertisement(txt: $0.txt)?.rid }
         network.publish(advertisement, port: receiver.port())
@@ -280,6 +310,9 @@ public final class DropCenter: ObservableObject {
         lowPower = lowPower.filter { devices[$0.key]?.isMine == true }
         readings = readings.filter { personal.contains($0.key) }
         ready = devices.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        #if os(macOS)
+        updateClipboardPeers()
+        #endif
         if let outgoing, !outgoing.connected { connect() }
         guard again else { return }
         try? await Task.sleep(nanoseconds: 3_000_000_000)

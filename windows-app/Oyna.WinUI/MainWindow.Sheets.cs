@@ -110,6 +110,14 @@ public sealed partial class MainWindow
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = root,
         };
+        ToggleSwitch AddSwitch(string key, bool isOn, RoutedEventHandler toggled)
+        {
+            var toggle = new ToggleSwitch { Header = Strings.Get(key), IsOn = isOn, Tag = item.PublicKeyHex };
+            toggle.Toggled += toggled;
+            panel.Children.Add(toggle);
+            return toggle;
+        }
+
         var promote = false;
         if (item.Kind != Native.DeviceKindSaved)
         {
@@ -118,15 +126,33 @@ public sealed partial class MainWindow
                 Text = Strings.Get("devices.access_mine"),
                 TextWrapping = TextWrapping.Wrap,
             });
+            if (item.Kind == Native.DeviceKindPersonal)
+            {
+                var enabled = _drops?.Clipboard.Enabled(item.PublicKeyHex);
+                var toggle = AddSwitch("devices.universal_clipboard", enabled == true, (sender, _) =>
+                {
+                    var control = (ToggleSwitch)sender;
+                    if (enabled == control.IsOn) return;
+                    if (_drops?.Clipboard.SetEnabled(item.PublicKeyHex, control.IsOn) == true)
+                    {
+                        enabled = control.IsOn;
+                    }
+                    else
+                    {
+                        control.IsOn = enabled == true;
+                        control.IsEnabled = false;
+                    }
+                });
+                toggle.IsEnabled = enabled.HasValue;
+                panel.Children.Add(new TextBlock
+                {
+                    Text = Strings.Get("devices.universal_clipboard_hint"),
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
         }
         else
         {
-            void AddSwitch(string key, bool isOn, RoutedEventHandler toggled)
-            {
-                var toggle = new ToggleSwitch { Header = Strings.Get(key), IsOn = isOn, Tag = item.PublicKeyHex };
-                toggle.Toggled += toggled;
-                panel.Children.Add(toggle);
-            }
             AddSwitch("devices.ask_each_time", item.AskEachTime, SavedAskEachTime_Toggled);
             AddSwitch("devices.clipboard", item.ClipboardEnabled, SavedClipboard_Toggled);
             AddSwitch("devices.files", item.FilesEnabled, SavedFiles_Toggled);

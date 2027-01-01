@@ -459,6 +459,12 @@
   <data name="devices.access" xml:space="preserve">
     <value>Ruxsatlar…</value>
   </data>
+  <data name="devices.universal_clipboard" xml:space="preserve">
+    <value>Umumiy almashuv buferi</value>
+  </data>
+  <data name="devices.universal_clipboard_hint" xml:space="preserve">
+    <value>Nusxalangan matn shu kompyuterdagi bufer tarkibini darhol almashtiradi va tarixda qolishi mumkin. Oyna maxfiylik belgisiz nusxalangan parollarni taniy olmaydi.</value>
+  </data>
   <data name="devices.access_mine" xml:space="preserve">
     <value>Bu o‘zingizning qurilmangiz. U ko‘rishi, boshqarishi, bufer va fayllardan foydalanishi mumkin.</value>
   </data>
@@ -1704,6 +1710,6 @@
     <value>Buni yuborib boʻlmaydi</value>
   </data>
   <data name="drop.receiving_hint" xml:space="preserve">
-    <value>Mening qurilmalarim soʻramasdan yuboradi.</value>
+    <value>Mening qurilmalarim soʻramasdan yuboradi. Qabul qilish oʻchirilsa, umumiy almashuv buferi ham toʻxtaydi.</value>
   </data>
 </root>

@@ -117,6 +117,8 @@
 "devices.stale_keep" = "Keep";
 "devices.ask_each_time" = "Ask me each time";
 "devices.clipboard" = "Clipboard";
+"devices.universal" = "Universal clipboard";
+"devices.universal_hint" = "With Receiving on, copied text replaces this computer’s clipboard at once and may stay in its history. Oyna can’t recognise passwords without a privacy mark.";
 "devices.files" = "Files";
 "devices.make_mine" = "Make it my device";
 "devices.rename" = "Rename…";

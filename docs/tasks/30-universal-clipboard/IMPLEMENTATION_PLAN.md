@@ -1,6 +1,6 @@
 # 30 — Universal clipboard on the LAN
 
-Status: proposed. Waiting for the owner's approval before code.
+Status: approved on 2027-01-01 with the recommended decisions in §7. Step 1 in progress.
 
 Copy a line on the PC. Press ⌘V in a Mac editor without opening Oyna or
 sharing a screen. This needs the owner's decision 1.

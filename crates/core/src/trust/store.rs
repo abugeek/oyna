@@ -71,6 +71,7 @@ struct PendingApproval {
 
 /// Every device this one trusts, and the records that say so.
 pub struct TrustStore {
+    clipboard_epoch: u64,
     keystore: Arc<dyn KeyStore>,
     path: PathBuf,
     own_key: Key,
@@ -267,6 +268,7 @@ impl TrustStore {
             revoked: BTreeSet::new(),
             seen: BTreeMap::new(),
             revocations: Vec::new(),
+            clipboard_epoch: 0,
             sent: BTreeMap::new(),
             pending: Vec::new(),
             files_version: 1,
@@ -289,6 +291,7 @@ impl TrustStore {
             fresh.pending = std::mem::take(&mut self.pending);
         }
         tracing::info!(devices = fresh.devices.len(), "trust list changed on disk");
+        fresh.clipboard_epoch = self.clipboard_epoch.wrapping_add(1);
         *self = fresh;
         Ok(())
     }
@@ -787,6 +790,7 @@ impl TrustStore {
             DeviceKind::Personal => (Permissions::ALL_PERSONAL, false),
             DeviceKind::Saved => (Permissions::SAVED_DEFAULT, true),
         };
+        self.clipboard_epoch = self.clipboard_epoch.wrapping_add(1);
         self.revoked.remove(&peer.public_key);
         self.name_counters.remove(&peer.public_key);
         self.devices.insert(
@@ -905,6 +909,11 @@ impl TrustStore {
         self.persist()
     }
 
+    /// Invalidates short-lived grants even if a switch goes off and back on.
+    pub fn clipboard_epoch(&self) -> u64 {
+        self.clipboard_epoch
+    }
+
     /// Updates per-device feature toggles.
     pub fn set_feature_switches(
         &mut self,
@@ -915,6 +924,13 @@ impl TrustStore {
             .devices
             .get_mut(public_key)
             .ok_or(TrustError::UnknownDevice)?;
+        if device
+            .feature_switches
+            .contains(FeatureSwitches::UNIVERSAL_CLIPBOARD)
+            != switches.contains(FeatureSwitches::UNIVERSAL_CLIPBOARD)
+        {
+            self.clipboard_epoch = self.clipboard_epoch.wrapping_add(1);
+        }
         device.feature_switches = switches;
         self.persist()
     }

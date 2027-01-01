@@ -168,6 +168,7 @@ struct State {
 /// Receives Drops on this device.
 pub struct DropService {
     pub(crate) device: DropDevice,
+    pub(crate) clipboard: crate::clipboard::Clipboard,
     app: Arc<dyn DropApp>,
     state: Mutex<State>,
     connections: AtomicUsize,
@@ -209,6 +210,7 @@ impl DropService {
             connections: AtomicUsize::new(0),
             battery: Mutex::new(None),
             share: Mutex::default(),
+            clipboard: crate::clipboard::Clipboard::default(),
             next_id: AtomicU64::new(1),
         })
     }
@@ -225,6 +227,7 @@ impl DropService {
         if !state.receiving {
             state.action = None;
             self.clear_share();
+            self.set_clipboard_active(false);
         }
         state.nearby_until =
             (receiving == Receiving::Everyone).then(|| Instant::now() + NEARBY_WINDOW);
@@ -298,6 +301,8 @@ impl DropService {
         stream: TcpStream,
         from: SocketAddr,
     ) -> Result<(), DropError> {
+        let began = Instant::now();
+        let clipboard = self.clipboard_session();
         stream.set_nodelay(true)?;
         let _place = self.take_place()?;
         let start = tokio::time::timeout(
@@ -307,6 +312,10 @@ impl DropService {
         .await
         .map_err(|_| DropError::Timeout)??;
         let nearby = match start.client_hello().server_name() {
+            Some(crate::clipboard::NAME) => {
+                self.check_open(false)?;
+                return self.receive_clipboard(start, from, began, clipboard).await;
+            }
             Some(DROP_SERVER_NAME) => false,
             Some(DROP_NEARBY_SERVER_NAME) => true,
             _ => return Err(DropError::Violation("not a Drop connection")),

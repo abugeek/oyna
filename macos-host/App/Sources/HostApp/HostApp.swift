@@ -115,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         // or the running engine keeps serving (and rewriting) the old one.
         ForgetEverything.beforeErase = { [weak self] in
             self?.banner.hide()
+            MacDrop.center?.stop()
             self?.model.stop()
             DevicesWindowController.shared.model.disconnect()
         }
@@ -255,7 +256,9 @@ enum LoginWindowChangeError: Error, CustomStringConvertible {
 @MainActor
 final class HostModel: ObservableObject {
     @Published private(set) var status: EngineStatus = .stopped
-    @Published private(set) var viewers: [ViewerSession] = []
+    @Published private(set) var viewers: [ViewerSession] = [] {
+        didSet { UniversalClipboard.shared.refresh() }
+    }
     @Published private(set) var isPaused = false
     @Published private(set) var screenRecordingGranted = CGPreflightScreenCaptureAccess()
     @Published private(set) var accessibilityGranted = AXIsProcessTrusted()
@@ -296,7 +299,7 @@ final class HostModel: ObservableObject {
             marks.enable(showMarks)
         }
     }
-    private let engine: HostEngine = RustEngine()
+    private let engine = RustEngine()
     private var configuration = EngineConfiguration(deviceDirectory: HostIdentity.defaultDeviceDirectory())
     private let storeLock: DeviceStoreLock
 
@@ -332,6 +335,7 @@ final class HostModel: ObservableObject {
     }
 
     private func configureEngine() {
+        UniversalClipboard.shared.hosting = { [weak engine] in engine?.hasActiveSession == true }
         engine.onChange = { [weak self] status in
             guard let self else { return }
             self.status = status

@@ -76,11 +76,14 @@ pub use drop::{
     OYNA_DROP_FAIL_UNREACHABLE, OYNA_DROP_FAILED, OYNA_DROP_GONE, OYNA_DROP_KNOWN, OYNA_DROP_MOVED,
     OYNA_DROP_NEAR, OYNA_DROP_OFF, OYNA_DROP_OFFER, OYNA_DROP_OPEN, OYNA_DROP_PREVIEW,
     OYNA_DROP_PROGRESS, OYNA_DROP_READY, OYNA_DROP_SAVED, OYNA_DROP_SENDING, OYNA_DROP_SENT,
-    OYNA_DROP_SHOW, OYNA_DROP_STRANGER, OynaDrop, OynaDropCallback, OynaDropEvent,
-    oyna_drop_answer, oyna_drop_cancel, oyna_drop_free, oyna_drop_heard, oyna_drop_nearest,
-    oyna_drop_ready_at, oyna_drop_refresh, oyna_drop_seek, oyna_drop_send_cancel,
-    oyna_drop_send_files, oyna_drop_send_moved, oyna_drop_send_near, oyna_drop_send_preview,
-    oyna_drop_send_show, oyna_drop_send_start, oyna_drop_set_receiving, oyna_drop_start,
+    OYNA_DROP_SHOW, OYNA_DROP_STRANGER, OynaClipboardLocal, OynaClipboardWrite, OynaDrop,
+    OynaDropCallback, OynaDropEvent, oyna_drop_answer, oyna_drop_cancel,
+    oyna_drop_clipboard_copied, oyna_drop_clipboard_set_active, oyna_drop_clipboard_start,
+    oyna_drop_free, oyna_drop_heard, oyna_drop_nearest, oyna_drop_ready_at, oyna_drop_refresh,
+    oyna_drop_seek, oyna_drop_send_cancel, oyna_drop_send_files, oyna_drop_send_moved,
+    oyna_drop_send_near, oyna_drop_send_preview, oyna_drop_send_show, oyna_drop_send_start,
+    oyna_drop_set_receiving, oyna_drop_set_universal_clipboard, oyna_drop_start,
+    oyna_drop_universal_clipboard,
 };
 pub use drop_stage::{
     OYNA_DROP_ACT_APART, OYNA_DROP_ACT_FAILED, OYNA_DROP_ACT_NEAR, OYNA_DROP_ACT_OFFERED,
@@ -208,7 +211,8 @@ pub use thumbnail::{OYNA_THUMBNAIL_MAX_SIDE, nv12_to_bgra, oyna_thumbnail_fetch}
 /// live marks and audio-only sessions.
 /// Version 25 queues hover pre-connect without blocking the caller.
 /// Version 26 adds first decode and present timestamps to the presenter stats.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 26;
+/// Version 27 adds activated sessions to `OynaHostStatus`.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 27;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;

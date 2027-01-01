@@ -74,6 +74,8 @@
 "devices.stale_keep" = "Qoldirish";
 "devices.ask_each_time" = "Har safar so'rash";
 "devices.clipboard" = "Bufer";
+"devices.universal" = "Umumiy bufer";
+"devices.universal_hint" = "Qabul qilish yoqilsa, nusxalangan matn darhol bu kompyuterdagi bufer tarkibini almashtiradi va tarixda qolishi mumkin. Oyna maxfiylik belgisisiz parollarni taniy olmaydi.";
 "devices.files" = "Fayllar";
 "devices.make_mine" = "Mening qurilmam qilish";
 "devices.rename" = "Nomini o'zgartirish…";

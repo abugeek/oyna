@@ -32,7 +32,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 26u
+#define OYNA_WIN_FFI_ABI_VERSION 27u
 
 /* Controller driver state (ABI 10, OynaHostStatus.controller_driver). */
 #define OYNA_DRIVER_MISSING 0 /* not installed: offer the installer */
@@ -596,6 +596,7 @@ typedef struct OynaHostStatus {
     uint32_t controlling;     /* ABI 6: viewers that may also control */
     int32_t controller_driver; /* ABI 10: OYNA_DRIVER_* */
     uint32_t pads_refused;    /* ABI 10: pads a viewer attached and we refused */
+    uint32_t activated;       /* ABI 27: excludes unactivated pre-connects */
 } OynaHostStatus;
 
 /* ABI 11: 1 when the virtual display driver is installed and reachable, 0 when
@@ -780,6 +781,19 @@ void *oyna_drop_start(const void *identity, const char *folder, OynaDropCallback
 /* Can take a few seconds. */
 void oyna_drop_free(void *drop);
 int32_t oyna_drop_set_receiving(const void *drop, int32_t receiving);
+
+/* Keep both callbacks and user_data live until oyna_drop_free returns.
+ * Copy borrowed bytes during the callback. Do not free from a callback. */
+typedef struct OynaDrop OynaDrop;
+typedef int32_t (*OynaClipboardLocal)(void *user_data, uint64_t *token, uint64_t *age_ms);
+typedef int32_t (*OynaClipboardWrite)(void *user_data, const uint8_t *text, size_t len,
+                                      uint64_t expected_token, const uint8_t *source_key);
+int32_t oyna_drop_clipboard_start(const OynaDrop *drop, OynaClipboardLocal local,
+                                  OynaClipboardWrite write, void *user_data);
+int32_t oyna_drop_clipboard_set_active(const OynaDrop *drop, int32_t active);
+int32_t oyna_drop_clipboard_copied(const OynaDrop *drop, const uint8_t *text, size_t len, uint64_t token);
+int32_t oyna_drop_universal_clipboard(const OynaDrop *drop, const uint8_t *key);
+int32_t oyna_drop_set_universal_clipboard(const OynaDrop *drop, const uint8_t *key, int32_t on);
 /* The person added, renamed or removed a device. */
 int32_t oyna_drop_refresh(const void *drop);
 /* Devices that take a Drop now, by name; OYNA_ERROR_NOT_AVAILABLE after the

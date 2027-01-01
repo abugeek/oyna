@@ -459,6 +459,12 @@
   <data name="devices.access" xml:space="preserve">
     <value>Acceso…</value>
   </data>
+  <data name="devices.universal_clipboard" xml:space="preserve">
+    <value>Portapapeles universal</value>
+  </data>
+  <data name="devices.universal_clipboard_hint" xml:space="preserve">
+    <value>El texto copiado reemplaza al instante el portapapeles de este PC y puede quedar en su historial. Oyna no detecta contraseñas copiadas sin marca de privacidad.</value>
+  </data>
   <data name="devices.access_mine" xml:space="preserve">
     <value>Es uno de tus dispositivos. Puede ver, controlar y usar el portapapeles y los archivos.</value>
   </data>
@@ -1704,6 +1710,6 @@
     <value>Esto no se puede enviar</value>
   </data>
   <data name="drop.receiving_hint" xml:space="preserve">
-    <value>Mis dispositivos envían sin preguntar.</value>
+    <value>Mis dispositivos envían sin preguntar. Desactivar la recepción también pausa el portapapeles universal.</value>
   </data>
 </root>

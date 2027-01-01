@@ -428,7 +428,9 @@ pub(super) async fn handle_packet(
                     }
                     oyna_protocol::CONTROL_ACTIVATE => {
                         tracing::info!(%peer, "pre-connected viewer activated session (Phase 2 D8)");
-                        *preconnect_deadline = None;
+                        if preconnect_deadline.take().is_some() {
+                            backends.observer.session_activated(peer);
+                        }
                         sink.activate();
                         if let Some(c) = capture.as_deref_mut() {
                             c.request_keyframe();

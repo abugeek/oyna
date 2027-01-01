@@ -101,6 +101,8 @@ pub struct OynaHostStatus {
     /// offers to fix: someone tried to use a controller and nothing injected
     /// it.
     pub pads_refused: u32,
+    /// Connected sessions excluding unactivated pre-connects. ABI 27.
+    pub activated: u32,
 }
 
 /// `match_screen` value for "the person has never touched the setting".
@@ -698,8 +700,8 @@ mod engine {
         state: AtomicI32,
         detail: Mutex<String>,
         viewers: AtomicU32,
-        /// Each connected viewer and whether it may control, for the banner.
-        sessions: Mutex<Vec<(std::net::SocketAddr, bool)>>,
+        /// Each connected viewer, its control permission and whether it activated.
+        sessions: Mutex<Vec<(std::net::SocketAddr, bool, bool)>>,
         /// The public key of each connected viewer that has a trust record,
         /// so the device list can say which of its devices is here now.
         connected_keys: Mutex<Vec<(std::net::SocketAddr, [u8; 32])>>,
@@ -747,9 +749,17 @@ mod engine {
         fn session_started(&self, peer: std::net::SocketAddr, can_control: bool) {
             let viewers = self.0.viewers.fetch_add(1, Ordering::SeqCst) + 1;
             if let Ok(mut sessions) = self.0.sessions.lock() {
-                sessions.push((peer, can_control));
+                sessions.push((peer, can_control, false));
             }
             tracing::info!(%peer, can_control, viewers, "winui host: viewer connected");
+        }
+
+        fn session_activated(&self, peer: std::net::SocketAddr) {
+            if let Ok(mut sessions) = self.0.sessions.lock()
+                && let Some((_, _, active)) = sessions.iter_mut().find(|(addr, ..)| *addr == peer)
+            {
+                *active = true;
+            }
         }
 
         fn session_identified(
@@ -765,8 +775,8 @@ mod engine {
                 .and_then(|sessions| {
                     sessions
                         .iter()
-                        .find(|(address, _)| *address == peer)
-                        .map(|(_, control)| *control)
+                        .find(|(address, ..)| *address == peer)
+                        .map(|(_, control, _)| *control)
                 })
                 .unwrap_or(false);
             if let Some(key) = viewer.public_key
@@ -810,7 +820,7 @@ mod engine {
                 }
             }
             if let Ok(mut sessions) = self.0.sessions.lock()
-                && let Some(index) = sessions.iter().position(|(address, _)| *address == peer)
+                && let Some(index) = sessions.iter().position(|(address, ..)| *address == peer)
             {
                 sessions.swap_remove(index);
             }
@@ -1048,10 +1058,19 @@ mod engine {
             out.trusted = u32::try_from(self.trusted()).unwrap_or(u32::MAX);
             out.files_received = self.shared.files_received.load(Ordering::SeqCst);
             out.files_pending = self.shared.files_pending.load(Ordering::SeqCst);
-            out.controlling = self.shared.sessions.lock().map_or(0, |sessions| {
-                let count = sessions.iter().filter(|(_, control)| *control).count();
-                u32::try_from(count).unwrap_or(u32::MAX)
-            });
+            (out.controlling, out.activated) =
+                self.shared
+                    .sessions
+                    .lock()
+                    .map_or((0, u32::MAX), |sessions| {
+                        let controlling =
+                            sessions.iter().filter(|(_, control, _)| *control).count();
+                        let activated = sessions.iter().filter(|(_, _, active)| *active).count();
+                        (
+                            u32::try_from(controlling).unwrap_or(u32::MAX),
+                            u32::try_from(activated).unwrap_or(u32::MAX),
+                        )
+                    });
             // Probed fresh rather than cached: the driver can be installed
             // mid-session, and the next status must see it without an app
             // restart (plan 04 M4).
@@ -1351,6 +1370,7 @@ mod engine {
             out.pairing_open = 0;
             out.paused = 0;
             out.viewers = 0;
+            out.activated = 0;
             out.trusted = 0;
             out.files_received = 0;
             out.files_pending = 0;

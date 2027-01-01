@@ -459,6 +459,12 @@
   <data name="devices.access" xml:space="preserve">
     <value>Access…</value>
   </data>
+  <data name="devices.universal_clipboard" xml:space="preserve">
+    <value>Universal clipboard</value>
+  </data>
+  <data name="devices.universal_clipboard_hint" xml:space="preserve">
+    <value>Copied text replaces this PC’s clipboard at once and may stay in its history. Oyna can’t detect passwords copied without a privacy mark.</value>
+  </data>
   <data name="devices.access_mine" xml:space="preserve">
     <value>This is one of your own devices. It can view, control, and use the clipboard and files.</value>
   </data>
@@ -1704,6 +1710,6 @@
     <value>That can't be sent</value>
   </data>
   <data name="drop.receiving_hint" xml:space="preserve">
-    <value>My Devices send without asking.</value>
+    <value>My Devices send without asking. Turning off Receiving also pauses Universal clipboard.</value>
   </data>
 </root>

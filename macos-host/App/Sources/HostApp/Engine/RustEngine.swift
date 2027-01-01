@@ -35,6 +35,8 @@ public final class RustEngine: HostEngine {
 
     private let control = OynaHostFfi.HostEngine()
     private let prompts = RustPrompts()
+    private weak var events: RustEvents?
+    var hasActiveSession: Bool { events?.hasActiveSession == true }
     private var running = false
     /// True once the FFI host has finished starting (it starts off-main).
     private var started = false
@@ -95,6 +97,7 @@ public final class RustEngine: HostEngine {
         generation += 1
         let generation = generation
         let events = RustEvents(owner: self, generation: generation)
+        self.events = events
         setStatus(.running(port: configuration.port))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
@@ -132,6 +135,7 @@ public final class RustEngine: HostEngine {
         started = false
         generation += 1
         control.stop()
+        events = nil
         isPaused = false
         setViewers([])
         setStatus(.stopped)
@@ -250,6 +254,7 @@ public final class RustEngine: HostEngine {
         started = false
         // Release the failed listener so the next start can retry.
         control.stop()
+        events = nil
         isPaused = false
         setViewers([])
         setStatus(.failed(message))
@@ -325,6 +330,15 @@ private final class RustEvents: OynaHostFfi.HostEvents, @unchecked Sendable {
     private weak var owner: RustEngine?
 
     private let generation: Int
+    // Publish before returning to Rust, even if the main queue is busy.
+    private let lock = NSLock()
+    private var active = Set<String>()
+    var hasActiveSession: Bool { lock.withLock { !active.isEmpty } }
+
+    func sessionActivated(peer: String) {
+        _ = lock.withLock { active.insert(peer) }
+        DispatchQueue.main.async { UniversalClipboard.shared.refresh() }
+    }
 
     init(owner: RustEngine, generation: Int) {
         self.owner = owner
@@ -360,7 +374,10 @@ private final class RustEvents: OynaHostFfi.HostEvents, @unchecked Sendable {
 
     func sessionEnded(peer: String) {
         DispatchQueue.main.async { [weak self] in
-            self?.owner?.sessionEnded(peer: peer)
+            guard let self else { return }
+            // Let the queued activation pause even a very short session.
+            _ = self.lock.withLock { self.active.remove(peer) }
+            self.owner?.sessionEnded(peer: peer)
         }
     }
 

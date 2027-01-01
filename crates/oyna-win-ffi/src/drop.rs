@@ -464,6 +464,7 @@ fn drop_device(device: &DeviceRuntime) -> od::DropDevice {
 
 /// Drop on this PC. Opaque to C#.
 pub struct OynaDrop {
+    clipboard: Arc<ClipboardBridge>,
     shared: Arc<Shared>,
     news: Sender<News>,
     network: Option<JoinHandle<()>>,
@@ -543,6 +544,7 @@ impl OynaDrop {
         Ok(Self {
             shared,
             news,
+            clipboard: Arc::default(),
             network: Some(network),
             stop,
             runtime: Some(runtime),
@@ -608,6 +610,8 @@ impl OynaDrop {
 
 impl Drop for OynaDrop {
     fn drop(&mut self) {
+        self.shared.service.set_clipboard_active(false);
+        *lock(&self.clipboard.0) = None;
         self.stop.send_replace(true);
         self.say(News::Stop);
         if let Some(network) = self.network.take()
@@ -737,6 +741,9 @@ impl Network {
             changed
         };
         if changed {
+            shared
+                .service
+                .set_clipboard_peers(shared.targets().into_values());
             shared.ears.tell(&OynaDropEvent::new(0, OYNA_DROP_READY));
         }
         again
@@ -882,6 +889,161 @@ pub unsafe extern "C" fn oyna_drop_set_receiving(drop: *const OynaDrop, receivin
     drop.shared.service.set_receiving(receiving);
     drop.say(News::Advertise);
     OYNA_OK
+}
+
+pub type OynaClipboardLocal = Option<unsafe extern "C" fn(*mut c_void, *mut u64, *mut u64) -> i32>;
+pub type OynaClipboardWrite =
+    Option<unsafe extern "C" fn(*mut c_void, *const u8, usize, u64, *const u8) -> i32>;
+
+#[derive(Default)]
+struct ClipboardBridge(Mutex<Option<(OynaClipboardLocal, OynaClipboardWrite, usize)>>);
+impl od::clipboard::Listener for ClipboardBridge {
+    fn local(&self) -> (u64, Option<u64>) {
+        let guard = lock(&self.0);
+        let Some((Some(local), _, data)) = *guard else {
+            return (0, None);
+        };
+        let (mut token, mut age) = (0, 0);
+        // SAFETY: free drains this guard before releasing callback storage.
+        let known = unsafe { local(user_data(data), &raw mut token, &raw mut age) };
+        (token, (known == 1).then_some(age))
+    }
+    fn write(&self, text: String, expected_token: u64, source_key: od::Key) -> bool {
+        let guard = lock(&self.0);
+        let Some((_, Some(write), data)) = *guard else {
+            return false;
+        };
+        // SAFETY: both buffers and the callback guard live through this call.
+        unsafe {
+            write(
+                user_data(data),
+                text.as_ptr(),
+                text.len(),
+                expected_token,
+                source_key.as_ptr(),
+            ) == 1
+        }
+    }
+}
+
+/// # Safety
+/// Pass a live handle. Callbacks and context must remain valid through free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_drop_clipboard_start(
+    drop: *const OynaDrop,
+    local: OynaClipboardLocal,
+    write: OynaClipboardWrite,
+    data: *mut c_void,
+) -> i32 {
+    // SAFETY: handle lifetime per contract.
+    let d = match unsafe { handle(drop) } {
+        Ok(d) => d,
+        Err(e) => return e,
+    };
+    if local.is_none() || write.is_none() {
+        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "clipboard callbacks required");
+    }
+    d.shared.service.start_clipboard(d.clipboard.clone());
+    *lock(&d.clipboard.0) = Some((local, write, data.expose_provenance()));
+    OYNA_OK
+}
+
+/// # Safety
+/// Pass a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_drop_clipboard_set_active(drop: *const OynaDrop, active: i32) -> i32 {
+    // SAFETY: handle lifetime per contract.
+    let d = match unsafe { handle(drop) } {
+        Ok(d) => d,
+        Err(e) => return e,
+    };
+    if !matches!(active, 0 | 1) {
+        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "invalid active flag");
+    }
+    d.shared.service.set_clipboard_active(active == 1);
+    OYNA_OK
+}
+
+/// # Safety
+/// Pass a live handle and null or len readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_drop_clipboard_copied(
+    drop: *const OynaDrop,
+    text: *const u8,
+    len: usize,
+    token: u64,
+) -> i32 {
+    // SAFETY: handle lifetime per contract.
+    let d = match unsafe { handle(drop) } {
+        Ok(d) => d,
+        Err(e) => return e,
+    };
+    let Some(rt) = &d.runtime else {
+        return OYNA_ERROR_NOT_AVAILABLE;
+    };
+    let _entered = rt.enter();
+    let value = if text.is_null() || len > oyna_protocol::CLIPBOARD_LIMIT {
+        None
+    } else {
+        // SAFETY: non-null, bounded, readable per contract.
+        let bytes = unsafe { std::slice::from_raw_parts(text, len) };
+        std::str::from_utf8(bytes)
+            .ok()
+            .filter(|t| oyna_protocol::universal_clipboard::valid(t))
+    };
+    d.shared
+        .service
+        .clipboard_copied(value.map(str::to_owned), token);
+    if value.is_none() && (!text.is_null() || len != 0) {
+        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "invalid clipboard input");
+    }
+    OYNA_OK
+}
+
+/// # Safety
+/// Pass a live handle and 32 readable key bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_drop_universal_clipboard(
+    drop: *const OynaDrop,
+    key: *const u8,
+) -> i32 {
+    // SAFETY: handle and key per contract.
+    let (d, key) = match unsafe { handle(drop).and_then(|d| read_key(key).map(|key| (d, key))) } {
+        Ok(v) => v,
+        Err(e) => return -e,
+    };
+    d.shared
+        .drop_device()
+        .universal_clipboard(&key)
+        .map_or_else(
+            |_| -fail_message(OYNA_ERROR_NOT_AVAILABLE, "clipboard unavailable"),
+            i32::from,
+        )
+}
+
+/// # Safety
+/// Pass a live handle and 32 readable key bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_drop_set_universal_clipboard(
+    drop: *const OynaDrop,
+    key: *const u8,
+    on: i32,
+) -> i32 {
+    // SAFETY: handle and key per contract.
+    let (d, key) = match unsafe { handle(drop).and_then(|d| read_key(key).map(|key| (d, key))) } {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    if !matches!(on, 0 | 1) {
+        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "invalid clipboard switch");
+    }
+    d.shared
+        .drop_device()
+        .set_universal_clipboard(&key, on == 1)
+        .map_or_else(
+            |_| fail_message(OYNA_ERROR_NOT_AVAILABLE, "clipboard unavailable"),
+            |()| OYNA_OK,
+        )
 }
 
 /// The person added, renamed or removed a device: look again who is there.
@@ -1571,6 +1733,13 @@ mod tests {
             two.wait(OYNA_DROP_ENDED).value,
             OYNA_DROP_END_SENDER_CANCELLED
         );
+    }
+
+    #[test]
+    fn clipboard_query_errors_are_negative() {
+        // SAFETY: both pointers are null, which must be rejected.
+        let result = unsafe { oyna_drop_universal_clipboard(ptr::null(), ptr::null()) };
+        assert_eq!(result, -OYNA_ERROR_INVALID_ARGUMENT);
     }
 
     #[test]

@@ -192,7 +192,9 @@ final class ViewerModel: ObservableObject {
     /// Plays the Bloom once when a device is added.
     @Published var justAdded: String?
 
-    private(set) var session: RemoteSession?
+    private(set) var session: RemoteSession? {
+        didSet { UniversalClipboard.shared.viewing = session != nil }
+    }
     /// The card whose session starts with the file picker.
     private var filesFor: String?
     private var pairingAttempt: ViewerPairing?

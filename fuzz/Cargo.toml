@@ -108,3 +108,10 @@ path = "fuzz_targets/drop.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "universal_clipboard"
+path = "fuzz_targets/universal_clipboard.rs"
+test = false
+doc = false
+bench = false

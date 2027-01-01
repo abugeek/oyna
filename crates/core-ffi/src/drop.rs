@@ -344,12 +344,66 @@ impl std::fmt::Debug for DropReceiver {
 
 impl Drop for DropReceiver {
     fn drop(&mut self) {
+        self.service.set_clipboard_active(false);
         self.task.abort();
+    }
+}
+
+#[derive(Debug, uniffi::Record)]
+pub struct ClipboardLocal {
+    pub token: u64,
+    pub age_ms: Option<u64>,
+}
+
+#[derive(Debug, uniffi::Record)]
+pub struct ClipboardPeer {
+    pub public_key: Vec<u8>,
+    pub host: String,
+    pub port: u16,
+}
+
+#[uniffi::export(with_foreign)]
+pub trait ClipboardListener: Send + Sync {
+    fn local(&self) -> ClipboardLocal;
+    fn write(&self, text: String, expected_token: u64, source_key: Vec<u8>) -> bool;
+}
+
+struct ClipboardBridge(Arc<dyn ClipboardListener>);
+impl od::clipboard::Listener for ClipboardBridge {
+    fn local(&self) -> (u64, Option<u64>) {
+        let local = self.0.local();
+        (local.token, local.age_ms)
+    }
+    fn write(&self, text: String, expected_token: u64, source_key: od::Key) -> bool {
+        self.0.write(text, expected_token, source_key.to_vec())
     }
 }
 
 #[uniffi::export]
 impl DropReceiver {
+    pub fn start_clipboard(&self, listener: Arc<dyn ClipboardListener>) {
+        self.service
+            .start_clipboard(Arc::new(ClipboardBridge(listener)));
+    }
+    pub fn set_clipboard_active(&self, active: bool) {
+        self.service.set_clipboard_active(active);
+    }
+    pub fn set_clipboard_peers(&self, peers: Vec<ClipboardPeer>) {
+        self.service
+            .set_clipboard_peers(peers.into_iter().filter_map(|peer| {
+                Some((
+                    key32(&peer.public_key).ok()?,
+                    std::net::SocketAddr::new(peer.host.parse().ok()?, peer.port),
+                ))
+            }));
+    }
+    pub fn clipboard_copied(&self, text: Option<String>, token: u64) {
+        if let Ok(rt) = runtime() {
+            let _entered = rt.enter();
+            self.service.clipboard_copied(text, token);
+        }
+    }
+
     /// The port to advertise.
     #[must_use]
     pub fn port(&self) -> u16 {
@@ -579,6 +633,18 @@ impl Core {
 
 #[uniffi::export]
 impl Core {
+    pub fn universal_clipboard(&self, public_key: Vec<u8>) -> Result<bool, CoreError> {
+        self.drop_device()
+            .universal_clipboard(&key32(&public_key)?)
+            .map_err(|e| CoreError::Session(e.to_string()))
+    }
+
+    pub fn set_universal_clipboard(&self, public_key: Vec<u8>, on: bool) -> Result<(), CoreError> {
+        self.drop_device()
+            .set_universal_clipboard(&key32(&public_key)?, on)
+            .map_err(|e| CoreError::Session(e.to_string()))
+    }
+
     /// One personal-device request. Run on a background worker.
     ///
     /// # Errors

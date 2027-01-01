@@ -357,6 +357,7 @@ impl FileSinkSource for MemoryFileSource {
 /// Records what the engine told a shell about received files and permissions.
 #[derive(Debug, Default)]
 struct RecordingObserver {
+    activations: AtomicU64,
     received: Mutex<Vec<(u16, Vec<String>)>>,
     permission_problems: Mutex<Vec<String>>,
 }
@@ -370,6 +371,10 @@ impl RecordingObserver {
 }
 
 impl crate::observer::HostObserver for RecordingObserver {
+    fn session_activated(&self, _peer: SocketAddr) {
+        self.activations.fetch_add(1, Ordering::SeqCst);
+    }
+
     fn files_received(&self, _peer: SocketAddr, saved: u16, names: &[String]) {
         if let Ok(mut received) = self.received.lock() {
             received.push((saved, names.to_vec()));
@@ -4348,7 +4353,9 @@ async fn preconnect_activation_releases_picture_while_capture_is_still_opening()
         immediate_frame: Some(tokio::sync::Notify::new()),
         ..FakeState::default()
     });
-    let backends = test_backends(&state, FakePrompter::control());
+    let mut backends = test_backends(&state, FakePrompter::control());
+    let observer = Arc::new(RecordingObserver::default());
+    backends.observer = observer.clone();
     let (mut client, host_side) = tokio::io::duplex(8_192);
     let server = tokio::spawn(async move {
         crate::session::serve_client(
@@ -4373,6 +4380,7 @@ async fn preconnect_activation_releases_picture_while_capture_is_still_opening()
     )
     .await
     .expect("encoded inside open");
+    assert_eq!(observer.activations.load(Ordering::SeqCst), 0);
     client
         .write_all(&control(oyna_protocol::CONTROL_ACTIVATE, 0))
         .await
@@ -4382,6 +4390,7 @@ async fn preconnect_activation_releases_picture_while_capture_is_still_opening()
     assert_eq!(kind, oyna_protocol::TYPE_VIDEO);
     assert!(payload.ends_with(b"first"));
     finish_open.send(()).expect("capture still opening");
+    assert_eq!(observer.activations.load(Ordering::SeqCst), 1);
     drop(client);
     let _ = server.await.unwrap();
 }
@@ -4390,7 +4399,9 @@ async fn preconnect_activation_releases_picture_while_capture_is_still_opening()
 async fn session_preconnect_warms_encoder_and_activates_on_command() {
     let state = Arc::new(FakeState::default());
     let config = test_config();
-    let backends = test_backends(&state, FakePrompter::control());
+    let mut backends = test_backends(&state, FakePrompter::control());
+    let observer = Arc::new(RecordingObserver::default());
+    backends.observer = observer.clone();
     let (mut client, host_side) = tokio::io::duplex(8_192);
 
     let server = tokio::spawn(async move {
@@ -4443,6 +4454,7 @@ async fn session_preconnect_warms_encoder_and_activates_on_command() {
     );
 
     // Viewer activates session (Phase 2 D8 pre-connect promote)
+    assert_eq!(observer.activations.load(Ordering::SeqCst), 0);
     client
         .write_all(&control(oyna_protocol::CONTROL_ACTIVATE, 0))
         .await
@@ -4453,6 +4465,7 @@ async fn session_preconnect_warms_encoder_and_activates_on_command() {
     assert_eq!(video_type, oyna_protocol::TYPE_VIDEO);
     assert!(!video_payload.is_empty(), "flushed warm keyframe received");
 
+    assert_eq!(observer.activations.load(Ordering::SeqCst), 1);
     drop(client);
     let _ = server.await;
 }

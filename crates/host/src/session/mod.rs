@@ -153,6 +153,7 @@ where
             let trusted = trust
                 .filter(|t| t.is_mine)
                 .ok_or("listening requires My Devices")?;
+            backends.observer.session_activated(peer);
             drop(messages_rx);
             let serve = listen::serve(stream, config, backends, trusted);
             if let Some(rx) = takeover_rx {
@@ -236,6 +237,11 @@ where
         initial_hello,
     )
     .await?;
+
+    let is_preconnect = hello.wants_preconnect();
+    if !is_preconnect {
+        backends.observer.session_activated(peer);
+    }
 
     // Plan 11-M3: a host that can make a display shaped like the viewer's makes
     // one and captures it, so the game is on the display being captured without
@@ -393,7 +399,6 @@ where
     if session_nonce.is_some() {
         tracing::info!(%peer, "OYN2 media sealed with a per-session key");
     }
-    let is_preconnect = hello.wants_preconnect();
     if is_preconnect {
         tracing::info!(%peer, "viewer opened pre-connect session; warming encoder (Phase 2 D8)");
     }
@@ -724,6 +729,7 @@ where
                     );
                     if activate && preconnect_deadline.is_some_and(|d| tokio::time::Instant::now() < d) {
                         preconnect_deadline = None;
+                        backends.observer.session_activated(peer);
                         sink.activate();
                     } else {
                         deferred = Some(packet);

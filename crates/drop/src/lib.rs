@@ -13,6 +13,7 @@
 //! One message asks for a screen to be opened; after the person's yes that
 //! happens over an ordinary session, with every check a session has.
 
+pub mod clipboard;
 mod finding;
 pub mod near;
 mod receive;

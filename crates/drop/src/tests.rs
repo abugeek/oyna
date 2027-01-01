@@ -79,7 +79,7 @@ impl DropApp for App {
 
 struct Dev {
     device: DropDevice,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl Dev {
@@ -94,7 +94,7 @@ impl Dev {
                 trust: Arc::new(Mutex::new(trust)),
                 name: name.to_owned(),
             },
-            _dir: dir,
+            dir,
         }
     }
 
@@ -1454,4 +1454,238 @@ async fn preview_revision_tracks_pixel_changes_and_capture_lifetime() {
             .await
             .is_err()
     );
+}
+
+mod clipboard_tests {
+    use super::*;
+    use oyna_protocol::universal_clipboard as wire;
+
+    struct Board {
+        local: Mutex<(u64, Option<u64>)>,
+        writes: mpsc::Sender<(String, u64, Key)>,
+    }
+    impl clipboard::Listener for Board {
+        fn local(&self) -> (u64, Option<u64>) {
+            *self.local.lock().unwrap()
+        }
+        fn write(&self, text: String, token: u64, key: Key) -> bool {
+            self.writes.try_send((text, token, key)).is_ok()
+        }
+    }
+
+    fn enable(receiver: &Receiver) -> (Arc<Board>, mpsc::Receiver<(String, u64, Key)>) {
+        let (writes, rx) = mpsc::channel(4);
+        let board = Arc::new(Board {
+            local: Mutex::new((7, Some(3000))),
+            writes,
+        });
+        receiver.service.start_clipboard(board.clone());
+        receiver.service.set_clipboard_active(true);
+        (board, rx)
+    }
+
+    async fn connect(sender: &Dev, target: &Receiver) -> std::io::Result<Raw> {
+        let config = client_config(
+            &sender.device.identity,
+            PeerVerification::Trusted(sender.device.trust.clone()),
+        )
+        .unwrap();
+        let tcp = TcpStream::connect(target.address).await?;
+        let mut raw = Raw(TlsConnector::from(config)
+            .connect(clipboard::NAME.try_into().unwrap(), tcp)
+            .await?);
+        let (kind, data) = raw.read().await?;
+        assert_eq!(kind, 56);
+        assert_eq!(data, [1]);
+        Ok(raw)
+    }
+
+    #[test]
+    fn clipboard_switch_persists_without_changing_other_features() {
+        let a = Dev::new("source");
+        let b = Dev::new("target");
+        let key = b.key();
+        assert!(a.device.universal_clipboard(&key).is_err());
+        a.trusts(&b, DeviceKind::Saved);
+        assert!(!a.device.universal_clipboard(&key).unwrap());
+        assert!(a.device.set_universal_clipboard(&key, true).is_err());
+        a.trusts(&b, DeviceKind::Personal);
+        let epoch = a.trust().clipboard_epoch();
+        assert!(a.device.universal_clipboard(&key).unwrap());
+        a.device.set_universal_clipboard(&key, false).unwrap();
+        let store =
+            TrustStore::load_or_create(&a.device.identity, a.trust().keystore(), a.dir.path())
+                .unwrap();
+        let mut expected = FeatureSwitches::default_for(DeviceKind::Personal);
+        expected.set(FeatureSwitches::UNIVERSAL_CLIPBOARD, false);
+        assert_eq!(store.device(&key).unwrap().feature_switches, expected);
+        a.device.set_universal_clipboard(&key, true).unwrap();
+        assert_ne!(epoch, a.trust().clipboard_epoch());
+        a.trust().revoke(&key, &a.device.identity, 3).unwrap();
+        assert!(a.device.universal_clipboard(&key).is_err());
+    }
+
+    #[tokio::test]
+    async fn clipboard_delivery_and_no_replay() {
+        let a = Receiver::start(Receiving::Known).await;
+        let b = Receiver::start(Receiving::Known).await;
+        a.dev.trusts(&b.dev, DeviceKind::Personal);
+        b.dev.trusts(&a.dev, DeviceKind::Personal);
+        let (_source, _) = enable(&a);
+        let (_target, mut writes) = enable(&b);
+        a.service.clipboard_copied(Some("offline".into()), 7);
+        a.service.set_clipboard_peers([(b.dev.key(), b.address)]);
+        a.service.set_clipboard_active(false);
+        a.service.clipboard_copied(Some("locked".into()), 7);
+        a.service.set_clipboard_active(true);
+        a.service.clipboard_copied(Some("hello".into()), 7);
+        let (text, token, key) = tokio::time::timeout(Duration::from_secs(4), writes.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(text == "hello" && token == 7 && key == a.dev.key());
+        assert!(writes.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn clipboard_checks_policy_before_ready() {
+        let (a, b) = pair(DeviceKind::Saved).await;
+        let _board = enable(&b);
+        let guest = Dev::new("guest");
+        guest.trusts(&b.dev, DeviceKind::Personal);
+        assert!(connect(&guest, &b).await.is_err());
+        b.dev
+            .trust()
+            .add_once(&guest.as_peer(), Platform::Ios, 1, Duration::from_secs(60))
+            .unwrap();
+        assert!(connect(&guest, &b).await.is_err());
+        assert!(connect(&a, &b).await.is_err());
+        b.dev.trusts(&a, DeviceKind::Personal);
+        let device = &b.dev.device;
+        device.set_universal_clipboard(&a.key(), false).unwrap();
+        assert!(!device.universal_clipboard(&a.key()).unwrap());
+        assert!(connect(&a, &b).await.is_err());
+        device.set_universal_clipboard(&a.key(), true).unwrap();
+        b.service.set_clipboard_active(false);
+        assert!(connect(&a, &b).await.is_err());
+        b.service.set_clipboard_active(true);
+        assert!(connect(&a, &b).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn clipboard_skips_unknown_and_recent_local_changes() {
+        let (a, b) = pair(DeviceKind::Personal).await;
+        let (board, mut writes) = enable(&b);
+        for age in [None, Some(2999)] {
+            *board.local.lock().unwrap() = (8, age);
+            let mut raw = connect(&a, &b).await.unwrap();
+            raw.0
+                .write_all(&wire::announce([1; 16], 1, 120).unwrap())
+                .await
+                .unwrap();
+            raw.assert_closed().await;
+        }
+        assert!(writes.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn clipboard_refuses_invalid_replies_and_stale_grants() {
+        for case in [
+            "revoked",
+            "changed",
+            "gone",
+            "expired",
+            "switch",
+            "wrong id",
+            "nul",
+            "utf8",
+            "oversized",
+            "locked",
+        ] {
+            let (a, b) = pair(DeviceKind::Personal).await;
+            let (board, mut writes) = enable(&b);
+            let mut raw = connect(&a, &b).await.unwrap();
+            let id = [1; 16];
+            raw.0
+                .write_all(&wire::announce(id, 1, 1).unwrap())
+                .await
+                .unwrap();
+            let (kind, data) = raw.read().await.unwrap();
+            assert!(kind == 58 && data == id);
+            let mut frame = wire::reply(id, Some("a")).unwrap();
+            match case {
+                "revoked" => {
+                    b.dev
+                        .trust()
+                        .revoke(&a.key(), &b.dev.device.identity, 2)
+                        .unwrap();
+                }
+                "changed" => board.local.lock().unwrap().0 += 1,
+                "gone" => frame = wire::reply(id, None).unwrap(),
+                "expired" => tokio::time::sleep(Duration::from_millis(1050)).await,
+                "switch" => {
+                    for on in [false, true] {
+                        b.dev.device.set_universal_clipboard(&a.key(), on).unwrap();
+                    }
+                }
+                "wrong id" => frame[16] = 2,
+                "nul" => frame[32] = 0,
+                "utf8" => frame[32] = 255,
+                "oversized" => frame[12..16].copy_from_slice(&65553u32.to_be_bytes()),
+                "locked" => {
+                    b.service.set_clipboard_active(false);
+                    b.service.set_clipboard_active(true);
+                }
+                _ => unreachable!(),
+            }
+            let _ = raw.0.write_all(&frame).await;
+            raw.assert_closed().await;
+            assert!(writes.try_recv().is_err(), "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn clipboard_rejects_unsolicited_text_and_bad_announcements() {
+        let (a, b) = pair(DeviceKind::Personal).await;
+        let (_board, mut writes) = enable(&b);
+        let good = wire::announce([1; 16], 1, 1).unwrap();
+        for i in [5, 6, 15, 32, 37] {
+            let mut raw = connect(&a, &b).await.unwrap();
+            let mut bad = good.clone();
+            bad[i] ^= 1;
+            raw.0.write_all(&bad).await.unwrap();
+            raw.assert_closed().await;
+        }
+        let mut raw = connect(&a, &b).await.unwrap();
+        raw.0
+            .write_all(&wire::reply([1; 16], Some("a")).unwrap())
+            .await
+            .unwrap();
+        raw.assert_closed().await;
+        assert!(writes.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn clipboard_old_listener_rejects_name_without_fallback() {
+        let (a, b) = pair(DeviceKind::Personal).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (_board, _) = enable(&b);
+        b.service.set_clipboard_peers([(a.key(), address)]);
+        b.service.clipboard_copied(Some("a".into()), 7);
+        let (tcp, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let start = tokio_rustls::LazyConfigAcceptor::new(rustls::server::Acceptor::default(), tcp)
+            .await
+            .unwrap();
+        assert_eq!(start.client_hello().server_name(), Some(clipboard::NAME));
+        drop(start);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), listener.accept())
+                .await
+                .is_err()
+        );
+    }
 }
