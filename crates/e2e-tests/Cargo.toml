@@ -28,5 +28,9 @@ rand.workspace = true
 stats_alloc.workspace = true
 tempfile = "3"
 
+[[test]]
+name = "zero_allocation"
+harness = false
+
 [lints]
 workspace = true
