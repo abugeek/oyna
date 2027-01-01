@@ -378,9 +378,9 @@
     <string name="copy_now">только что</string>
     <string name="copy_minute">1 мин назад</string>
     <string name="copy_here">Текст скопирован. Вставьте его в приложении.</string>
-    <string name="copy_failed">Не удалось получить текст. Откройте Oyna на %1$s и скопируйте текст ещё раз.</string>
+    <string name="copy_failed">Не удалось получить текст. Скопируйте его там ещё раз.</string>
     <string name="copy_share">Поделиться скопированным текстом</string>
-    <string name="copy_shared">Ваши разблокированные компьютеры уже получили текст. На других телефонах его можно вставить в течение 2 минут.</string>
-    <string name="copy_private">Копия помечена как конфиденциальная, поэтому Oyna её не отправила.</string>
-    <string name="copy_unavailable">Не удалось отправить копию. Скопируйте обычный текст и повторите попытку.</string>
+    <string name="copy_shared">Можно вставить на других ваших устройствах 2 минуты.</string>
+    <string name="copy_private">Копия конфиденциальная. Oyna её не отправила.</string>
+    <string name="copy_unavailable">Не удалось. Скопируйте обычный текст и повторите.</string>
 </resources>

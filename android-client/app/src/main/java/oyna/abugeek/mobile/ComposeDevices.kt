@@ -369,7 +369,7 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.section(
                                         Text(stringResource(R.string.copy_from, card.name))
                                         Text(stringResource(age), style = MaterialTheme.typography.bodySmall)
                                     } },
-                                    onClick = { expanded = false; UniversalClipboard.paste(key, card.name) },
+                                    onClick = { expanded = false; UniversalClipboard.paste(key) },
                                 )
                             }
                         }

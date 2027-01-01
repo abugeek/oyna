@@ -248,7 +248,7 @@ internal object UniversalClipboard : ClipboardListener, ClipboardNoticeListener 
     override fun noticesChanged() { main.post(refresh) }
 
     // A focusable Compose menu temporarily owns window focus. Start after dismissal.
-    fun paste(key: List<Byte>, name: String) {
+    fun paste(key: List<Byte>) {
         if (fetching || !active) return
         val activity = resumed ?: return
         val drop = receiver ?: return
@@ -263,7 +263,7 @@ internal object UniversalClipboard : ClipboardListener, ClipboardNoticeListener 
             deadline = 0L
             if (resumed === activity) {
                 val message = if (ok) R.string.copy_here else R.string.copy_failed
-                Toast.makeText(activity, activity.getString(message, name), Toast.LENGTH_LONG).show()
+                Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
             }
         }
     }
