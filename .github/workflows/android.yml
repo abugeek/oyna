@@ -21,6 +21,9 @@ on:
       - "Cargo.lock"
       - ".github/workflows/android.yml"
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Android build and unit tests

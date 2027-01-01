@@ -137,6 +137,11 @@ class PadIndexAllocator {
     }
 }
 
+internal fun gamepadPointerActive(x: Float, y: Float): Boolean =
+    kotlin.math.abs(x) > 0.18f || kotlin.math.abs(y) > 0.18f
+
+internal fun gamepadScrollActive(scroll: Float): Boolean = kotlin.math.abs(scroll) > 0.25f
+
 /**
  * The physical pads connected to this device, wired to the shared mapping.
  *
@@ -206,11 +211,19 @@ class ControllerInput(
         }
     }
 
+    // The input listener stays registered for hot-plug. Calling due() and
+    // expireRumble() through UniFFI every 10 ms is expensive even for zero pads.
     private val pump = object : Runnable {
         override fun run() {
-            if (!started) return
+            if (!started || allocator.count == 0) return
             flush()
-            handler.postDelayed(this, PUMP_INTERVAL_MS)
+            schedulePump()
+        }
+    }
+
+    private fun schedulePump() {
+        if (started && allocator.count > 0 && !handler.hasCallbacks(pump)) {
+            handler.postDelayed(pump, PUMP_INTERVAL_MS)
         }
     }
 
@@ -230,6 +243,7 @@ class ControllerInput(
      * taken or the host refused the name.
      */
     fun attachTouchPad(name: String = "On-screen gamepad"): Int? {
+        touchPad?.let { return it }
         val pad = allocator.allocate() ?: return null
         val frame = session.attach(pad.toUByte(), PadKindFfi.TOUCH, name)
         if (frame == null) {
@@ -237,6 +251,7 @@ class ControllerInput(
             return null
         }
         touchPad = pad
+        schedulePump()
         send(frame)
         Log.i(TAG, "attached the on-screen gamepad as pad $pad")
         if (session.count().toInt() == 1) {
@@ -296,7 +311,7 @@ class ControllerInput(
         manager?.inputDeviceIds?.forEach { id ->
             manager.getInputDevice(id)?.let { attach(it) }
         }
-        handler.postDelayed(pump, PUMP_INTERVAL_MS)
+        schedulePump()
     }
 
     /** Stops watching, detaches every pad and stops the motors. */
@@ -309,6 +324,7 @@ class ControllerInput(
         deviceVibrator?.cancel()
         deviceVibrator = null
         for ((deviceId, pad) in pads.toList()) {
+            allocator.release(pad)
             session.detach(pad.toUByte())?.let(send)
             vibrators.remove(deviceId)?.cancel()
         }
@@ -437,6 +453,7 @@ class ControllerInput(
             return
         }
         pads[deviceId] = pad
+        schedulePump()
         devices[deviceId] = device
         kinds[deviceId] = kind
         readings[deviceId] = GamepadReading()

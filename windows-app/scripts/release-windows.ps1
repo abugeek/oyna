@@ -200,6 +200,13 @@ $MainExe = Join-Path $PackDir $Config.packaging.mainExe
 if (-not (Test-Path -LiteralPath $MainExe)) {
     throw "publish output has no $($Config.packaging.mainExe): $PackDir"
 }
+# Also checked here, not only while building, so -SkipBuild cannot pack an app
+# without its capture worker or its compiled XAML index.
+foreach ($name in 'oyna-win-host.exe', 'Oyna.pri') {
+    if (-not (Test-Path -LiteralPath (Join-Path $PackDir $name))) {
+        throw "publish output has no ${name}: rerun without -SkipBuild"
+    }
+}
 
 # --- the controller driver installer (Phase 3 plan 04 M4) ------------------
 # A third-party signed binary, so it is not in the source tree: the release

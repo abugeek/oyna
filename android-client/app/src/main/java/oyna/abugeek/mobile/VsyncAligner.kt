@@ -4,6 +4,26 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.view.Choreographer
 
+/** The decoder and display loop share one outstanding frame callback.
+ * Serialize the idle transition with new input so a wakeup cannot be lost. */
+internal class VsyncSampling(private var lastInputNs: Long) {
+    private var scheduled = true
+
+    @Synchronized
+    fun onInput(nowNs: Long): Boolean {
+        lastInputNs = nowNs
+        if (scheduled) return false
+        scheduled = true
+        return true
+    }
+
+    @Synchronized
+    fun continueSampling(nowNs: Long): Boolean {
+        scheduled = nowNs - lastInputNs < 250_000_000L
+        return scheduled
+    }
+}
+
 /**
  * Snaps MediaCodec release times onto the display's vsync grid.
  *
@@ -32,6 +52,8 @@ class VsyncAligner(refreshRateHz: Float) {
     @Volatile
     private var running = true
 
+    private val sampling = VsyncSampling(System.nanoTime())
+
     // The short MediaCodec render reports can use this session's display
     // looper. Readers must never wait for the looper to start.
     @Volatile internal var renderHandler: Handler? = null
@@ -51,8 +73,13 @@ class VsyncAligner(refreshRateHz: Float) {
                     periodNs = (periodNs * 15 + delta) / 16
                 }
             }
-            vsyncNs = frameTimeNanos
-            if (running) Choreographer.getInstance().postFrameCallback(this)
+            if (running && sampling.continueSampling(frameTimeNanos)) {
+                vsyncNs = frameTimeNanos
+                Choreographer.getInstance().postFrameCallback(this)
+            } else {
+                // An old phase may be invalid after a display refresh change.
+                vsyncNs = 0L
+            }
         }
     }
 
@@ -63,6 +90,16 @@ class VsyncAligner(refreshRateHz: Float) {
             if (running) Choreographer.getInstance().postFrameCallback(callback)
         }
     }.also { it.start() }
+
+    /** Restart before MediaCodec produces the next picture. The handler
+     * remains available for render reports while the display is still. */
+    fun onVideoInput() {
+        if (running && sampling.onInput(System.nanoTime())) {
+            renderHandler?.post {
+                if (running) Choreographer.getInstance().postFrameCallback(callback)
+            }
+        }
+    }
 
     /** Leave a refresh for the first picture, then use the next slot
      * instead of waiting out the full Desk jitter target. */

@@ -10,6 +10,36 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class ThumbnailReaderTest {
+    @Test
+    fun previewAllocationBoundsIncludePortraitAndRejectOverflow() {
+        assertTrue(validThumbnailSize(ThumbnailWire.WIDTH, ThumbnailWire.HEIGHT))
+        assertTrue(validThumbnailSize(1080, 1920))
+        assertTrue(!validThumbnailSize(1920, 1081))
+        assertTrue(!validThumbnailSize(0, 1))
+        assertTrue(!validThumbnailSize(Int.MAX_VALUE, Int.MAX_VALUE))
+    }
+
+    @Test
+    fun chromaSamplesRespectPlaneOffsetRowPaddingAndPixelStride() {
+        val bytes = ByteBuffer.wrap(byteArrayOf(0, 12, 24, 36, 48, 0, 0, -1, 74, 22, 33))
+        bytes.position(1)
+        val u = ThumbnailPlane(bytes.slice(), 6, 2)
+        bytes.position(2)
+        val v = ThumbnailPlane(bytes.slice(), 6, 2)
+        assertEquals(36, u[1, 0])
+        assertEquals(255, u[0, 1])
+        assertEquals(74, v[0, 1])
+        assertEquals(33, v[1, 1])
+    }
+
+    @Test
+    fun previewColorsAreOpaqueAndClampOutOfRangeChannels() {
+        assertEquals(0xff000000.toInt(), thumbnailColor(16, 128, 128))
+        assertEquals(0xffffffff.toInt(), thumbnailColor(235, 128, 128))
+        assertEquals(0xffff0000.toInt(), thumbnailColor(62, 102, 241))
+        assertEquals(0xff0000ff.toInt(), thumbnailColor(32, 241, 117))
+    }
+
     private fun ack(): ThumbnailReader.Packet {
         val payload = ByteBuffer.allocate(21).order(ByteOrder.BIG_ENDIAN).apply {
             put(0)

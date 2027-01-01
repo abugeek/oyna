@@ -82,6 +82,7 @@
     <string name="forget_everything_confirm">Будут удалены имя и ключи Oyna на этом телефоне, все добавленные устройства и все сохранённые настройки, а приложение вернётся к первому запуску. На других устройствах этот телефон останется в списке, пока вы не удалите его там.</string>
     <string name="forget_everything_done">Всё забыто</string>
     <string name="forget_everything_cancelled">Ничего не удалено</string>
+    <string name="forget_everything_partial">Некоторые данные не удалось удалить. Попробуйте ещё раз.</string>
     <string name="host_too_old">На %1$s старая версия Oyna. Обновите там Oyna и откройте снова.</string>
     <string name="session_opening">Открываем %1$s…</string>
     <string name="session_reconnecting">Переподключение…</string>

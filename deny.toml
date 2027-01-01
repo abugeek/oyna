@@ -7,16 +7,7 @@ feature-depth = 1
 [advisories]
 yanked = "deny"
 unmaintained = "workspace"
-ignore = [
-    # zstd / zstd-safe / zstd-sys advisories:
-    # Codec refactoring in WS-04/WS-11 upgrades zstd.
-    { id = "RUSTSEC-2026-0391", reason = "Stream abandonment flaw in zstd; codec refactoring in WS-04/WS-11 upgrades zstd (review: 2026-11-15)" },
-    { id = "RUSTSEC-2026-0398", reason = "Seekable decompress flaw in zstd-safe; codec refactoring in WS-04/WS-11 upgrades zstd (review: 2026-11-15)" },
-    { id = "RUSTSEC-2026-0403", reason = "Legacy frame flaw in zstd-safe; codec refactoring in WS-04/WS-11 upgrades zstd (review: 2026-11-15)" },
-    { id = "RUSTSEC-2026-0410", reason = "Wasm-only allocator shim corruption in zstd-sys; not targeting wasm (review: 2026-11-15)" },
-    # clipboard-win yanked version pulled transitively by arboard 3.7.0.
-    { crate = "clipboard-win@5.4.1", reason = "Transitive dependency via arboard 3.7.0; review on next arboard bump (review: 2026-11-15)" },
-]
+ignore = []
 
 [licenses]
 allow = [

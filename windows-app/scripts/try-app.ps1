@@ -253,6 +253,9 @@ function Swipe-Card($process) {
     $card = Find-Card $process 'YoursGrid' 10
     $card.SetFocus()
     Start-Sleep -Milliseconds 500
+    # The list may have been redrawn meanwhile, which leaves the old card without a place.
+    $card = Find-Card $process 'YoursGrid' 10
+    if (-not $card) { throw 'the card is gone' }
     $at = $card.Current.BoundingRectangle
     $x, $y = [int]($at.X + $at.Width / 2), [int]($at.Y + $at.Height / 2)
     [Hand]::Swipe($x, $y, 170)

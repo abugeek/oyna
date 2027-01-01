@@ -84,7 +84,11 @@ adb shell am instrument -w \
   oyna.abugeek.android.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-Android loads the viewer and transport libraries on a worker when a nearby paired device appears or the confirmation for a pinned link opens. Automatic quality checks decoder limits there too. The worker initializes the viewer activity, decoder and audio player classes so ART can verify their code before the tap. Discovery and dialogs never allocate a decoder. The viewer creates its remote text editor only when the person opens the keyboard.
+Android loads the viewer and transport libraries on a worker when a nearby paired device appears or the confirmation for a pinned link opens. Automatic quality checks decoder limits there too. The worker initializes the viewer activity, decoder and audio player classes so ART can verify their code before the tap. This preparation does not allocate a decoder. The viewer creates its remote text editor only when the person opens the keyboard.
+
+A My Devices preview uses its own authenticated host capture and Android decoder. The Devices screen waits 700 ms before requesting it. Leaving the screen cancels pending previews. The 30-second refresh interval starts when a fetch begins. A first eligible card can hold a low-latency Wi-Fi lock for up to 850 ms and hand it to a confirmed launch. The lock itself opens no connection.
+
+For a separate preview check, add `-e startupWaitForPreview true` to the command above. Use a My Devices card with thumbnail permission. A view-only Mac refuses thumbnail requests. The test waits for the preview before tapping. Keep these results separate from immediate taps. The preview never counts as a session frame.
 
 On Android a paired card tap or a confirmed pinned link can start TCP and TLS while the viewer activity opens. The tap still starts the timer. The viewer must claim the single-use launch ticket within 1.5 seconds with the same endpoint, identity and pairing mode. The confirmed dial can prove the token on a verified TLS channel. Only the claiming viewer can exchange identities or send HELLO. Scanned links, one-off access and file selection keep their existing flow. A failed device handshake still requires device TLS.
 
@@ -140,6 +144,58 @@ The original run lost the route for 5.51, 4.32 and 3.97 seconds. The first recon
 With the rebuilt Mac host under build and test load, the Wi-Fi route was absent for 6.93, 6.50 and 4.68 seconds. Fresh video appeared 1,125.3, 1,062.9 and 1,248.6 ms after route return. All three reconnects succeeded. None triggered the retry. The unit test `lost_start_callback_refreshes_once_without_requesting_a_still` exercises the missing callback path. The physical sessions do not establish a latency improvement from that change.
 
 In a separate connected session the Mac showed a still panel, with audio off. After five seconds of settling, a fresh host process transferred 232,924 bytes out and 23,624 bytes in over 60 seconds, or 34.2 kbit/s combined. Process CPU averaged 0.68% of one logical core for the Mac host and 81.5% for the Android debug viewer. Samples used five-second deltas of macOS process time, Android process ticks and host network byte counters. Reject intervals with decreasing byte counters. This measures an open, visible stream. Disconnected standby, other viewers and long-run battery drain remain unverified. The phone was externally powered throughout the sample.
+
+#### Windows decoder startup and Android idle CPU
+
+These comparisons used `88f67e54` as the baseline and temporary paired identities over the LAN. The Windows PC had an RTX 5070. Each attempt launched a new Release WinUI process and used the normal device connection with HEVC over encrypted UDP. The test entry point skipped navigation and started the timer at `OpenDevice`. Each row includes 20 DXGI presentations. The decoder interval runs from encoded video arrival through the first D3D11 output texture. It includes any wait for the UI, device setup and queued input. Each timing column gives median / p95 in ms.
+
+| Source | Viewer | Video to decoded | Connect to Present return | Under 300 ms |
+| --- | --- | ---: | ---: | ---: |
+| Replayed 1280 × 720 clip | Baseline | 155.1 / 205.8 | 208.4 / 272.5 | 20/20 |
+| Same clip | Early creation | 97.2 / 147.5 | 153.4 / 216.9 | 20/20 |
+| Live 1114 × 720 Mac desktop | Baseline | 82.0 / 164.6 | 242.2 / 344.8 | 16/20 |
+| Same desktop | Early creation | 48.8 / 55.5 | 205.0 / 241.6 | 19/20 |
+
+The viewer starts composition and decoder setup on a worker when the first negotiated format arrives. The UI owns attachment, resizing and fallback to the popup surface. Closing or renegotiating discards any unclaimed presenter. Capture exclusion keeps its window-bound setup. The previous 739.9 ms baseline did not reproduce in this comparison. The slowest updated live attempt took 415.7 ms, including 302.8 ms before the first video arrived.
+
+The HONOR X8 ran an isolated Android debug build with H.264 over encrypted UDP, 30 fps, audio off and no controller. Each still-screen session used a fresh Mac host, five seconds of settling and 12 five-second samples of Android process and main-thread CPU ticks. The table reports fractions of a single logical core and combined host network traffic. The main thread is included in the process total.
+
+| Viewer | Process CPU | Main thread CPU | kbit/s |
+| --- | ---: | ---: | ---: |
+| Baseline | 79.33% | 44.00% | 4.26 |
+| Updated | 20.87% | 1.62% | 7.46 |
+
+The updated run had one extra burst of video. No bandwidth or battery saving is inferred. The Android viewer stops polling absent controllers, starts pointer repeats on stick motion, samples vsync while frames are arriving and uses a 25 ms socket timeout after 150 ms of silence. Incoming packets wake the socket immediately. Startup, active media and pending NACK copies keep the 3 ms timeout. After the still panel closed, decoded frames reached the display again. Four additional authenticated Android opens failed during Mac capture startup before this final sample and provided no usable idle data.
+
+In a separate run on the updated Android build, all 20 paired device card taps reached the first Surface render callback. The median was 249.2 ms and p95 was 366.3 ms. Only 15 of 20 taps finished under 300 ms. This test starts at the tap, while the Windows timings above start at the native connection call.
+
+#### Mac capture recovery and Android card previews
+
+The Rust Mac host reissues a shareable-content query once if ScreenCaptureKit drops the completion block. The two waits share the original ten-second deadline. A capture start callback lost after the still-image deadline now takes the same single restart path as an earlier loss. Explicit errors and timeouts do not request a retry.
+
+On the Mac with Screen Recording access, run `cargo test -p oyna-host-macos --lib dropped_listing_recovers_a_live_screen_sample -- --ignored`. This test discards the initial lookup callback, then requires a fresh ScreenCaptureKit listing and a live screen buffer. A fallback still cannot satisfy the assertion. This check passed. All 20 separate Release host self-tests produced a keyframe at 1114 × 720 and 30 fps. None lost a callback naturally.
+
+On the HONOR X8 a permitted H.264 thumbnail from a synthetic clip reached the decoder but the vendor surface format was incompatible with the RGBA reader. The Android app now prefers a software component for the still, reads flexible YUV planes with their individual strides and converts the cropped image to a bitmap. This leaves the normal viewer's hardware decode path unchanged. The phone displayed the preview and then presented a separate session frame in all three clip trials. Two session frames arrived under 300 ms. The initial view-only check and the incompatible reader both stopped before a tap.
+
+The live test used the paired card on the physical HONOR X8. USB carried instrumentation. An isolated debug app with onboarding already complete used device TLS over Wi-Fi and encrypted UDP video. The same updated Release Rust Mac host streamed the desktop at 1114 × 720, H.264, 30 fps, view-only, with audio and refresh switching off. The timer ran from the card click to the first MediaCodec surface presentation timestamp. Each block started a fresh host and phone process, then opened the card 20 times. The first open counts.
+
+The first four blocks ran in the order update, reference (`88df07cb`), reference, update. A reference run stopped on discovery before tap 18. Its 17 presentations are kept separate and the entire block was repeated. The update met the budget 33/40 times and the reference 30/40. After the TCP experiment below, a final pair of blocks recorded 12/20 and 14/20 respectively. All 120 timed clicks in the six complete comparison blocks presented. The table includes all six blocks. Times are median / nearest-rank p95 in ms.
+
+| Metric | Reference | Deferred previews |
+| --- | ---: | ---: |
+| Below 300 ms | 44/60 | 45/60 |
+| Click to presentation | 254.5 / 445.2 | 249.1 / 520.6 |
+| Repeat clicks only (57 per build) | 249.6 / 445.2 | 248.9 / 546.7 |
+| Host capture to keyframe | 94.6 / 167.8 | 70.9 / 102.1 |
+| TCP | 8.3 / 39.4 | 16.4 / 70.6 |
+| Stream ready to first video | 104.0 / 229.4 | 84.3 / 135.3 |
+| Click to first decoder output | 209.2 / 336.9 | 199.8 / 330.5 |
+| Decoder output to presentation | 44.2 / 141.0 | 44.7 / 158.9 |
+| Extra paused host captures | 60 | 0 |
+
+The update avoided overlapping preview capture and reduced first video delivery time in these blocks. End-to-end p95 got worse. Mac and Wi-Fi load varied. Neither build reached the target. All six first opens exceeded 300 ms. Of the 15 late updated taps, ten had decoded a picture before the deadline. The longest took 867.4 ms, including 514.4 ms after decoder output. Another spent 335 ms connecting TCP. During a separate heavy build, the same scheduling change before the thumbnail decoder fix reached 7/20 under budget with a 341.5 ms median and 521.3 ms p95. All 20 presented.
+
+An experiment let the first card claim its pending preview's unused TCP socket and perform fresh device TLS. It reused 39/40 sockets. TCP took 4.4 / 12.2 ms, but TLS took 27.6 / 121.2 ms. Only 22/40 clicks met the budget with 279.1 / 449.2 ms overall. The experiment was discarded.
 
 ### Live first-frame checks
 

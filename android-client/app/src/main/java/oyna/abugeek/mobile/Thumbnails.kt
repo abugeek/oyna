@@ -1,11 +1,11 @@
 package oyna.abugeek.mobile
 
 import android.graphics.Bitmap
-import android.graphics.ColorSpace
-import android.graphics.PixelFormat
-import android.hardware.HardwareBuffer
-import android.media.ImageReader
+import android.graphics.ImageFormat
+import android.media.Image
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.SystemClock
 import android.util.Log
@@ -165,18 +165,27 @@ object ThumbnailFetcher {
     /** Decodes the keyframe into a bitmap; null when this phone cannot. H.264 and HEVC only. */
     fun decode(picture: ThumbnailPicture): Bitmap? {
         if (picture.codec == VideoCodec.AV1) return null
-        val reader = ImageReader.newInstance(
-            picture.width, picture.height, PixelFormat.RGBA_8888, 2,
-            HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
-        )
-        val codec = MediaCodec.createDecoderByType(picture.codec.mime)
+        if (!validThumbnailSize(picture.width, picture.height)) return null
+        val mime = picture.codec.mime
+        val format = MediaFormat.createVideoFormat(mime, picture.width, picture.height)
+        format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+        // One small still should leave the hardware decoder free for the
+        // live stream. The default component remains available as a fallback.
+        val software = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull {
+            !it.isEncoder && it.isSoftwareOnly && mime in it.supportedTypes &&
+                it.getCapabilitiesForType(mime).isFormatSupported(format)
+        }
+        val codec = software?.let { runCatching { MediaCodec.createByCodecName(it.name) }.getOrNull() }
+            ?: MediaCodec.createDecoderByType(mime)
         try {
-            val format = MediaFormat.createVideoFormat(picture.codec.mime, picture.width, picture.height)
-            codec.configure(format, reader.surface, null, 0)
+            codec.configure(format, null, null, 0)
             codec.start()
             val inIndex = codec.dequeueInputBuffer(500_000)
             if (inIndex < 0) return null
-            codec.getInputBuffer(inIndex)?.apply { clear(); put(picture.keyframe) }
+            val input = codec.getInputBuffer(inIndex) ?: return null
+            input.clear()
+            if (input.remaining() < picture.keyframe.size) return null
+            input.put(picture.keyframe)
             codec.queueInputBuffer(inIndex, 0, picture.keyframe.size, 0, MediaCodec.BUFFER_FLAG_KEY_FRAME)
             val endIndex = codec.dequeueInputBuffer(500_000)
             if (endIndex >= 0) codec.queueInputBuffer(endIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
@@ -185,21 +194,15 @@ object ThumbnailFetcher {
             while (SystemClock.elapsedRealtime() < deadline) {
                 val out = codec.dequeueOutputBuffer(info, 100_000)
                 if (out >= 0) {
-                    codec.releaseOutputBuffer(out, info.size > 0)
-                    if (info.size > 0) break
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return null
-                }
-            }
-            val imageDeadline = SystemClock.elapsedRealtime() + 500
-            while (SystemClock.elapsedRealtime() < imageDeadline) {
-                reader.acquireLatestImage()?.use { image ->
-                    val buffer = image.hardwareBuffer ?: return null
-                    buffer.use {
-                        val wrapped = Bitmap.wrapHardwareBuffer(it, ColorSpace.get(ColorSpace.Named.SRGB)) ?: return null
-                        return wrapped.copy(Bitmap.Config.ARGB_8888, false)
+                    try {
+                        if (info.size > 0) {
+                            return codec.getOutputImage(out)?.use { it.thumbnail() }
+                        }
+                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return null
+                    } finally {
+                        codec.releaseOutputBuffer(out, false)
                     }
                 }
-                SystemClock.sleep(20)
             }
             return null
         } catch (error: Exception) {
@@ -208,7 +211,45 @@ object ThumbnailFetcher {
         } finally {
             runCatching { codec.stop() }
             codec.release()
-            reader.close()
         }
     }
+
+    // Decoder surfaces can use opaque vendor formats that an RGBA ImageReader
+    // rejects. Read the negotiated flexible YUV planes, including row padding
+    // and the pixel stride of interleaved chroma.
+    private fun Image.thumbnail(): Bitmap? {
+        if (format != ImageFormat.YUV_420_888) return null
+        val crop = cropRect
+        val width = crop.width()
+        val height = crop.height()
+        if (!validThumbnailSize(width, height)) return null
+        val (y, u, v) = planes.map { ThumbnailPlane(it.buffer.slice(), it.rowStride, it.pixelStride) }
+        val pixels = IntArray(width * height)
+        var index = 0
+        for (row in crop.top until crop.bottom) {
+            for (col in crop.left until crop.right) {
+                pixels[index++] = thumbnailColor(y[col, row], u[col / 2, row / 2], v[col / 2, row / 2])
+            }
+        }
+        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+    }
+}
+
+// Validate both the peer ACK and the actual output crop before allocation.
+internal fun validThumbnailSize(width: Int, height: Int): Boolean =
+    width in 1..1920 && height in 1..1920 && width * height <= 1920 * 1080
+
+internal class ThumbnailPlane(private val bytes: ByteBuffer, private val rowStride: Int, private val pixelStride: Int) {
+    operator fun get(x: Int, y: Int): Int = bytes.get(y * rowStride + x * pixelStride).toInt() and 255
+}
+
+// Limited-range BT.709, the color matrix used by the Mac capture encoder.
+internal fun thumbnailColor(y: Int, u: Int, v: Int): Int {
+    val luma = 298 * (y - 16) + 128
+    val cb = u - 128
+    val cr = v - 128
+    val red = ((luma + 459 * cr) shr 8).coerceIn(0, 255)
+    val green = ((luma - 55 * cb - 136 * cr) shr 8).coerceIn(0, 255)
+    val blue = ((luma + 541 * cb) shr 8).coerceIn(0, 255)
+    return (255 shl 24) or (red shl 16) or (green shl 8) or blue
 }

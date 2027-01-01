@@ -169,6 +169,7 @@
     <string name="forget_everything">Olvidar todo…</string>
     <string name="forget_everything_done">Todo olvidado</string>
     <string name="forget_everything_cancelled">No se eliminó nada</string>
+    <string name="forget_everything_partial">No se pudieron eliminar algunos datos. Inténtalo de nuevo.</string>
     <string name="pair_save_device">Guardar dispositivo</string>
     <string name="pair_add_to_mine">Añadir a Mis dispositivos</string>
     <string name="pair_my_own_device">Es mi propio dispositivo</string>

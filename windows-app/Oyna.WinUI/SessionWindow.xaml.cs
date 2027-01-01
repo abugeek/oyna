@@ -45,6 +45,7 @@ public sealed partial class SessionWindow : Window
     private bool _modeUpdating;
     private IntPtr _presenter;
     private StartupFrames? _startupFrames = new();
+    private OpeningPresenter? _openingPresenter;
     private long _openedAt, _streamAt, _videoAt;
     private bool _reportedStartup;
     private StreamInfo _info;
@@ -1105,6 +1106,34 @@ public sealed partial class SessionWindow : Window
         }
     }
 
+    // A composition swap chain needs no HWND. Start D3D11 and the decoder
+    // as soon as the negotiated format arrives, while WinUI is activating
+    // the window. Never create a surface of arbitrary size from a peer ACK.
+    // Capture exclusion still uses the UI path with the real window handle.
+    private static IntPtr PrepareComposition(StreamInfo info)
+    {
+        if (info.Width is < 2 or > 4096 || info.Height is < 2 or > 4096 ||
+            (long)info.Width * info.Height > 3840 * 2160 ||
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OYNA_PRESENTER_PRIVATE")))
+            return IntPtr.Zero;
+
+        return Native.oyna_presenter_create_composition(
+            IntPtr.Zero, info.Width, info.Height, info.Codec, info.Width, info.Height, info.Fps);
+    }
+
+    private async Task AttachWhenReadyAsync(StreamInfo info, StartupFrames incoming, Task<IntPtr> creation)
+    {
+        try
+        {
+            await creation.ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            Log.Write("presenter", $"early setup failed: {error.Message}");
+        }
+        Post(() => HandleInfo(info, incoming));
+    }
+
     private void HandleInfo(StreamInfo info, StartupFrames incoming)
     {
         // Several display changes can arrive before the UI thread runs.
@@ -1120,7 +1149,18 @@ public sealed partial class SessionWindow : Window
             $"transport={info.Transport} encrypted={info.Encrypted} input_space={info.InputSpace}");
         ResizeToStream(info);
         EnsurePresenter(incoming);
+        lock (_presenterGate)
+        {
+            // Fullscreen, a failed open or a different surface may have won.
+            DiscardOpeningPresenter();
+        }
         UpdateModeUi();
+    }
+
+    private void DiscardOpeningPresenter()
+    {
+        _openingPresenter?.Discard();
+        _openingPresenter = null;
     }
 
     private void ResizeToStream(StreamInfo info)
@@ -1203,14 +1243,18 @@ public sealed partial class SessionWindow : Window
     private bool TryCreateCompositionPresenter()
     {
         var (width, height) = CompositionSize();
-        var presenter = Native.oyna_presenter_create_composition(
-            WinRT.Interop.WindowNative.GetWindowHandle(this),
-            width,
-            height,
-            _info.Codec,
-            _info.Width,
-            _info.Height,
-            _info.Fps);
+        var presenter = _openingPresenter?.Take() ?? IntPtr.Zero;
+        if (presenter != IntPtr.Zero)
+        {
+            if (width != _info.Width || height != _info.Height)
+                _ = Native.oyna_presenter_resize(presenter, width, height);
+        }
+        else
+        {
+            presenter = Native.oyna_presenter_create_composition(
+                WinRT.Interop.WindowNative.GetWindowHandle(this),
+                width, height, _info.Codec, _info.Width, _info.Height, _info.Fps);
+        }
         if (presenter == IntPtr.Zero)
         {
             Log.Write("presenter", $"composition create failed: {Native.LastError()}");
@@ -1868,6 +1912,7 @@ public sealed partial class SessionWindow : Window
         }
         lock (_presenterGate)
         {
+            DiscardOpeningPresenter();
             _startupFrames = null;
             if (_presenter != IntPtr.Zero)
             {
@@ -2637,13 +2682,27 @@ public sealed partial class SessionWindow : Window
         // Frames following this ACK belong to the new decoder, even if a
         // presenter for the previous stream is still active on the UI thread.
         StartupFrames incoming;
+        var copy = *info;
+        Task<IntPtr>? creation = null;
         lock (window._presenterGate)
         {
-            if (!first) window._startupFrames = new StartupFrames();
+            if (Volatile.Read(ref window._stopped) != 0) return;
+            if (first && !window._fullscreen)
+            {
+                creation = Task.Run(() => PrepareComposition(copy));
+                window._openingPresenter = new OpeningPresenter(creation, Native.oyna_presenter_destroy);
+            }
+            if (!first)
+            {
+                window.DiscardOpeningPresenter();
+                window._startupFrames = new StartupFrames();
+            }
             incoming = window._startupFrames ??= new StartupFrames();
         }
-        var copy = *info;
-        window.Post(() => window.HandleInfo(copy, incoming));
+        if (creation != null)
+            _ = window.AttachWhenReadyAsync(copy, incoming, creation);
+        else
+            window.Post(() => window.HandleInfo(copy, incoming));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

@@ -1,7 +1,7 @@
 namespace Oyna.WinUI;
 
-/// OnInfo posts presenter creation to the UI thread. Video callbacks can run
-/// before that post. Keep a decodable prefix until the presenter takes over.
+/// Video callbacks can run before the UI attaches the swap chain.
+/// Keep a decodable prefix until the presenter takes over.
 /// The session serializes access with its presenter lock.
 internal sealed class StartupFrames
 {
@@ -32,5 +32,31 @@ internal sealed class StartupFrames
         }
         _frames.Add(new Frame(bytes.ToArray(), pts, keyframe));
         _bytes += bytes.Length;
+    }
+}
+
+/// One background composition surface per first stream. The session gate
+/// serializes adoption and cancellation. Closing a window never waits for
+/// the device driver, even if the UI dispatch never runs.
+internal sealed class OpeningPresenter(Task<IntPtr> creation, Action<IntPtr> destroy)
+{
+    private Task<IntPtr>? _pending = creation;
+
+    internal IntPtr Take()
+    {
+        if (_pending is not { IsCompletedSuccessfully: true } ready) return IntPtr.Zero;
+        _pending = null;
+        return ready.Result;
+    }
+
+    internal void Discard()
+    {
+        if (_pending is not { } pending) return;
+        _pending = null;
+        _ = pending.ContinueWith(result =>
+        {
+            if (result.IsCompletedSuccessfully && result.Result != IntPtr.Zero)
+                destroy(result.Result);
+        }, TaskScheduler.Default);
     }
 }
