@@ -9,6 +9,7 @@ use oyna_core::{
     server_name, session_keys,
 };
 use oyna_pairing::{PairingKey, UpgradeIdentity, open_paired_auto};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
@@ -125,16 +126,26 @@ pub async fn pair_with_choice(
     runtime: &DeviceRuntime,
     prompt: &dyn PairingPrompt,
 ) -> Result<(PairedPeer, PairingTier), DeviceError> {
-    tokio::time::timeout(PAIRING_TIMEOUT, run_pairing(stream, runtime, prompt))
-        .await
-        .map_err(|_| DeviceError::Timeout)?
+    let (paired, mut tls) =
+        tokio::time::timeout(PAIRING_TIMEOUT, run_pairing(stream, runtime, prompt))
+            .await
+            .map_err(|_| DeviceError::Timeout)??;
+    wait_for_host(&mut tls).await;
+    Ok(paired)
+}
+
+// The host drops TLS after storing us, which may require Windows Hello.
+// Pairing already succeeded, so this best-effort wait has its own deadline.
+async fn wait_for_host(tls: &mut TlsStream<TcpStream>) {
+    // ignore-ok: EOF, read error, data and timeout all end the wait successfully.
+    let _ = tokio::time::timeout(Duration::from_secs(60), tls.read(&mut [0])).await;
 }
 
 async fn run_pairing(
     stream: TcpStream,
     runtime: &DeviceRuntime,
     prompt: &dyn PairingPrompt,
-) -> Result<(PairedPeer, PairingTier), DeviceError> {
+) -> Result<((PairedPeer, PairingTier), TlsStream<TcpStream>), DeviceError> {
     let config = client_config(runtime.identity(), PeerVerification::AnyKeyForPairing)?;
     let mut tls = TlsConnector::from(config)
         .connect(pairing_server_name(), stream)
@@ -174,7 +185,7 @@ async fn run_pairing(
     // host decides when the visit is over.
     keep_paired(runtime, &peer, tier, oyna_core::ONCE_LIFETIME)?;
     tracing::debug!(peer = %peer.name, "paired device kept");
-    Ok((peer, tier))
+    Ok(((peer, tier), tls))
 }
 
 /// Pairs with a host using scan to pair. The phone read `payload` from the QR code.
@@ -183,16 +194,19 @@ pub async fn pair_with_scan(
     runtime: &DeviceRuntime,
     payload: oyna_core::ScanPayload,
 ) -> Result<PairedPeer, DeviceError> {
-    tokio::time::timeout(PAIRING_TIMEOUT, run_scan_pairing(stream, runtime, payload))
-        .await
-        .map_err(|_| DeviceError::Timeout)?
+    let (peer, mut tls) =
+        tokio::time::timeout(PAIRING_TIMEOUT, run_scan_pairing(stream, runtime, payload))
+            .await
+            .map_err(|_| DeviceError::Timeout)??;
+    wait_for_host(&mut tls).await;
+    Ok(peer)
 }
 
 async fn run_scan_pairing(
     stream: TcpStream,
     runtime: &DeviceRuntime,
     payload: oyna_core::ScanPayload,
-) -> Result<PairedPeer, DeviceError> {
+) -> Result<(PairedPeer, TlsStream<TcpStream>), DeviceError> {
     let config = client_config(runtime.identity(), PeerVerification::AnyKeyForPairing)?;
     let mut tls = TlsConnector::from(config)
         .connect(pairing_server_name(), stream)
@@ -243,7 +257,7 @@ async fn run_scan_pairing(
         .ok_or(DeviceError::Protocol("pairing not finished"))?;
     let tier = session.tier().unwrap_or(PairingTier::Saved);
     keep_paired(runtime, &peer, tier, oyna_core::ONCE_LIFETIME)?;
-    Ok(peer)
+    Ok((peer, tls))
 }
 
 /// Connects with an old long pairing code. When the host can upgrade, both

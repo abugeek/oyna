@@ -499,6 +499,7 @@ struct DeviceManageSheet: View {
     @ObservedObject var model: ViewerModel
     let onDismiss: () -> Void
 
+    @State private var universal: Bool?
     @State private var nicknameText: String
     @State private var confirmRemove = false
 
@@ -538,6 +539,32 @@ struct DeviceManageSheet: View {
                     }
                 }
 
+                if device.tier == .mine, let center = MacDrop.center {
+                    Section {
+                        Toggle(L("devices.universal", "Universal clipboard"), isOn: Binding(
+                            get: { universal ?? false },
+                            set: { on in
+                                do {
+                                    try center.setUniversalClipboard(device.publicKey, on: on)
+                                    universal = on
+                                } catch {
+                                    model.deviceActionError = "\(error)"
+                                }
+                            }
+                        ))
+                        .disabled(universal == nil)
+                        .onAppear {
+                            do {
+                                universal = try center.universalClipboard(device.publicKey)
+                            } catch {
+                                model.deviceActionError = "\(error)"
+                            }
+                        }
+                    } footer: {
+                        Text(L("devices.universal_hint", "With Receiving on, copied text replaces this computer’s clipboard at once and may stay in its history. Oyna can’t recognise passwords without a privacy mark."))
+                    }
+                }
+
                 if device.tier == .saved {
                     Section(L("devices.saved_options", "Permissions & consent")) {
                         Toggle(L("devices.ask_each_time", "Ask me each time"), isOn: Binding(
@@ -574,7 +601,7 @@ struct DeviceManageSheet: View {
             .formStyle(.grouped)
         }
         .padding(20)
-        .frame(width: 440, height: device.tier == .saved ? 430 : 320)
+        .frame(width: 440, height: 430)
         .confirmationDialog(
             Text(LF("devices.remove_title", "Remove %@?", device.displayName)),
             isPresented: $confirmRemove

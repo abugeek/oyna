@@ -1515,7 +1515,12 @@ public sealed partial class MainWindow : Window
             else
                 CancelPreconnect();
             _openSessions[sessionKey] = window;
-            window.Closed += (_, _) => _openSessions.Remove(sessionKey);
+            UpdateClipboardSessions();
+            window.Closed += (_, _) =>
+            {
+                _openSessions.Remove(sessionKey);
+                UpdateClipboardSessions();
+            };
             window.Activate();
             window.Start();
         }
@@ -1559,12 +1564,19 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private bool _hostChanging;
+
+    private void UpdateClipboardSessions() =>
+        _drops?.Clipboard.SetSessions(_host, _hostChanging || _openSessions.Count != 0);
+
     private async Task StartSharingAsync(bool fromUserToggle = false)
     {
         if (_host != IntPtr.Zero)
         {
             return;
         }
+        _hostChanging = true;
+        UpdateClipboardSessions();
         ShareStatusText.Text = Strings.Get("main.turning_on");
         ShareToggle.IsEnabled = false;
         try
@@ -1601,6 +1613,8 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
+            _hostChanging = false;
+            UpdateClipboardSessions();
             ShareToggle.IsEnabled = true;
         }
     }
@@ -1617,7 +1631,9 @@ public sealed partial class MainWindow : Window
         SendFilesButton.IsEnabled = true;
         SendFilesCard.Visibility = Visibility.Collapsed;
         var handle = _host;
+        _hostChanging = handle != IntPtr.Zero;
         _host = IntPtr.Zero;
+        UpdateClipboardSessions();
         ShowSharingOff();
         // Nobody can be connected once sharing is off; drop "Connected now".
         _lastViewerCount = -1;
@@ -1636,6 +1652,8 @@ public sealed partial class MainWindow : Window
                 Native.oyna_host_free(handle);
             });
             ShowSharingOff();
+            _hostChanging = false;
+            UpdateClipboardSessions();
             Log.Write("host", "sharing stopped");
         }
         catch (Exception exception)
@@ -1929,6 +1947,7 @@ public sealed partial class MainWindow : Window
 
     private void RefreshShareStatus()
     {
+        UpdateClipboardSessions();
         if (_host == IntPtr.Zero)
         {
             return;

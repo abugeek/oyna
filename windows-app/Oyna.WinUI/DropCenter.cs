@@ -20,6 +20,7 @@ internal sealed class DropCenter : IDisposable
     private GCHandle _self;
     private IntPtr _drop;
     private bool _receives;
+    internal UniversalClipboard Clipboard { get; } = new();
 
     private DropWindow? _window;
     private DispatcherQueueTimer? _closing;
@@ -84,12 +85,14 @@ internal sealed class DropCenter : IDisposable
         set
         {
             _receives = value;
-            _ = Native.oyna_drop_set_receiving(_drop, value ? Native.DropKnown : Native.DropOff);
+            if (!value) Clipboard.SetReceiving(false);
+            var result = Native.oyna_drop_set_receiving(_drop, value ? Native.DropKnown : Native.DropOff);
+            if (value) Clipboard.SetReceiving(result == Native.Ok);
         }
     }
 
     /// <summary>Null when Drop can't start; the log says why.</summary>
-    internal static unsafe DropCenter? Start(IntPtr identity, bool receives, string folder)
+    internal static unsafe DropCenter? Start(IntPtr identity, IntPtr hwnd, bool receives, string folder)
     {
         Folder = folder;
         var center = new DropCenter(DispatcherQueue.GetForCurrentThread(), receives);
@@ -102,6 +105,7 @@ internal sealed class DropCenter : IDisposable
             center._self.Free();
             return null;
         }
+        center.Clipboard.Start(center._drop, hwnd, GCHandle.ToIntPtr(center._self));
         center.Receives = receives;
         return center;
     }
@@ -113,6 +117,7 @@ internal sealed class DropCenter : IDisposable
         {
             return;
         }
+        Clipboard.Stop();
         Leave();
         var drop = _drop;
         _drop = IntPtr.Zero;

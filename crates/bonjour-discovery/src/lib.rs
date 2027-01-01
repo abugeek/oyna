@@ -246,6 +246,25 @@ pub struct OynaHost {
     pub drop: Option<bool>,
 }
 
+/// Suppress our own advertisement even when its address missed the local snapshot.
+pub fn remove_own_hosts(
+    hosts: &mut Vec<OynaHost>,
+    own: &oyna_core::AdvertisingKey,
+    now: std::time::SystemTime,
+) {
+    if allow_localhost_discovery() {
+        return;
+    }
+    let expected = own.expected_rids(now);
+    hosts.retain(|host| {
+        !host
+            .rid
+            .as_deref()
+            .and_then(rid_from_hex)
+            .is_some_and(|rid| expected.iter().any(|id| id.bytes == rid))
+    });
+}
+
 /// Turns anonymous scans into the names this device already knows (plan 14 A).
 ///
 /// For every scan whose `rid` matches today's or yesterday's value for a
@@ -685,6 +704,22 @@ mod tests {
             Some(device.device_id().to_string().as_str())
         );
         assert!(hosts[0].paired);
+
+        let own = oyna_core::AdvertisingKey::from_bytes([3; 32]);
+        let mut stranger = neutral.clone();
+        stranger.rid = Some(oyna_core::rid_hex(&[5; 8]));
+        hosts.push(stranger);
+        for id in own.expected_rids(now) {
+            hosts.push(OynaHost {
+                rid: Some(oyna_core::rid_hex(&id.bytes)),
+                ..neutral.clone()
+            });
+        }
+        remove_own_hosts(&mut hosts, &own, now);
+        assert_eq!(hosts.len(), if allow_localhost_discovery() { 4 } else { 2 });
+        assert!(hosts[0].paired);
+        assert!(!hosts[1].paired);
+        assert_eq!(hosts[1].name, neutral.name);
     }
 
     #[test]

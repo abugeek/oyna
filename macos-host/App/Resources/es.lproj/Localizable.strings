@@ -86,6 +86,8 @@
 "devices.stale_keep" = "Conservar";
 "devices.ask_each_time" = "Preguntarme cada vez";
 "devices.clipboard" = "Portapapeles";
+"devices.universal" = "Portapapeles universal";
+"devices.universal_hint" = "Con la recepción activa, el texto copiado reemplaza al instante el contenido del portapapeles de este equipo y puede quedar en el historial. Oyna no reconoce contraseñas sin marca de privacidad.";
 "devices.files" = "Archivos";
 "devices.make_mine" = "Hacerlo mi dispositivo";
 "devices.rename" = "Cambiar nombre…";

@@ -35,6 +35,10 @@ pub trait HostObserver: Send + Sync {
     /// is. Always sent right after it, for the same `peer`.
     fn session_identified(&self, _peer: SocketAddr, _viewer: &ViewerLabel) {}
 
+    /// A normal session or a promoted pre-connect, before media is released.
+    /// Stays active through pauses until session_ended.
+    fn session_activated(&self, _peer: SocketAddr) {}
+
     /// A viewer's session ended, for any reason.
     fn session_ended(&self, _peer: SocketAddr) {}
 

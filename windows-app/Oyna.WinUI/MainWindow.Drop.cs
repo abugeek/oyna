@@ -140,12 +140,14 @@ public sealed partial class MainWindow
         _updatingReceiving = true;
         ReceivingCombo.SelectedIndex = _memory.ReceivesFiles ? 0 : 1;
         _updatingReceiving = false;
-        _drops = DropCenter.Start(App.Identity, _memory.ReceivesFiles, _memory.DropFolder);
+        _drops = DropCenter.Start(App.Identity, WinRT.Interop.WindowNative.GetWindowHandle(this),
+            _memory.ReceivesFiles, _memory.DropFolder);
         if (_drops is null)
         {
             ReceivingPanel.Visibility = Visibility.Collapsed;
             return;
         }
+        UpdateClipboardSessions();
         _drops.ReadyChanged += () =>
         {
             _nextScan = 0;

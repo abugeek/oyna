@@ -205,6 +205,7 @@ pub trait HostEvents: Send + Sync {
     /// Terminal listener errors, including a port already in use at startup.
     fn host_failed(&self, message: String);
     fn session_started(&self, peer: String, can_control: bool);
+    fn session_activated(&self, peer: String);
     /// Who the viewer just reported by `session_started` is: its trust
     /// record's name (`None` for a visitor), how it was let in, and its
     /// 32-byte device key (`None` for a visitor), so the device list can show
@@ -436,6 +437,10 @@ impl HostObserver for EventBridge {
     fn session_started(&self, peer: SocketAddr, can_control: bool) {
         self.viewers.fetch_add(1, Ordering::Relaxed);
         self.foreign.session_started(peer.to_string(), can_control);
+    }
+
+    fn session_activated(&self, peer: SocketAddr) {
+        self.foreign.session_activated(peer.to_string());
     }
 
     fn session_identified(&self, peer: SocketAddr, viewer: &oyna_host_engine::ViewerLabel) {

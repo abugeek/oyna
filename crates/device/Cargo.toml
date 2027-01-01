@@ -22,7 +22,7 @@ windows = { version = "0.62.2", features = ["Foundation", "Security_Credentials_
 [dev-dependencies]
 oyna-policy = { path = "../stream-policy" }
 tempfile = "3"
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 
 [lints]
 workspace = true

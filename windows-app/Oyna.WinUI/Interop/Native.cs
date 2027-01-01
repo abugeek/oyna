@@ -13,7 +13,7 @@ internal static unsafe partial class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 26;
+    internal const uint AbiVersionExpected = 27;
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte oyna_output_preset(byte code);
@@ -702,6 +702,7 @@ internal struct HostStatus
     public int ControllerDriver;
     /// <summary>Pads a viewer attached and this host refused (ABI 10).</summary>
     public uint PadsRefused;
+    public uint Activated;
 }
 
 [StructLayout(LayoutKind.Sequential)]

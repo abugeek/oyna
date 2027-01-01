@@ -15,8 +15,10 @@ enum MacDrop {
             // list again whenever another handle has saved it.
             let device = try TrustedDeviceStore.open(HostIdentity.defaultDeviceDirectory())
             let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-            return DropCenter(core: device.core, folder: downloads.appendingPathComponent("Oyna", isDirectory: true),
-                              platformWord: "Mac") { _ in L("drop.saved_downloads", "Saved to Downloads") }
+            let center = DropCenter(core: device.core, folder: downloads.appendingPathComponent("Oyna", isDirectory: true),
+                                    platformWord: "Mac") { _ in L("drop.saved_downloads", "Saved to Downloads") }
+            center.onClipboardReceiver = UniversalClipboard.shared.attach
+            return center
         } catch {
             log("drop: cannot open this Mac's identity: \(error)")
             return nil

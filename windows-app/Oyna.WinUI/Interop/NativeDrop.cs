@@ -45,6 +45,25 @@ internal static unsafe partial class Native
     internal static extern int oyna_drop_set_receiving(IntPtr drop, int receiving);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_drop_clipboard_start(
+        IntPtr drop,
+        delegate* unmanaged[Cdecl]<void*, ulong*, ulong*, int> local,
+        delegate* unmanaged[Cdecl]<void*, byte*, nuint, ulong, byte*, int> write,
+        void* userData);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_drop_clipboard_set_active(IntPtr drop, int active);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_drop_clipboard_copied(IntPtr drop, byte* text, nuint len, ulong token);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_drop_universal_clipboard(IntPtr drop, byte* key);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_drop_set_universal_clipboard(IntPtr drop, byte* key, int on);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_drop_refresh(IntPtr drop);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

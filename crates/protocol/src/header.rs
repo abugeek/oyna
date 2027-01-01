@@ -125,6 +125,11 @@ pub enum PacketType {
     /// Either side: a picture on the clipboard, one PNG or JPEG file. Only to a
     /// peer that said it takes them (see `clipboard_picture`).
     ClipboardPicture = 55,
+    ClipboardReady = 56,
+    ClipboardAnnounce = 57,
+    ClipboardPull = 58,
+    ClipboardText = 59,
+    ClipboardGone = 60,
 }
 
 impl PacketType {
@@ -192,6 +197,11 @@ impl PacketType {
             Self::DeviceAction => "deviceAction",
             Self::SharedItem => "sharedItem",
             Self::ClipboardPicture => "clipboardPicture",
+            Self::ClipboardReady => "clipboardReady",
+            Self::ClipboardAnnounce => "clipboardAnnounce",
+            Self::ClipboardPull => "clipboardPull",
+            Self::ClipboardText => "clipboardText",
+            Self::ClipboardGone => "clipboardGone",
         }
     }
 
@@ -253,6 +263,11 @@ impl PacketType {
             53 => Some(Self::DeviceAction),
             54 => Some(Self::SharedItem),
             55 => Some(Self::ClipboardPicture),
+            56 => Some(Self::ClipboardReady),
+            57 => Some(Self::ClipboardAnnounce),
+            58 => Some(Self::ClipboardPull),
+            59 => Some(Self::ClipboardText),
+            60 => Some(Self::ClipboardGone),
             _ => None,
         }
     }
@@ -354,6 +369,11 @@ pub const TYPE_DEVICE_ACTION: u8 = PacketType::DeviceAction.wire_id();
 pub const TYPE_LISTEN: u8 = PacketType::Listen.wire_id();
 /// Either side: a picture on the clipboard.
 pub const TYPE_CLIPBOARD_PICTURE: u8 = PacketType::ClipboardPicture.wire_id();
+pub const TYPE_CLIPBOARD_READY: u8 = PacketType::ClipboardReady.wire_id();
+pub const TYPE_CLIPBOARD_ANNOUNCE: u8 = PacketType::ClipboardAnnounce.wire_id();
+pub const TYPE_CLIPBOARD_PULL: u8 = PacketType::ClipboardPull.wire_id();
+pub const TYPE_CLIPBOARD_TEXT: u8 = PacketType::ClipboardText.wire_id();
+pub const TYPE_CLIPBOARD_GONE: u8 = PacketType::ClipboardGone.wire_id();
 
 /// Decoded OYN1 header.
 ///
@@ -820,6 +840,11 @@ mod tests {
             (TYPE_DEVICE_ACTION, PacketType::DeviceAction),
             (TYPE_SHARED_ITEM, PacketType::SharedItem),
             (TYPE_CLIPBOARD_PICTURE, PacketType::ClipboardPicture),
+            (TYPE_CLIPBOARD_READY, PacketType::ClipboardReady),
+            (TYPE_CLIPBOARD_ANNOUNCE, PacketType::ClipboardAnnounce),
+            (TYPE_CLIPBOARD_PULL, PacketType::ClipboardPull),
+            (TYPE_CLIPBOARD_TEXT, PacketType::ClipboardText),
+            (TYPE_CLIPBOARD_GONE, PacketType::ClipboardGone),
         ];
         for (value, kind) in constants {
             assert_eq!(value, kind.wire_id(), "{kind:?}");
