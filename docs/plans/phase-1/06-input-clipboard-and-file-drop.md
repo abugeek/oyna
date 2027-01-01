@@ -87,6 +87,8 @@ changes; host → viewer transfers.
 
 ### B. Clipboard sync
 
+The later [feature matrix, section 2](../../tasks/27-device-tiers-once-saved-my-devices/FEATURE_MATRIX.md) replaces the visitor rule. Visitors never get clipboard access, even with control.
+
 - Automatic, text only, both directions, only with the `clipboard` permission:
   - Windows → Mac: on session window focus-in and on `Clipboard.ContentChanged`
     while focused, send type 14 if the text changed (hash compare).

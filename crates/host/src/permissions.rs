@@ -28,8 +28,8 @@
 //! | gamepad input | | | ✓ | | ✓ | ✓ | ✓ |
 //! | input batch (TCP mirror) | | | ✓ | | ✓ | ✓ | ✓ |
 //! | input batch (sealed UDP) | | | ✓ | | ✓ | ✓ | ✓ |
-//! | clipboard read | | | ✓ | | ✓ | ✓ | |
-//! | clipboard write | | | ✓ | | ✓ | ✓ | |
+//! | clipboard read | | | | | ✓ | ✓ | |
+//! | clipboard write | | | | | ✓ | ✓ | |
 //! | file transfer | | | ✓* | | | ✓ | |
 //! | audio control | | | ✓ | | ✓ | ✓ | |
 //! | select display | | | ✓ | | ✓ | ✓ | |
@@ -41,7 +41,8 @@
 //! | close display stream | | | ✓ | | ✓ | ✓ | |
 //!
 //! Rules this encodes (plan 13 rule 3): input and every control-driven action
-//! require `control`; clipboard read and write require `control`; files need
+//! require control. Clipboard access also requires a trusted device with
+//! the clipboard grant. Visitors never get clipboard access. Files need
 //! the `files` grant *and* control; view-only accepts none of them; a one-off
 //! visitor gets control only after [`crate::admission::ONE_OFF_CONTROL_DELAY`];
 //! any admitted viewer may read capabilities and request a keyframe.
@@ -94,7 +95,7 @@ pub enum HostAction {
     UdpInput,
     /// `CONTROL_CLIPBOARD_READ`: sends the host clipboard to the viewer.
     ClipboardRead,
-    /// `TYPE_CLIPBOARD`: writes the viewer's text to the host clipboard.
+    /// Writes the viewer's text or picture to the host clipboard.
     ClipboardWrite,
     /// `TYPE_FILE_OFFER` / `TYPE_FILE_DATA` / `TYPE_FILE_CANCEL`.
     FileTransfer,
@@ -204,8 +205,8 @@ const ANY_ADMITTED: PermissionRow = PermissionRow {
     controller_only: true,
 };
 
-/// A paired device with control, and nobody else. A still picture of the
-/// screen fetched without opening a session is offered only to the person's
+/// A trusted device with control. Clipboard and thumbnail grants are checked
+/// separately. A thumbnail is offered only to the person's
 /// own trusted devices: never to a one-off visitor, a watch-only viewer or a
 /// controller-only guest, whatever they could see once a session is open.
 /// Admission also clears [`ViewerAccess::thumbnails_granted`] for a trusted
@@ -253,8 +254,8 @@ pub static PERMISSIONS: PermissionTable = PermissionTable([
     WITH_CONTROL_OR_CONTROLLER, // GamepadInput
     WITH_CONTROL_OR_CONTROLLER, // InputBatch
     WITH_CONTROL_OR_CONTROLLER, // UdpInput
-    WITH_CONTROL,               // ClipboardRead
-    WITH_CONTROL,               // ClipboardWrite
+    TRUSTED_DEVICE_ONLY,        // ClipboardRead
+    TRUSTED_DEVICE_ONLY,        // ClipboardWrite
     WITH_FILES,                 // FileTransfer
     WITH_CONTROL,               // AudioControl
     WITH_CONTROL,               // SelectDisplay
@@ -381,11 +382,11 @@ mod tests {
         ),
         (
             HostAction::ClipboardRead,
-            [false, false, true, false, true, true, false],
+            [false, false, false, false, true, true, false],
         ),
         (
             HostAction::ClipboardWrite,
-            [false, false, true, false, true, true, false],
+            [false, false, false, false, true, true, false],
         ),
         (
             HostAction::FileTransfer,
@@ -544,13 +545,19 @@ mod tests {
         for action in [
             HostAction::PointerInput,
             HostAction::KeyInput,
-            HostAction::ClipboardRead,
             HostAction::SetFps,
             HostAction::OpenDisplayStream,
         ] {
             assert!(!access.allows(action, before), "{action:?} at 9.999 s");
             assert!(access.allows(action, at), "{action:?} at 10.000 s");
             assert!(access.allows(action, after), "{action:?} at 10.001 s");
+        }
+
+        for action in [HostAction::ClipboardRead, HostAction::ClipboardWrite] {
+            assert!(!access.allows(action, before));
+            assert!(!access.allows(action, at));
+            assert!(!access.allows(action, after));
+            assert!(!access.may_eventually_allow(action));
         }
 
         // Capabilities never wait. A visitor may ask to send files once
