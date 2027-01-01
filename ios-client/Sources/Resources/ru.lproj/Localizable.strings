@@ -603,3 +603,10 @@
 "Enter" = "Ввод";
 "Resume video" = "Возобновить видео";
 "Pause video" = "Приостановить видео";
+"Universal clipboard" = "Универсальный буфер обмена";
+"Copy text there, then choose Paste from on its card here. This device can receive text only. Oyna can't tell which copies are private here. Receiving must be on." = "Текст, скопированный на том устройстве, можно вставить здесь через «Вставить с». Это устройство может только принимать текст. Oyna не может определить, какие копии здесь конфиденциальны. Включите «Приём файлов».";
+"Paste from %@" = "Вставить с %@";
+"just now" = "только что";
+"1 min ago" = "1 мин назад";
+"Copied here. Paste in your app." = "Скопировано сюда. Вставьте в нужном приложении.";
+"Can't get this copy. Open Oyna on %@ and copy again." = "Не удалось получить копию. Откройте Oyna на %@ и скопируйте текст ещё раз.";

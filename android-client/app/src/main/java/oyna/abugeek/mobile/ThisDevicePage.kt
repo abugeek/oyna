@@ -170,7 +170,21 @@ class ThisDevicePage(
                     activity.setDevicePermissions(device, device.permissions.copy(files = it), ::updated)
                 }
                 Action(R.string.saved_make_mine) { confirmPromoteToMine(device, displayName(device)) }
-            } else Text(string(R.string.my_devices_footer))
+            } else {
+                Text(string(R.string.my_devices_footer))
+                val core = DeviceCore.opened()
+                var enabled by remember(device.publicKey.toList()) {
+                    mutableStateOf(runCatching { core?.universalClipboard(device.publicKey) }.getOrNull())
+                }
+                Option(string(R.string.copy_universal), enabled == true, string(R.string.copy_help), enabled != null) { on ->
+                    val ok = runCatching { requireNotNull(core).setUniversalClipboard(device.publicKey, on) }.isSuccess
+                    if (ok) {
+                        enabled = on
+                        UniversalClipboard.peers()
+                    }
+                    updated(ok)
+                }
+            }
             Action(R.string.card_rename) { dialog.dismiss(); rename(device) }
             Action(R.string.card_remove_device) { dialog.dismiss(); confirmRemove(device) }
         }.setPositiveButton(R.string.close, null).show()

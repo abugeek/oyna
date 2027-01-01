@@ -167,6 +167,11 @@ fun DevicesScreen(
                 PermissionsBanner(onDismiss, onReview)
             }
         }
+        if (UniversalClipboard.canShare) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                TextButton(onClick = UniversalClipboard::share) { Text(stringResource(R.string.copy_share)) }
+            }
+        }
         if (state.cards.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyDevices(state.discoveryFailed, onScan, onAddress)
@@ -357,6 +362,17 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.section(
                         }
                         if (!card.filesOnly) action(R.string.card_open, DeviceAction.Open)
                         if (card.mine && card.online && !card.filesOnly && !card.loginWindow) action(R.string.listen_here, DeviceAction.Listen)
+                        if (card.mine) card.batteryKey?.let { key ->
+                            UniversalClipboard.ages[key]?.let { age ->
+                                DropdownMenuItem(
+                                    text = { Column {
+                                        Text(stringResource(R.string.copy_from, card.name))
+                                        Text(stringResource(age), style = MaterialTheme.typography.bodySmall)
+                                    } },
+                                    onClick = { expanded = false; UniversalClipboard.paste(key) },
+                                )
+                            }
+                        }
                         if (card.shared) action(R.string.sharebox_shared, DeviceAction.Shared)
                         if (card.quick) action(R.string.quick_quick, DeviceAction.Quick)
                         if (card.canWake) action(R.string.card_wake, DeviceAction.Wake)

@@ -8,6 +8,7 @@ pub type Id = [u8; 16];
 pub enum Expected {
     Ready,
     Announce,
+    AnnounceOrPull,
     Pull(Id),
     Reply(Id, usize),
 }
@@ -31,10 +32,9 @@ impl Expected {
         }
         let sizes = match (self, h.packet_type().ok()?) {
             (Self::Ready, Type::ClipboardReady) => (1usize, 0),
-            (Self::Announce, Type::ClipboardAnnounce) => (22, 0),
-            (Self::Pull(_), Type::ClipboardPull) | (Self::Reply(..), Type::ClipboardGone) => {
-                (16, 0)
-            }
+            (Self::Announce | Self::AnnounceOrPull, Type::ClipboardAnnounce) => (22, 0),
+            (Self::Pull(_) | Self::AnnounceOrPull, Type::ClipboardPull)
+            | (Self::Reply(..), Type::ClipboardGone) => (16, 0),
             (Self::Reply(_, n), Type::ClipboardText) if (1..=CLIPBOARD_LIMIT).contains(&n) => {
                 (16, n)
             }
@@ -47,7 +47,8 @@ impl Expected {
     pub fn accepts(self, prefix: &[u8]) -> bool {
         match self {
             Self::Ready => matches!(prefix, [0 | 1]),
-            Self::Announce => announcement(prefix).is_some(),
+            Self::AnnounceOrPull if prefix.len() == 16 => prefix != [0; 16],
+            Self::Announce | Self::AnnounceOrPull => announcement(prefix).is_some(),
             Self::Pull(id) | Self::Reply(id, _) => id != [0; 16] && prefix == id,
         }
     }
@@ -64,8 +65,8 @@ pub fn announcement(bytes: &[u8]) -> Option<(Id, usize, u8)> {
     .then_some((id, n, b[21]))
 }
 
-pub fn ready() -> Vec<u8> {
-    packet(Type::ClipboardReady.wire_id(), 0, &[1])
+pub fn ready(mode: u8) -> Vec<u8> {
+    packet(Type::ClipboardReady.wire_id(), 0, &[mode])
 }
 
 pub fn announce(id: Id, n: usize, life: u8) -> Option<Vec<u8>> {
@@ -106,7 +107,10 @@ mod tests {
     fn strict_frames() {
         let id = [1; 16];
         for (state, frame) in [
-            (Expected::Ready, Some(ready())),
+            (Expected::Ready, Some(ready(1))),
+            (Expected::Ready, Some(ready(0))),
+            (Expected::AnnounceOrPull, announce(id, 1, 1)),
+            (Expected::AnnounceOrPull, pull(id)),
             (Expected::Announce, announce(id, 65536, 120)),
             (Expected::Pull(id), pull(id)),
             (Expected::Reply(id, 2), reply(id, Some("é"))),
@@ -135,6 +139,7 @@ mod tests {
                 frame[i] ^= 1;
             }
         }
+        assert!(!Expected::AnnounceOrPull.accepts(&[0; 16]));
         assert!(!Expected::Ready.accepts(&[2]));
         assert!(!Expected::Reply(id, 1).accepts(&[2; 16]));
         assert!(!Expected::Pull([0; 16]).accepts(&[0; 16]));

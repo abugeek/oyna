@@ -661,7 +661,6 @@ final class ClientSession {
         pasteboard.string = text
         ClipboardSyncSetting.lastSyncedChangeCount = pasteboard.changeCount
         copiedHere = false
-        logger.info("clipboard sync: from computer chars=\(text.count, privacy: .public)")
     }
 
     /// The start of a session: whether something was copied here since the last
@@ -670,7 +669,7 @@ final class ClientSession {
         guard syncStartPending else { return false }
         syncStartPending = false
         let pasteboard = UIPasteboard.general
-        guard let last = ClipboardSyncSetting.lastSyncedChangeCount, last != pasteboard.changeCount,
+        guard !PhoneDrop.clipboard.isOwnCopy, let last = ClipboardSyncSetting.lastSyncedChangeCount, last != pasteboard.changeCount,
               pasteboard.hasStrings || (clipboardPicturesOffered && pasteboard.hasImages) else { return false }
         copiedHere = true
         return true
@@ -690,7 +689,6 @@ final class ClientSession {
         clipboardText = nil
         ClipboardSyncSetting.lastSyncedChangeCount = pasteboard.changeCount
         copiedHere = false
-        logger.info("clipboard: picture from computer bytes=\(picture.count, privacy: .public)")
         if !synced { tell(String(localized: "Copied the computer's clipboard to this device.")) }
     }
 

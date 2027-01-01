@@ -8,6 +8,7 @@ struct DeviceAccessView: View {
     let key: Data
     @Environment(\.dismiss) private var dismiss
     @State private var device: TrustedDevice?
+    @State private var universal = false
     @State private var nickname = ""
     @State private var error: String?
     @State private var confirmsRemove = false
@@ -32,8 +33,16 @@ struct DeviceAccessView: View {
                     Text("Only this device shows this nickname.")
                 }
                 if device.kind == .personal {
-                    Section {} footer: {
-                        Text("Your own devices share clipboard, files and more, and learn about each other.")
+                    Section {
+                        Toggle("Universal clipboard", isOn: Binding(
+                            get: { universal },
+                            set: { on in change("That setting couldn't be saved. Try again.") {
+                                try PhoneDrop.center.setUniversalClipboard(key, on: on)
+                                PhoneDrop.clipboard.refresh()
+                            } }
+                        ))
+                    } footer: {
+                        Text("Copy text there, then choose Paste from on its card here. This device can receive text only. Oyna can't tell which copies are private here. Receiving must be on.")
                     }
                 } else {
                     Section("Access") {
@@ -74,6 +83,7 @@ struct DeviceAccessView: View {
 
     private func load() {
         device = try? CoreDevice.shared.core.trustedDevices().first { $0.publicKey == key }
+        universal = device?.kind == .personal && (try? PhoneDrop.center.universalClipboard(key)) == true
     }
 
     private func change(_ failure: String.LocalizationValue, _ work: () throws -> Void) {

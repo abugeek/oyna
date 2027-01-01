@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 
 struct ClientRootView: View {
+    @ObservedObject private var share = ScreenShare.shared
     @State private var session = ClientSession()
     @State private var onboarding = OnboardingStore()
     @State private var whatsNewEntry: WhatsNewEntry?
@@ -97,7 +98,18 @@ struct ClientRootView: View {
                 session.updateConstraints()
             }
         }
-        .onChange(of: scenePhase) {
+        .onChange(of: session.isConnecting || session.isConnected || share.isOn) {
+            PhoneDrop.clipboard.update()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+            PhoneDrop.clipboard.update(unlocked: false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            PhoneDrop.clipboard.update()
+        }
+        .onChange(of: scenePhase, initial: true) { old, _ in
+            PhoneDrop.clipboard.scene(scenePhase, session: session)
+            guard old != scenePhase else { return }
             switch scenePhase {
             case .background:
                 session.suspend()

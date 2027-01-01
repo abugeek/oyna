@@ -28,3 +28,16 @@ import Testing
     #expect(!ClipboardCopy.isOwnWrite(3, written: 2))
     #expect(!ClipboardCopy.isOwnWrite(2, written: nil))
 }
+
+@Test func mobileClipboardNoticeAge() {
+    #expect(ClipboardCopy.isJustNow(ageMs: 0))
+    #expect(ClipboardCopy.isJustNow(ageMs: 59_999))
+    #expect(!ClipboardCopy.isJustNow(ageMs: 60_000))
+    #expect(!ClipboardCopy.isJustNow(ageMs: 119_999))
+}
+
+@Test func mobilePasteRequiresAnActiveUnchangedClipboard() {
+    #expect(ClipboardCopy.mayPaste(active: true, expected: 0, current: 0))
+    #expect(!ClipboardCopy.mayPaste(active: false, expected: 0, current: 0))
+    #expect(!ClipboardCopy.mayPaste(active: true, expected: 1, current: 2))
+}

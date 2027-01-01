@@ -368,4 +368,15 @@
     <string name="empty_help">Asegúrate de que Oyna está abierto en el otro dispositivo y de que ambos están en la misma red Wi-Fi.</string>
     <string name="add_type_hint">Código de seis dígitos</string>
     <string name="quality_respect_battery_saver">Gastar menos batería con el Ahorro de batería</string>
+    <string name="copy_universal">Portapapeles universal</string>
+    <string name="copy_help">Usa Pegar desde para pegar aquí el texto copiado en ese dispositivo. Oyna no puede leer el portapapeles en segundo plano. La Recepción debe estar activada.</string>
+    <string name="copy_from">Pegar desde %1$s</string>
+    <string name="copy_now">ahora mismo</string>
+    <string name="copy_minute">hace 1 min</string>
+    <string name="copy_here">Texto copiado aquí. Pégalo en tu aplicación.</string>
+    <string name="copy_failed">No se pudo obtener. Vuelve a copiar el texto allí.</string>
+    <string name="copy_share">Compartir texto copiado</string>
+    <string name="copy_shared">Tus otros dispositivos pueden pegarlo durante 2 minutos.</string>
+    <string name="copy_private">La copia es privada. Oyna no la compartió.</string>
+    <string name="copy_unavailable">No se pudo. Copia texto sin formato y reinténtalo.</string>
 </resources>

@@ -227,11 +227,14 @@ impl DropService {
         if !state.receiving {
             state.action = None;
             self.clear_share();
-            self.set_clipboard_active(false);
         }
         state.nearby_until =
             (receiving == Receiving::Everyone).then(|| Instant::now() + NEARBY_WINDOW);
         state.declines.clear();
+        drop(state);
+        if receiving == Receiving::Off {
+            self.set_clipboard_active(false);
+        }
         tracing::info!(?receiving, "Drop receiving changed");
     }
 

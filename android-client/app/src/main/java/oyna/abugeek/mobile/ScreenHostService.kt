@@ -147,6 +147,7 @@ class ScreenHostService : Service() {
             return START_NOT_STICKY
         }
         systemSelection = intent?.getBooleanExtra("systemSelection", false) == true
+        UniversalClipboard.sharing(true)
         startInForeground()
         try {
             start(resultCode, data)
@@ -1652,6 +1653,7 @@ class ScreenHostService : Service() {
         runCatching { display?.release() }
         runCatching { projection?.stop() }
         Log.i(TAG, "screen host stopped")
+        UniversalClipboard.sharing(false)
         super.onDestroy()
     }
 

@@ -23,6 +23,7 @@
 		278FD3A4DBAF86BBF71FBFB9 /* ClientSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA9C39F0F52DB7B6D3CF79B5 /* ClientSession.swift */; };
 		29650DFEC793212B74F59E52 /* ClipboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 598388551EEF9F03D2F26847 /* ClipboardView.swift */; };
 		2B3101335B6E2F33F585B739 /* steps.json in Resources */ = {isa = PBXBuildFile; fileRef = 2442733100BCF39C5A462FF9 /* steps.json */; };
+		322EED09F7E7B0CAE8527A4B /* UniversalClipboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDE2EAA8D99CC91EA3AFAA8C /* UniversalClipboard.swift */; };
 		3256B21D4F885A1B3A57DDEF /* ConnectionSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E655982BF224D1B86620546 /* ConnectionSettings.swift */; };
 		413790A130978FED167CF692 /* OynaStreamCore in Frameworks */ = {isa = PBXBuildFile; productRef = 406E45FB3DA8BE79EE2BB24A /* OynaStreamCore */; };
 		443C38170CA9933CFCCDA231 /* StreamCallbacks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 238B9D61B4F1B6133233EBD6 /* StreamCallbacks.swift */; };
@@ -171,6 +172,7 @@
 		BBDA48E0851C9D92E5AF2B7E /* HostTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostTransport.swift; sourceTree = "<group>"; };
 		BE89517290BF637F48FED8C6 /* ClientError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientError.swift; sourceTree = "<group>"; };
 		C8E05124B6174641A2E3807A /* StreamingUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamingUITests.swift; sourceTree = "<group>"; };
+		CDE2EAA8D99CC91EA3AFAA8C /* UniversalClipboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UniversalClipboard.swift; sourceTree = "<group>"; };
 		D2831988DF6363267D6896BD /* DecodedImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecodedImage.swift; sourceTree = "<group>"; };
 		D53D35BFE6B8096DCABB8445 /* OynaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OynaApp.swift; sourceTree = "<group>"; };
 		DB2C43BE786641C51E15ABB6 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
@@ -361,6 +363,7 @@
 				8152F5861307FFD93F9EADF0 /* StoredData.swift */,
 				96431511D98304FCAA8A69D9 /* TouchPadLayoutStore.swift */,
 				51F219E549AEC56D90C5ABD0 /* TouchPadOverlay.swift */,
+				CDE2EAA8D99CC91EA3AFAA8C /* UniversalClipboard.swift */,
 				DC0DC41B48FD51C8E8D60A98 /* ViewerControls.swift */,
 			);
 			path = App;
@@ -634,6 +637,7 @@
 				E250869D7B3505D8DFB5FDD1 /* TouchPadLayoutStore.swift in Sources */,
 				E571E2E7B3029F0AA1E63009 /* TouchPadOverlay.swift in Sources */,
 				EAB9FE55D8CAAFC0733DA787 /* UDPTransport.swift in Sources */,
+				322EED09F7E7B0CAE8527A4B /* UniversalClipboard.swift in Sources */,
 				52B82DF46DFFD1B1FBA185BB /* VideoDecoder.swift in Sources */,
 				BC44CC9FBB1F3567E4E31D07 /* VideoLayerView.swift in Sources */,
 				B64ACC739115A9EA90973297 /* VideoPresenter.swift in Sources */,

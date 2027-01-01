@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 /// Drop on this iPhone or iPad: where received files go, and the photo to send.
 @MainActor
 enum PhoneDrop {
+    static let clipboard = UniversalClipboard()
     static let center = DropCenter(core: CoreDevice.shared.core, folder: inbox,
                                    platformWord: UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone",
                                    deliver: deliver)
@@ -17,6 +18,7 @@ enum PhoneDrop {
     private static let inbox = URL.applicationSupportDirectory.appending(path: "Oyna/received", directoryHint: .isDirectory)
 
     static func start() {
+        center.onClipboardReceiver = clipboard.attach
         center.start()
         // The app was closed between saving a file and handing it on.
         let left = (try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil,

@@ -9,6 +9,7 @@ fuzz_target!(|data: &[u8]| {
     for state in [
         Expected::Ready,
         Expected::Announce,
+        Expected::AnnounceOrPull,
         Expected::Pull([1; 16]),
         Expected::Reply([1; 16], body.len().saturating_sub(16)),
     ] {
