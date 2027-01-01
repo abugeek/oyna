@@ -254,16 +254,21 @@ class SettingsSheet(private val activity: ConnectActivity) {
      */
     private fun forgetEverything() {
         Thread({
-            val erased = runCatching { DeviceCore.forgetEverything(activity) }
+            val result = runCatching { DeviceCore.forgetEverything(activity) }
                 .onFailure { Log.w("OynaSettings", "forget everything failed", it) }
-                .getOrDefault(false)
+            val partial = result.exceptionOrNull() is IncompleteWipe
+            val erased = result.getOrDefault(false)
             activity.runOnUiThread {
                 Toast.makeText(
                     activity,
-                    if (erased) R.string.forget_everything_done else R.string.forget_everything_cancelled,
+                    when {
+                        erased -> R.string.forget_everything_done
+                        partial -> R.string.forget_everything_partial
+                        else -> R.string.forget_everything_cancelled
+                    },
                     Toast.LENGTH_LONG,
                 ).show()
-                if (erased) {
+                if (erased || partial) {
                     // It still knows the old identity.
                     PhoneDrop.stop()
                     activity.recreate()

@@ -144,10 +144,10 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
         set(value) { DeviceCore.unlockTimestamp = value }
 
     /** Deletes the wrapping key. The sealed stores become unreadable even if a
-     * copy survives somewhere. */
-    fun deleteWrappingKey() {
-        runCatching { keyStore.deleteEntry(ALIAS) }
-            .onFailure { Log.w(TAG, "could not delete the wrapping key: $it") }
+     * copy survives somewhere. Returns whether the key is gone. */
+    fun deleteWrappingKey(): Boolean {
+        if (keyStore.containsAlias(ALIAS)) keyStore.deleteEntry(ALIAS)
+        return !keyStore.containsAlias(ALIAS)
     }
 
     private fun loadOrCreateKey(): SecretKey {
@@ -269,7 +269,9 @@ object DeviceCore {
      * Android Keystore wrapping key (so a recovered file would still be
      * useless), then the preferences that remember the host, onboarding and
      * chosen quality. Returns false when the person cancelled the unlock;
-     * nothing is deleted in that case.
+     * nothing is deleted in that case. Every step runs even when one fails;
+     * then it throws [IncompleteWipe], so the app never says all is gone when
+     * something is left.
      */
     fun forgetEverything(context: Context): Boolean {
         val keyStore = AndroidPlatformKeyStore()
@@ -284,18 +286,35 @@ object DeviceCore {
         synchronized(this) {
             core = null
         }
-        context.filesDir.resolve("device").deleteRecursively()
-        keyStore.deleteWrappingKey()
-        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            .takeIf { it.containsAlias("oyna-host-identity-v2") }
-            ?.deleteEntry("oyna-host-identity-v2") }
-        HostSessionHistory.clear(context)
-        for (name in listOf("oyna_connect", "stream_quality", "oyna_pairing", "oyna_settings", "oyna_onboarding",
-            "session_controls", HostActivity.PREFS)) {
-            context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
-        }
+        val preferences = listOf("oyna_connect", "stream_quality", "oyna_pairing", "oyna_settings", "oyna_onboarding",
+            "session_controls", "oyna_host_history", HostActivity.PREFS)
+        val left = failedSteps(
+            listOf<Pair<String, () -> Boolean>>(
+                "device files" to { context.filesDir.resolve("device").deleteRecursively() },
+                "wrapping key" to { keyStore.deleteWrappingKey() },
+                "host key" to {
+                    val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                    if (store.containsAlias(HOST_KEY_ALIAS)) store.deleteEntry(HOST_KEY_ALIAS)
+                    !store.containsAlias(HOST_KEY_ALIAS)
+                },
+                // Also drops the copy held in memory, which would be written back.
+                "session history" to { HostSessionHistory.clear(context); true },
+            ) + preferences.map { name ->
+                name to { context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit() }
+            },
+        )
         unlockTimestamp = 0
+        if (left.isNotEmpty()) throw IncompleteWipe(left)
         Log.i(TAG, "forget everything: identity, pairings, keys and settings deleted")
         return true
     }
 }
+
+private const val HOST_KEY_ALIAS = "oyna-host-identity-v2"
+
+/** Some of what "Forget everything" promises to delete is still on the phone. */
+class IncompleteWipe(val left: List<String>) : Exception("could not delete: ${left.joinToString()}")
+
+/** Runs every step, also after one fails, and returns the names of those that returned false or threw. */
+internal fun failedSteps(steps: List<Pair<String, () -> Boolean>>): List<String> =
+    steps.filterNot { (_, step) -> runCatching(step).getOrDefault(false) }.map { it.first }

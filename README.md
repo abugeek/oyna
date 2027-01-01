@@ -1,7 +1,7 @@
 # Oyna 🍎🪟📱
 ### Unified Remote Desktop, Screen Sharing & Low-Latency Game Streaming Studio
 
-**Oyna** is an ultra-low-latency, cross-platform remote desktop and screen sharing studio built in Rust and 100% native client/host applications for Windows (WinUI 3), macOS (AppKit), iOS (Swift), and Android (Kotlin). Designed to aggregate all your devices (Windows PCs, Apple Macs, Android devices) onto a single screen, Oyna delivers sub-15ms glass-to-glass latency for gaming, razor-sharp text for coding, and pairing by comparing a 6-digit code and emblem on both screens.
+**Oyna** is an ultra-low-latency, cross-platform remote desktop and screen sharing studio built in Rust and 100% native client/host applications for Windows (WinUI 3), macOS (AppKit), iOS (Swift), and Android (Kotlin). Designed to aggregate all your devices (Windows PCs, Apple Macs, Android devices) onto a single screen, Oyna is built for low-latency gaming, sharp text for coding, and pairing by comparing a 6-digit code and emblem on both screens.
 
 ---
 
@@ -10,16 +10,16 @@
 ### 1. Unified Hardware-Accelerated Streaming Core
 - **Windows Host & Client**: Direct in-process DXGI Desktop Duplication with Nvidia NVENC (H.264/AV1) and WMF MFT fallback; native WinUI 3 viewer with Direct3D 11 / Media Foundation presentation.
 - **macOS Host & Client**: Native ScreenCaptureKit capture and AppKit viewer with VideoToolbox hardware HEVC/H.264 encoding and panel-refresh synchronization (up to 144 Hz).
-- **iOS Client**: Native Swift client for iPhone and iPad with hardware video decoding.
-- **Android Client**: Native Kotlin client with `MediaCodec` hardware decoding and touchscreen/gamepad input.
+- **iPhone and iPad**: Native Swift app with hardware video decoding. It can also share its own screen, view only.
+- **Android**: Native Kotlin app with `MediaCodec` hardware decoding and touchscreen/gamepad input. It can also share its own screen.
 
 ### 2. Pinned Pairing & LAN Auto-Discovery
 - **mDNS Auto-Discovery**: Hosts automatically advertise `_oyna._tcp` over Bonjour/mDNS, populating nearby devices into an interactive dashboard on startup.
 - **Pairing code**: A host shows a long code (its certificate pin plus a secret token). Viewers pin the certificate and authenticate inside an encrypted **TLS 1.3** tunnel. The old 6-digit PIN mode was removed because it was not secure; devices now pair by comparing a 6-digit code and emblem on both screens, see `docs/design/phase-0-core-and-trust.md`.
 
 ### 3. Dual Optimization Presets: Desk Mode vs. Game Mode
-- **💼 Desk Mode (60 fps)**: High-quality constant-quality encoding (high CQ target) tuned for razor-sharp text in IDEs, code editors, and spreadsheets without chroma subsampling artifacts.
-- **🎮 Game Mode (120/144 fps)**: Low-latency CBR rate control with a single-frame VBV buffer and immediate packet pacing to minimize glass-to-glass latency down to sub-15ms.
+- **💼 Desk Mode (60 fps)**: High-quality constant-quality encoding (high CQ target) tuned for sharp text in IDEs, code editors, and spreadsheets. Video is 4:2:0.
+- **🎮 Game Mode (120/144 fps)**: Low-latency CBR rate control with a single-frame VBV buffer and immediate packet pacing. The target is 20 ms or less at 120 fps (see `docs/roadmap.md`); it has not been measured with a camera yet.
 - **Pointer Lock Camera Look**: Automatically engages pointer capture sending protocol `action: 4` signed relative mouse deltas (`dx`/`dy`) for true 3D/FPS game camera control.
 
 ### 4. Controller & Gamepad Streaming
@@ -31,9 +31,10 @@
 - Compresses audio via low-latency **Opus** at 48 kHz stereo.
 - Decoded and scheduled in the native client engines with drift compensation and mute controls.
 
-### 6. Multi-Screen Aggregator & Picture-in-Picture (PiP)
-- **Grid Layouts**: Switch effortlessly between `1x1`, `1x2`, and `2x2` grid slots to monitor multiple machines simultaneously.
-- **Picture-in-Picture (`PiP`)**: Pin a secondary connected Mac or PC into a floating corner viewport.
+### 6. Drop and Continuity
+- **Drop**: Send photos and files between your devices. My Devices receive them directly; Saved devices ask first.
+- **Show my screen here**: Start sharing from the device you are holding instead of opening it from the other one.
+- **Clipboard**: Copy text and pictures between devices during a session.
 
 ### 7. Remote / WAN Direct Connect & Invite Links
 - **Tailscale & VPN Detection**: Host Control Panel enumerates all active IPv4 interfaces, highlighting Tailscale (`100.64.0.0/10`), ZeroTier, and VPN virtual adapters.

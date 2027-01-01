@@ -284,6 +284,7 @@
     <string name="forget_everything">Hammasini unutish…</string>
     <string name="forget_everything_done">Hammasi unutildi</string>
     <string name="forget_everything_cancelled">Hech narsa o‘chirilmadi</string>
+    <string name="forget_everything_partial">Ba’zi ma’lumotlarni o‘chirib bo‘lmadi. Qayta urinib ko‘ring.</string>
 
     <!-- Drop -->
     <string name="drop_let_go">Yuborish uchun qoʻyib yuboring</string>

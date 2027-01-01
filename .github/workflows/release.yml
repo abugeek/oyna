@@ -1,10 +1,14 @@
-name: Build & Release Oyna Installers
+# Tests only: installers are built and signed by hand, see docs/packaging.md.
+name: Release tests
 
 on:
   push:
     tags:
       - "v*"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test-rust-crates:

@@ -23,6 +23,9 @@ on:
       - "Cargo.lock"
       - ".github/workflows/macos-host.yml"
 
+permissions:
+  contents: read
+
 jobs:
   build:
     # apple-client-core declares swift-tools-version 6.4, which needs a

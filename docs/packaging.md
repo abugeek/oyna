@@ -110,8 +110,9 @@ hdiutil detach "/Volumes/Oyna 0.1.0"
 
 ### macOS app signing secrets
 
-The release workflow signs and notarizes when these repository secrets exist;
-without them it builds an unsigned app.
+The release workflow only runs the tests today: installers are built and signed
+by hand with the commands above. These are the secrets an automated signing job
+would need.
 
 | Secret | Value |
 | --- | --- |

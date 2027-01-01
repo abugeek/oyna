@@ -83,6 +83,7 @@
     <string name="forget_everything_confirm">This deletes this phone’s Oyna name and keys, every device you added and all saved settings, and puts the app back to first run. Your other devices keep this phone in their list until you remove it there.</string>
     <string name="forget_everything_done">Everything forgotten</string>
     <string name="forget_everything_cancelled">Nothing was deleted</string>
+    <string name="forget_everything_partial">Some data could not be deleted. Try again.</string>
     <string name="session_opening">Opening %1$s…</string>
     <string name="session_reconnecting">Reconnecting…</string>
     <string name="session_unreachable">%1$s isn\'t reachable right now. Oyna will reconnect when it\'s back.</string>
