@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use oyna_core::{
-    Access, DROP_NEARBY_SERVER_NAME, DROP_SERVER_NAME, DeviceKind, Feature, FeatureContext,
-    PeerVerification, Reach, access, server_config, verify_peer,
+    Access, DROP_NEARBY_SERVER_NAME, DROP_SERVER_NAME, DeviceKind, Feature, PeerVerification,
+    Reach, server_config, verify_peer,
 };
 use oyna_protocol::files::codec::decode_cancel;
 use oyna_protocol::files::{DATA_HEADER_LEN, FileSink, RiskKind, classify};
@@ -385,11 +385,12 @@ impl DropService {
 
         let (reader, mut writer) = tokio::io::split(tls);
         let mut reader = PacketReader::new(reader);
-        let peer = self.device.read_hello(&mut reader, key, nearby).await?;
+        let (peer, standing) = self.device.read_hello(&mut reader, key, nearby).await?;
+        let reach = reach_of(from.ip());
         if peer.shows & crate::share::REQUEST != 0 {
             if nearby
                 || peer.shows != crate::share::REQUEST
-                || peer.kind != Some(DeviceKind::Personal)
+                || standing.access(Feature::Drop, reach) != Access::Auto
             {
                 return Err(DropError::NotReceiving);
             }
@@ -432,7 +433,7 @@ impl DropService {
             .await?;
             return Ok(());
         }
-        let early_preview = peer.kind == Some(DeviceKind::Personal) && !nearby;
+        let early_preview = !nearby && standing.access(Feature::Drop, reach) == Access::Auto;
         let shows = DROP_SHOWS_MOTION
             | DROP_SHOWS_PREVIEW
             | if early_preview { DROP_EARLY_PREVIEW } else { 0 };
@@ -448,7 +449,7 @@ impl DropService {
             id,
             peer,
             nearby,
-            reach: reach_of(from.ip()),
+            reach,
             from,
             early_preview,
             shown: false,
@@ -731,18 +732,7 @@ impl Incoming<'_> {
         {
             return Access::Never;
         }
-        let allowed = access(
-            standing.kind,
-            Feature::Drop,
-            &FeatureContext {
-                reach: self.reach,
-                // The gesture itself is made on an unlocked screen, and the
-                // policy lets a locked device take a Drop.
-                sender_unlocked: true,
-                target_locked: false,
-            },
-            &standing.switches,
-        );
+        let allowed = standing.access(Feature::Drop, self.reach);
         // Nothing arrives through the nearby name without a yes.
         if self.nearby && allowed == Access::Auto {
             return Access::Ask;

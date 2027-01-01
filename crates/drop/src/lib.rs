@@ -31,7 +31,10 @@ mod tests;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use oyna_core::{DeviceKind, FeatureSwitches, Identity, TrustStore};
+use oyna_core::{
+    Access, DeviceKind, Feature, FeatureContext, FeatureSwitches, Identity, Reach, TrustStore,
+    access,
+};
 use oyna_protocol::{
     DROP_VERSION, DropHello, DropIntro, MAX_DROP_NAME, ProtocolError, TYPE_DROP_HELLO,
 };
@@ -122,6 +125,23 @@ struct Standing {
     switches: FeatureSwitches,
 }
 
+impl Standing {
+    fn access(self, feature: Feature, reach: Reach) -> Access {
+        // Drop has no lock signals. Evaluate tier and switches under the
+        // existing unlocked assumption. Neither feature requires target unlock.
+        access(
+            self.kind,
+            feature,
+            &FeatureContext {
+                reach,
+                sender_unlocked: true,
+                target_locked: false,
+            },
+            &self.switches,
+        )
+    }
+}
+
 impl DropDevice {
     fn lock_trust(&self) -> Result<MutexGuard<'_, TrustStore>, DropError> {
         // An unusable store trusts no one, as in the TLS verifier.
@@ -189,7 +209,7 @@ impl DropDevice {
         reader: &mut PacketReader<R>,
         key: Key,
         nearby: bool,
-    ) -> Result<DropPeer, DropError> {
+    ) -> Result<(DropPeer, Standing), DropError> {
         let (kind, payload) = tokio::time::timeout(HANDSHAKE_TIMEOUT, reader.next())
             .await
             .map_err(|_| DropError::Timeout)??;
@@ -212,11 +232,14 @@ impl DropDevice {
             DropIntro::Nearby(name) if nearby => name,
             _ => return Err(DropError::Violation("a hello for the other kind of Drop")),
         };
-        Ok(DropPeer {
-            key,
-            name,
-            kind: standing.kind,
-            shows: hello.shows,
-        })
+        Ok((
+            DropPeer {
+                key,
+                name,
+                kind: standing.kind,
+                shows: hello.shows,
+            },
+            standing,
+        ))
     }
 }
