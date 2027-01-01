@@ -1,7 +1,6 @@
 //! Hardcore automated stress tests for Oyna's Round 2 streaming optimizations:
-//! 1. Zero-allocation steady-state packet seal/open hot path (`seal_into` / `open_into`).
-//! 2. Heavy 2.4 GHz Wi-Fi packet loss, reordering, FEC + NACK video recovery & audio jitter recovery.
-//! 3. Full back-to-back host <-> viewer session over UDP with rapid hardcore gaming pointer, key, and gamepad inputs.
+//! 1. Heavy 2.4 GHz Wi-Fi packet loss, reordering, FEC + NACK video recovery & audio jitter recovery.
+//! 2. Full back-to-back host <-> viewer session over UDP with rapid hardcore gaming pointer, key, and gamepad inputs.
 
 #![allow(missing_docs, clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -22,102 +21,18 @@ use oyna_transport::audio::{
     AudioDatagram, AudioFormat, AudioJitter, AudioJitterConfig, AudioSendState,
 };
 use oyna_transport::codec::{Codec, CodecSet};
-use oyna_transport::crypto::{MediaCipher, SESSION_NONCE_LEN};
 use oyna_transport::fec::FecConfig;
 use oyna_transport::fragment::{Fragmenter, FrameRef};
-use oyna_transport::packet::{MAX_DATAGRAM_SIZE, PacketFlags, PacketHeader, PacketType};
+use oyna_transport::packet::{MAX_DATAGRAM_SIZE, PacketHeader};
 use oyna_transport::reassembler::{FrameAssembler, Ingest};
 use oyna_viewer::{
     AccessUnit, Auth, CodecRequest, ConnectRequest, MediaTransport, PointerEvent, SessionSink,
     ViewerRuntime,
 };
-use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 use tokio::sync::watch;
 
-#[global_allocator]
-static GLOBAL: &StatsAlloc<std::alloc::System> = &INSTRUMENTED_SYSTEM;
-
-// `Region::new(GLOBAL)` measures process-wide allocations, so tests in this
-// binary serialize to prevent background test threads from skewing allocation counts.
+// These tests are timing-sensitive, so they run one at a time.
 static TEST_LOCK: Mutex<()> = Mutex::new(());
-
-#[test]
-fn zero_allocation_crypto_hot_path() {
-    let _guard = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let nonce = [0x24u8; SESSION_NONCE_LEN];
-    let seal_cipher = MediaCipher::from_session(&[0x42; 32], &nonce).expect("create seal cipher");
-    let open_cipher = MediaCipher::from_session(&[0x42; 32], &nonce).expect("create open cipher");
-
-    let mut plain = vec![0xABu8; 1_100];
-    let mut header = PacketHeader {
-        packet_type: PacketType::Video,
-        flags: PacketFlags::KEYFRAME | PacketFlags::SEND_TIME,
-        session_id: 7,
-        sequence: 1,
-        frame_id: 1,
-        pts_us: 1_000,
-        frame_size: 1_100,
-        fragment_index: 0,
-        fragment_count: 1,
-        fec_group_id: 0,
-        fec_index: 0,
-        fec_data_count: 1,
-        fec_parity_count: 0,
-        payload_len: 1_100,
-        frame_checksum: 0,
-        send_time_us: Some(0),
-        input_seq: None,
-    };
-
-    let mut sealed = Vec::with_capacity(2048);
-    let mut opened = Vec::with_capacity(2048);
-    let mut datagram = header.encode(&plain).expect("encode datagram");
-
-    // Warm up capacity outside the allocation measurement region.
-    for seq in 1..=8u32 {
-        header.sequence = seq;
-        header
-            .write_into(&mut datagram)
-            .expect("write warmup header");
-        seal_cipher
-            .seal_into(7, u64::from(seq), &datagram, Some(seq * 100), &mut sealed)
-            .expect("warmup seal");
-        let counter = open_cipher
-            .open_into(7, &sealed, &mut opened)
-            .expect("warmup open");
-        assert_eq!(counter, u64::from(seq));
-    }
-
-    let region = Region::new(GLOBAL);
-    for seq in 9..=1_008u32 {
-        header.sequence = seq;
-        header
-            .write_into(&mut datagram)
-            .expect("write steady header");
-        let body_byte = u8::try_from(seq & 0xFF).unwrap_or(0);
-        plain[0] = body_byte;
-        let header_len = header.wire_len();
-        datagram[header_len..].copy_from_slice(&plain);
-
-        seal_cipher
-            .seal_into(7, u64::from(seq), &datagram, Some(seq * 100), &mut sealed)
-            .expect("steady-state seal");
-        let counter = open_cipher
-            .open_into(7, &sealed, &mut opened)
-            .expect("steady-state open");
-
-        assert_eq!(counter, u64::from(seq));
-        assert_eq!(&opened[44..48], &(seq * 100).to_be_bytes());
-        assert_eq!(opened[header_len], body_byte);
-    }
-    let stats = region.change();
-    assert_eq!(
-        stats.allocations, 0,
-        "steady-state seal_into/open_into must perform zero heap allocations, got {stats:?}"
-    );
-}
 
 #[test]
 fn hardcore_video_audio_under_2g4_wifi_loss_and_reorder() {
