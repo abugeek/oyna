@@ -1456,6 +1456,23 @@ async fn preview_revision_tracks_pixel_changes_and_capture_lifetime() {
     );
 }
 
+pub(super) fn clipboard_fixture() -> (Arc<DropService>, tempfile::TempDir, Key, Key) {
+    let dev = Dev::new("test");
+    let a = Dev::new("a");
+    let b = Dev::new("b");
+    dev.trusts(&a, DeviceKind::Personal);
+    dev.trusts(&b, DeviceKind::Personal);
+    let service = DropService::new(
+        dev.device,
+        Arc::new(App {
+            disk: Arc::default(),
+            events: mpsc::channel(1).0,
+        }),
+    );
+    service.set_receiving(Receiving::Known);
+    (service, dev.dir, a.key(), b.key())
+}
+
 mod clipboard_tests {
     use super::*;
     use oyna_protocol::universal_clipboard as wire;
@@ -1485,6 +1502,10 @@ mod clipboard_tests {
     }
 
     async fn connect(sender: &Dev, target: &Receiver) -> std::io::Result<Raw> {
+        connect_mode(sender, target, 1).await
+    }
+
+    async fn connect_mode(sender: &Dev, target: &Receiver, mode: u8) -> std::io::Result<Raw> {
         let config = client_config(
             &sender.device.identity,
             PeerVerification::Trusted(sender.device.trust.clone()),
@@ -1496,8 +1517,151 @@ mod clipboard_tests {
             .await?);
         let (kind, data) = raw.read().await?;
         assert_eq!(kind, 56);
-        assert_eq!(data, [1]);
+        assert_eq!(data, [mode]);
         Ok(raw)
+    }
+
+    struct Changes(mpsc::Sender<()>);
+    impl clipboard::NoticeListener for Changes {
+        fn notices_changed(&self) {
+            let _ = self.0.try_send(());
+        }
+    }
+
+    async fn wait_notice(rx: &mut mpsc::Receiver<()>) {
+        tokio::time::timeout(Duration::from_secs(4), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn mobile_announce_only_and_expiry() {
+        let (a, b) = pair(DeviceKind::Personal).await;
+        let (board, mut writes) = enable(&b);
+        let (tx, mut changes) = mpsc::channel(4);
+        b.service
+            .start_mobile_clipboard(board, Arc::new(Changes(tx)));
+        b.service.set_clipboard_active(true);
+        let stalled = Dev::new("other");
+        stalled.trusts(&b.dev, DeviceKind::Personal);
+        b.dev.trusts(&stalled, DeviceKind::Personal);
+        let _idle = connect_mode(&stalled, &b, 0).await.unwrap();
+        for life in [1, 120] {
+            let mut raw = connect_mode(&a, &b, 0).await.unwrap();
+            raw.0
+                .write_all(&wire::announce([1; 16], 1, life).unwrap())
+                .await
+                .unwrap();
+            raw.assert_closed().await;
+        }
+        wait_notice(&mut changes).await;
+        assert_eq!(b.service.clipboard_notices().len(), 1);
+        assert!(!b.service.paste_clipboard(a.key()).await);
+        wait_notice(&mut changes).await;
+        assert!(b.service.clipboard_notices().is_empty());
+        assert!(writes.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn mobile_late_discovery_and_explicit_paste() {
+        let a = Receiver::start(Receiving::Known).await;
+        let b = Receiver::start(Receiving::Known).await;
+        a.dev.trusts(&b.dev, DeviceKind::Personal);
+        b.dev.trusts(&a.dev, DeviceKind::Personal);
+        let _source = enable(&a);
+        let (board, mut writes) = enable(&b);
+        *board.local.lock().unwrap() = (8, Some(0));
+        let (tx, mut changes) = mpsc::channel(8);
+        b.service
+            .start_mobile_clipboard(board, Arc::new(Changes(tx)));
+        b.service.set_clipboard_active(true);
+        let key = a.dev.key();
+        b.service.set_clipboard_peers([(key, a.address)]);
+        a.service.clipboard_copied(Some("hello".into()), 7);
+        let peers = [(b.dev.key(), b.address)];
+        let source = a.service.clone();
+        std::thread::spawn(move || source.set_clipboard_peers(peers))
+            .join()
+            .unwrap();
+        wait_notice(&mut changes).await;
+        assert_eq!(b.service.clipboard_notices().len(), 1);
+        assert!(writes.try_recv().is_err());
+        assert!(b.service.paste_clipboard(key).await);
+        assert!(matches!(writes.try_recv(),Ok((t,8,k)) if t=="hello" && k==key));
+        assert!(writes.try_recv().is_err());
+        b.service.set_clipboard_peers([]);
+        wait_notice(&mut changes).await;
+        assert!(b.service.clipboard_notices().is_empty());
+        a.service.set_clipboard_peers([]);
+        b.service.set_clipboard_peers([(key, a.address)]);
+        a.service.set_clipboard_peers(peers);
+        wait_notice(&mut changes).await;
+        a.service.clipboard_copied(None, 8);
+        assert!(!b.service.paste_clipboard(key).await);
+        wait_notice(&mut changes).await;
+        assert!(b.service.clipboard_notices().is_empty());
+        assert!(writes.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn mobile_stale_or_denied_pull() {
+        for case in [
+            "locked source",
+            "locked target",
+            "off",
+            "demoted",
+            "revoked",
+            "changed",
+            "replaced",
+            "wrong address",
+        ] {
+            let a = Receiver::start(Receiving::Known).await;
+            let b = Receiver::start(Receiving::Known).await;
+            a.dev.trusts(&b.dev, DeviceKind::Personal);
+            b.dev.trusts(&a.dev, DeviceKind::Personal);
+            let (source, _) = enable(&a);
+            let (board, mut writes) = enable(&b);
+            let (tx, mut changes) = mpsc::channel(4);
+            b.service
+                .start_mobile_clipboard(board, Arc::new(Changes(tx)));
+            b.service.set_clipboard_active(true);
+            let key = a.dev.key();
+            b.service.set_clipboard_peers([(key, a.address)]);
+            a.service.set_clipboard_peers([(b.dev.key(), b.address)]);
+            a.service.clipboard_copied(Some("copy".into()), 7);
+            tokio::time::timeout(Duration::from_secs(4), changes.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            match case {
+                "locked source" => a.service.set_clipboard_active(false),
+                "locked target" => b.service.set_clipboard_active(false),
+                "off" => {
+                    for on in [false, true] {
+                        a.dev
+                            .device
+                            .set_universal_clipboard(&b.dev.key(), on)
+                            .unwrap();
+                    }
+                }
+                "demoted" => a.dev.trusts(&b.dev, DeviceKind::Saved),
+                "revoked" => {
+                    a.dev
+                        .trust()
+                        .revoke(&b.dev.key(), &a.dev.device.identity, 3)
+                        .unwrap();
+                }
+                "changed" => source.local.lock().unwrap().0 += 1,
+                "replaced" => {
+                    a.service.set_clipboard_peers([]);
+                    a.service.clipboard_copied(Some("next".into()), 7);
+                }
+                _ => b.service.set_clipboard_peers([(key, b.address)]),
+            }
+            assert!(!b.service.paste_clipboard(key).await, "{case}");
+            assert!(writes.try_recv().is_err());
+        }
     }
 
     #[test]

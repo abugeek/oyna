@@ -365,6 +365,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val createdNs = System.nanoTime()
         super.onCreate(savedInstanceState)
+        UniversalClipboard.viewing(true)
         val tap = if (savedInstanceState == null) intent.getLongExtra(FirstFrameTrace.EXTRA_TAP_NS, 0) else 0L
         val linkTap = if (savedInstanceState == null) intent.getLongExtra(FirstFrameTrace.EXTRA_LINK_TAP_NS, 0) else 0L
         startup = FirstFrameTrace(tap, createdNs, linkTap)
@@ -3357,9 +3358,8 @@ class MainActivity : ComponentActivity() {
         // anything else (a replayed value, an unasked push) is left alone.
         if (clipboardFetch == null) return
         val manager = getSystemService(ClipboardManager::class.java)
-        manager?.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
+        manager?.setPrimaryClip(oynaText(text))
         clipboardFetch = null
-        Log.i("Oyna", "clipboard copied to device chars=${text.length}")
         Toast.makeText(this, R.string.clipboard_received, Toast.LENGTH_SHORT).show()
     }
 
@@ -3377,8 +3377,7 @@ class MainActivity : ComponentActivity() {
         if (sentNewerPhoneCopy(stream, manager, text)) return
         rememberSynced(text)
         if (textOf(manager.primaryClip) == text) return
-        manager.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
-        Log.i("Oyna", "clipboard sync: from computer chars=${text.length}")
+        manager.setPrimaryClip(oynaText(text))
     }
 
     /**
@@ -3390,6 +3389,7 @@ class MainActivity : ComponentActivity() {
         if (!syncStartPending) return false
         syncStartPending = false
         val clip = manager.primaryClip?.takeIf { it.itemCount > 0 } ?: return false
+        if (UniversalClipboard.ours(clip.description)) return false
         val since = if (lastSyncedAt > 0) lastSyncedAt else System.currentTimeMillis() - FRESH_COPY_MS
         if (clip.description.timestamp <= since) return false
         val picture = ClipboardPictures.find(clip)
@@ -3403,7 +3403,6 @@ class MainActivity : ComponentActivity() {
         if (local.isNullOrEmpty() || local == theirs || local == lastSyncedText) return false
         rememberSynced(local)
         stream.sendClipboard(local)
-        Log.i("Oyna", "clipboard sync: phone copy is newer chars=${local.length}")
         return true
     }
 
@@ -3421,7 +3420,6 @@ class MainActivity : ComponentActivity() {
             val copied = withContext(Dispatchers.IO) { ClipboardPictures.put(this@MainActivity, picture.file) }
             if (!copied) return@launch
             rememberSynced(null)
-            Log.i("Oyna", "clipboard picture from computer bytes=${picture.file.size}")
             if (!picture.synced) {
                 Toast.makeText(this@MainActivity, R.string.clipboard_received, Toast.LENGTH_SHORT).show()
             }
@@ -3443,6 +3441,7 @@ class MainActivity : ComponentActivity() {
         val stream = client ?: return
         if (!stream.clipboardSyncOffered.value || !ClipboardSyncSetting.isOn(this)) return
         val clip = getSystemService(ClipboardManager::class.java)?.primaryClip
+        if (clip != null && UniversalClipboard.ours(clip.description)) return
         val picture = ClipboardPictures.find(clip)
         if (picture != null) {
             // Ours came from the computer.
@@ -3458,7 +3457,6 @@ class MainActivity : ComponentActivity() {
         syncStartPending = false
         rememberSynced(text)
         stream.sendClipboard(text)
-        Log.i("Oyna", "clipboard sync: to computer chars=${text.length}")
     }
 
     /** The clipboard as text; a picture has none, only an address. */
@@ -3640,6 +3638,7 @@ class MainActivity : ComponentActivity() {
         root.removeCallbacks(showUnreachable)
         root.removeCallbacks(autoHideControls)
         stopSession()
+        UniversalClipboard.viewing(false)
         super.onDestroy()
     }
 

@@ -468,3 +468,10 @@
 "Hide details" = "Hide details";
 "Show details" = "Show details";
 "Desk mode" = "Desk mode";
+"Universal clipboard" = "Universal clipboard";
+"Copy text there, then choose Paste from on its card here. This device can receive text only. Oyna can't tell which copies are private here. Receiving must be on." = "Copy text there, then choose Paste from on its card here. This device can receive text only. Oyna can't tell which copies are private here. Receiving must be on.";
+"Paste from %@" = "Paste from %@";
+"just now" = "just now";
+"1 min ago" = "1 min ago";
+"Copied here. Paste in your app." = "Copied here. Paste in your app.";
+"Can't get this copy. Open Oyna on %@ and copy again." = "Can't get this copy. Open Oyna on %@ and copy again.";

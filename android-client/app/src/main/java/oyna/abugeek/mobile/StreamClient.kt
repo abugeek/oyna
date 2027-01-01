@@ -898,7 +898,6 @@ class StreamClient(
             return
         }
         val payload = clipboardBytes(text.toString()) ?: return
-        Log.i(TAG, "sending clipboard bytes=${payload.size}")
         enqueue(Packet(TYPE_CLIPBOARD, payload))
     }
 
@@ -998,7 +997,6 @@ class StreamClient(
     /** Sends one PNG or JPEG file; the host needs [clipboardPicturesOffered]. */
     fun sendClipboardPicture(file: ByteArray) {
         if (!connected || !clipboardPicturesOffered || !phoneClipboardPictureOk(file)) return
-        Log.i(TAG, "sending clipboard picture bytes=${file.size}")
         enqueue(Packet(TYPE_CLIPBOARD_PICTURE, file))
     }
 
@@ -1498,7 +1496,6 @@ class StreamClient(
                 TYPE_CLIPBOARD -> {
                     if (packet.payload.size <= CLIPBOARD_LIMIT) {
                         val text = String(packet.payload, Charsets.UTF_8)
-                        Log.i(TAG, "host clipboard bytes=${packet.payload.size}")
                         if (packet.flags and CLIPBOARD_FLAG_SYNC != 0) {
                             _syncedClipboard.tryEmit(text)
                         } else {
@@ -1509,7 +1506,6 @@ class StreamClient(
                 TYPE_CLIPBOARD_PICTURE -> {
                     // Checked before anything decodes it: format, bytes and pixels.
                     if (phoneClipboardPictureOk(packet.payload)) {
-                        Log.i(TAG, "host clipboard picture bytes=${packet.payload.size}")
                         _clipboardPictures.tryEmit(
                             HostPicture(packet.payload, synced = packet.flags and CLIPBOARD_FLAG_SYNC != 0),
                         )

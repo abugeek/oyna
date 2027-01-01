@@ -1,4 +1,4 @@
-//! One immediate clipboard offer per trusted TLS connection.
+//! One clipboard offer or fetch per trusted TLS connection.
 use crate::{
     DeviceKind, DropDevice, DropError, DropService, FeatureSwitches, Key, Receiving,
     receive::reach_of, wire::write,
@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
@@ -74,6 +74,33 @@ struct Item {
     token: u64,
     len: usize,
     copied: Instant,
+    epoch: u64,
+}
+
+pub trait NoticeListener: Send + Sync {
+    fn notices_changed(&self);
+}
+
+pub struct ClipboardNotice {
+    pub key: Key,
+    pub size: u32,
+    pub age_ms: u64,
+    pub left_ms: u64,
+}
+
+impl std::fmt::Debug for ClipboardNotice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ClipboardNotice")
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Notice {
+    key: Key,
+    id: Id,
+    len: usize,
+    expires: Instant,
+    epoch: u64,
 }
 #[derive(Default)]
 struct State {
@@ -81,10 +108,15 @@ struct State {
     active: Option<watch::Sender<()>>,
     peers: HashMap<Key, SocketAddr>,
     unsupported: HashMap<Key, Instant>,
+    mobile: Option<Arc<dyn NoticeListener>>,
+    notices: VecDeque<Notice>,
+    monitor: Option<tokio::task::AbortHandle>,
+    granted: HashSet<Key>,
+    runtime: Option<tokio::runtime::Handle>,
     item: Option<(Item, String)>,
     expiry: Option<tokio::task::AbortHandle>,
     pulls: HashSet<Key>,
-    pending: HashMap<Key, Grant>,
+    pending: HashMap<Key, (Grant, bool)>,
     running: HashSet<Key>,
     sent: HashMap<Key, VecDeque<Instant>>,
     received: HashMap<Key, VecDeque<Instant>>,
@@ -143,8 +175,24 @@ fn rate(map: &mut HashMap<Key, VecDeque<Instant>>, key: Key) -> Result<(), DropE
 }
 
 impl State {
+    fn insert_notice(&mut self, notice: Notice) -> bool {
+        if self
+            .notices
+            .iter()
+            .any(|n| n.key == notice.key && n.id == notice.id)
+        {
+            return false;
+        }
+        self.notices.retain(|n| n.key != notice.key);
+        self.notices.push_front(notice);
+        self.notices.truncate(20);
+        true
+    }
+
     fn forget(&mut self) {
         self.item = None;
+        self.granted.clear();
+        self.runtime = None;
         self.pending.clear();
         if let Some(task) = self.expiry.take() {
             task.abort();
@@ -180,32 +228,113 @@ impl DropService {
 
     pub fn start_clipboard(&self, listener: Arc<dyn Listener>) {
         self.set_clipboard_active(false);
-        self.clips().listener = Some(listener);
+        let mut s = self.clips();
+        s.listener = Some(listener);
+        s.mobile = None;
+    }
+
+    pub fn start_mobile_clipboard(
+        &self,
+        listener: Arc<dyn Listener>,
+        notices: Arc<dyn NoticeListener>,
+    ) {
+        self.start_clipboard(listener);
+        self.clips().mobile = Some(notices);
     }
 
     pub fn set_clipboard_active(&self, active: bool) {
-        let active = active && self.receiving() != Receiving::Off;
         let mut s = self.clips();
+        let active = active && self.receiving() != Receiving::Off;
         if active && s.listener.is_some() {
             s.active.get_or_insert_with(|| watch::channel(()).0);
         } else {
             s.active = None;
             s.forget();
+            if let Some(task) = s.monitor.take() {
+                task.abort();
+            }
+            if !s.notices.is_empty() {
+                s.notices.clear();
+                let callback = s.mobile.clone();
+                drop(s);
+                if let Some(callback) = callback {
+                    callback.notices_changed();
+                }
+            }
         }
     }
 
-    pub fn set_clipboard_peers(&self, peers: impl IntoIterator<Item = (Key, SocketAddr)>) {
-        let mut s = self.clips();
+    pub fn set_clipboard_peers(
+        self: &Arc<Self>,
+        peers: impl IntoIterator<Item = (Key, SocketAddr)>,
+    ) {
         let peers: HashMap<_, _> = peers.into_iter().collect();
+        let mut s = self.clips();
+        let old = std::mem::replace(&mut s.peers, peers);
         let State {
-            peers: old,
+            peers,
             unsupported,
             pending,
+            notices,
             ..
         } = &mut *s;
         unsupported.retain(|key, _| peers.get(key) == old.get(key));
-        pending.retain(|key, g| peers.get(key) == Some(&g.addr));
-        *old = peers;
+        pending.retain(|key, (g, _)| peers.get(key) == Some(&g.addr));
+        let before = notices.len();
+        notices.retain(|n| peers.contains_key(&n.key));
+        let changed = before != notices.len();
+        if s.item.is_some() {
+            let changed_peers: Vec<_> = s
+                .peers
+                .iter()
+                .filter_map(|(&key, &addr)| (old.get(&key) != Some(&addr)).then_some((key, addr)))
+                .collect();
+            for (key, addr) in changed_peers {
+                self.queue(&mut s, key, addr, true);
+            }
+        }
+        let callback = s.mobile.clone();
+        drop(s);
+        if changed && let Some(callback) = callback {
+            callback.notices_changed();
+        }
+    }
+
+    fn queue(self: &Arc<Self>, s: &mut State, key: Key, addr: SocketAddr, late: bool) {
+        let (Some((item, _)), Some(active), Some(listener), Some(rt)) =
+            (&s.item, &s.active, &s.listener, &s.runtime)
+        else {
+            return;
+        };
+        if s.unsupported.contains_key(&key) {
+            tracing::info!("clipboard offer skipped: unsupported listener cooldown");
+            return;
+        }
+        if reach_of(addr.ip()) != Reach::Lan
+            || !self.device.universal_clipboard(&key).unwrap_or(false)
+        {
+            tracing::info!("clipboard offer skipped: reach or policy");
+            return;
+        }
+        let start = if late { Instant::now() } else { item.copied };
+        s.pending.insert(
+            key,
+            (
+                Grant {
+                    key,
+                    addr,
+                    epoch: item.epoch,
+                    cancelled: active.subscribe(),
+                    listener: listener.clone(),
+                    deadline: (start + TIME).min(item.copied + LIFE),
+                },
+                late,
+            ),
+        );
+        if s.running.insert(key) {
+            let service = self.clone();
+            rt.spawn(async move { service.send_pending(key).await });
+        }
     }
 
     fn check(&self, g: &Grant) -> Result<(), DropError> {
@@ -237,14 +366,11 @@ impl DropService {
         let copied = Instant::now();
         let mut s = self.clips();
         s.forget();
-        let (Some(text), Some(listener), Some(active)) = (
-            text.filter(|t| wire::valid(t)),
-            s.listener.clone(),
-            s.active.as_ref(),
-        ) else {
+        let Some(text) = text.filter(|t| wire::valid(t) && s.active.is_some()) else {
             return;
         };
-        let cancelled = active.subscribe();
+        // Native discovery callbacks can run on threads outside Tokio.
+        s.runtime = Some(tokio::runtime::Handle::current());
         let Ok(epoch) = self
             .device
             .lock_trust()
@@ -262,6 +388,7 @@ impl DropService {
                 token,
                 len: text.len(),
                 copied,
+                epoch,
             },
             text,
         ));
@@ -271,31 +398,7 @@ impl DropService {
             tracing::info!("clipboard offer skipped: no peers");
         }
         for (key, addr) in s.peers.clone() {
-            if s.unsupported.contains_key(&key) {
-                tracing::info!("clipboard offer skipped: unsupported listener cooldown");
-                continue;
-            }
-            if reach_of(addr.ip()) != Reach::Lan
-                || !self.device.universal_clipboard(&key).unwrap_or(false)
-            {
-                tracing::info!("clipboard offer skipped: reach or policy");
-                continue;
-            }
-            s.pending.insert(
-                key,
-                Grant {
-                    key,
-                    addr,
-                    epoch,
-                    cancelled: cancelled.clone(),
-                    listener: listener.clone(),
-                    deadline: copied + TIME,
-                },
-            );
-            if s.running.insert(key) {
-                let service = self.clone();
-                tokio::spawn(async move { service.send_pending(key).await });
-            }
+            self.queue(&mut s, key, addr, false);
         }
         let weak = Arc::downgrade(self);
         s.expiry = Some(
@@ -304,7 +407,7 @@ impl DropService {
                 if let Some(service) = weak.upgrade() {
                     let mut s = service.clips();
                     if s.item.as_ref().is_some_and(|(item, _)| item.id == id) {
-                        s.item = None;
+                        s.forget();
                     }
                 }
             })
@@ -314,7 +417,7 @@ impl DropService {
 
     async fn send_pending(&self, key: Key) {
         loop {
-            let (g, item) = {
+            let ((g, late), item) = {
                 let mut s = self.clips();
                 let (Some(g), Some(item)) = (
                     s.pending.remove(&key),
@@ -332,7 +435,7 @@ impl DropService {
                     tracing::info!(stage, "clipboard offer cancelled");
                     continue;
                 }
-                result = timeout_at(g.deadline, self.offer(&g, &item, &mut stage)) =>
+                result = timeout_at(g.deadline, self.offer(&g, &item, late, &mut stage)) =>
                     result.unwrap_or(Err(DropError::Timeout)),
             };
             report("offer", stage, &result);
@@ -349,12 +452,11 @@ impl DropService {
                 .is_some_and(|(i, _)| i.id == item.id)
     }
 
-    async fn offer(
+    async fn connect_clipboard(
         &self,
         g: &Grant,
-        item: &Item,
         stage: &mut &'static str,
-    ) -> Result<bool, DropError> {
+    ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, u8), DropError> {
         *stage = "policy";
         self.check(g)?;
         let peers = PeerVerification::Trusted(Arc::new(Pinned {
@@ -393,8 +495,35 @@ impl DropService {
         self.check(g)?;
         *stage = "ready";
         let (mode, _) = read(&mut tls, Expected::Ready).await?;
+        Ok((tls, mode[0]))
+    }
+
+    async fn offer(
+        &self,
+        g: &Grant,
+        item: &Item,
+        late: bool,
+        stage: &mut &'static str,
+    ) -> Result<bool, DropError> {
+        self.check(g)?;
+        if late && !self.current(item, g) {
+            return Err(NotReceiving);
+        }
+        let (tls, mode) = self.connect_clipboard(g, stage).await?;
+        self.announce(tls, mode, g, item, late, stage).await
+    }
+
+    async fn announce(
+        &self,
+        mut tls: impl AsyncRead + AsyncWrite + Unpin,
+        mode: u8,
+        g: &Grant,
+        item: &Item,
+        late: bool,
+        stage: &mut &'static str,
+    ) -> Result<bool, DropError> {
         *stage = "mode or stale copy";
-        if mode[0] != 1 || !self.current(item, g) {
+        if (late && mode != 0) || !self.current(item, g) {
             return Err(NotReceiving);
         }
         *stage = "policy";
@@ -408,6 +537,14 @@ impl DropService {
             &wire::announce(item.id, item.len, life).ok_or(INVALID)?,
         )
         .await?;
+        if mode == 0 {
+            self.check(g)?;
+            let mut s = self.clips();
+            if s.item.as_ref().is_some_and(|(i, _)| i.id == item.id) {
+                s.granted.insert(g.key);
+            }
+            return Ok(true);
+        }
         *stage = "await pull";
         read(&mut tls, Expected::Pull(item.id)).await?;
         *stage = "pull slot";
@@ -416,24 +553,171 @@ impl DropService {
         self.check(g)?;
         *stage = "validate copy";
         let current = self.current(item, g);
-        let (reply, available) = {
-            let s = self.clips();
-            let text = s
-                .item
-                .as_ref()
-                .filter(|(i, _)| current && i.id == item.id)
-                .map(|(_, t)| t.as_str());
-            (wire::reply(item.id, text).ok_or(INVALID)?, text.is_some())
-        };
+        let reply = self.reply(item.id, current)?;
         *stage = "policy";
         self.check(g)?;
         *stage = "reply";
         write(&mut tls, &reply).await?;
-        Ok(available)
+        Ok(current)
+    }
+
+    fn reply(&self, id: Id, current: bool) -> Result<Vec<u8>, DropError> {
+        let s = self.clips();
+        let text = s
+            .item
+            .as_ref()
+            .filter(|(i, _)| current && i.id == id && i.copied.elapsed() < LIFE)
+            .map(|(_, t)| t.as_str());
+        wire::reply(id, text).ok_or(INVALID)
+    }
+
+    fn remember(
+        self: &Arc<Self>,
+        notice: Notice,
+        g: &Grant,
+        callback: &dyn NoticeListener,
+    ) -> Result<(), DropError> {
+        self.check(g)?;
+        let mut s = self.clips();
+        if g.cancelled.has_changed().is_err() {
+            return Err(NotReceiving);
+        }
+        if !s.insert_notice(notice) {
+            return Ok(());
+        }
+        if let Some(task) = s.monitor.take() {
+            task.abort();
+        }
+        let weak = Arc::downgrade(self);
+        // Trust changes can originate outside Drop. Check while notices are visible.
+        s.monitor = Some(
+            tokio::spawn(async move {
+                loop {
+                    let wake = {
+                        let Some(service) = weak.upgrade() else {
+                            return;
+                        };
+                        service.prune(None);
+                        let s = service.clips();
+                        let Some(next) = s.notices.iter().map(|n| n.expires).min() else {
+                            return;
+                        };
+                        next.min(Instant::now() + Duration::from_secs(1))
+                    };
+                    tokio::time::sleep_until(wake).await;
+                }
+            })
+            .abort_handle(),
+        );
+        drop(s);
+        callback.notices_changed();
+        Ok(())
+    }
+
+    fn prune(&self, gone: Option<Notice>) {
+        let mut s = self.clips();
+        let before = s.notices.len();
+        if before == 0 {
+            return;
+        }
+        let epoch = self.device.lock_trust().ok().map(|t| t.clipboard_epoch());
+        s.notices.retain(|n| {
+            Some(*n) != gone
+                && Instant::now() < n.expires
+                && Some(n.epoch) == epoch
+                && self.device.universal_clipboard(&n.key).unwrap_or(false)
+        });
+        if before != s.notices.len() {
+            let callback = s.mobile.clone();
+            drop(s);
+            if let Some(callback) = callback {
+                callback.notices_changed();
+            }
+        }
+    }
+
+    pub fn clipboard_notices(&self) -> Vec<ClipboardNotice> {
+        self.prune(None);
+        let s = self.clips();
+        let now = Instant::now();
+        s.notices
+            .iter()
+            .filter_map(|n| {
+                let left = n.expires.checked_duration_since(now)?;
+                Some(ClipboardNotice {
+                    key: n.key,
+                    size: n.len as u32,
+                    age_ms: LIFE.saturating_sub(left).as_millis() as u64,
+                    left_ms: left.as_millis() as u64,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn paste_clipboard(&self, key: Key) -> bool {
+        let deadline = Instant::now() + TIME;
+        let Ok(_slot) = self.pull_slot(key) else {
+            return false;
+        };
+        self.prune(None);
+        let Some((notice, g)) = self.paste_request(key, deadline) else {
+            return false;
+        };
+        let mut stop = g.cancelled.clone();
+        let fetch = async {
+            self.check(&g)?;
+            let token = g.listener.local().0;
+            let mut stage = "paste";
+            let (tls, _) = self.connect_clipboard(&g, &mut stage).await?;
+            self.fetch(tls, &g, notice, token).await
+        };
+        tokio::select! {
+            _ = stop.changed()=>false,
+            result = timeout_at(g.deadline,fetch)=>matches!(result,Ok(Ok(true))),
+        }
+    }
+
+    fn paste_request(&self, key: Key, deadline: Instant) -> Option<(Notice, Grant)> {
+        let s = self.clips();
+        let notice = *s.notices.iter().find(|n| n.key == key)?;
+        Some((
+            notice,
+            Grant {
+                key,
+                addr: *s.peers.get(&key)?,
+                epoch: notice.epoch,
+                cancelled: s.active.as_ref()?.subscribe(),
+                listener: s.listener.clone()?,
+                deadline: deadline.min(notice.expires),
+            },
+        ))
+    }
+
+    async fn fetch(
+        &self,
+        mut tls: impl AsyncRead + AsyncWrite + Unpin,
+        g: &Grant,
+        notice: Notice,
+        token: u64,
+    ) -> Result<bool, DropError> {
+        self.check(g)?;
+        if !self.clips().notices.contains(&notice) {
+            return Err(NotReceiving);
+        }
+        write(&mut tls, &wire::pull(notice.id).ok_or(INVALID)?).await?;
+        let (_, Some(text)) = read(&mut tls, Expected::Reply(notice.id, notice.len)).await? else {
+            self.prune(Some(notice));
+            return Ok(false);
+        };
+        if g.listener.local().0 != token || !self.clips().notices.contains(&notice) {
+            return Err(NotReceiving);
+        }
+        self.check(g)?;
+        Ok(g.listener.write(text, token, g.key))
     }
 
     pub(crate) async fn receive_clipboard(
-        &self,
+        self: &Arc<Self>,
         start: StartHandshake<TcpStream>,
         addr: SocketAddr,
         began: Instant,
@@ -448,7 +732,7 @@ impl DropService {
     }
 
     async fn receive_item(
-        &self,
+        self: &Arc<Self>,
         start: StartHandshake<TcpStream>,
         addr: SocketAddr,
         began: Instant,
@@ -467,7 +751,7 @@ impl DropService {
         *stage = "TLS config";
         let config = server_config(&self.device.identity, peers.clone())?;
         *stage = "TLS handshake";
-        let mut tls = timeout_at(deadline, start.into_stream(config))
+        let tls = timeout_at(deadline, start.into_stream(config))
             .await
             .map_err(|_| DropError::Timeout)??;
         *stage = "verify";
@@ -476,66 +760,15 @@ impl DropService {
         let mut stop = session.ok_or(NotReceiving)?;
         let cancelled = stop.clone();
         let listener = self.clips().listener.clone().ok_or(NotReceiving)?;
-        let receive = async {
-            let g = Grant {
-                key,
-                addr,
-                epoch,
-                cancelled,
-                listener,
-                deadline,
-            };
-            *stage = "policy";
-            self.check(&g)?;
-            *stage = "busy";
-            let _busy = self.clipboard.busy.try_lock().map_err(|_| NotReceiving)?;
-            let (token, age) = g.listener.local();
-            *stage = "policy";
-            self.check(&g)?;
-            *stage = "ready";
-            write(&mut tls, &wire::ready()).await?;
-            *stage = "await announcement";
-            let (prefix, _) = read(&mut tls, Expected::Announce).await?;
-            *stage = "policy";
-            self.check(&g)?;
-            *stage = "rate limit";
-            rate(&mut self.clips().received, key)?;
-            *stage = "announcement";
-            let (id, n, life) = wire::announcement(&prefix).ok_or(INVALID)?;
-            let expires = Instant::now() + Duration::from_secs(life.into());
-            let unchanged =
-                || matches!(g.listener.local(),(now,Some(ms)) if now==token && ms>=3000);
-            *stage = if age.is_none() {
-                "unknown local state"
-            } else {
-                "recent local copy"
-            };
-            if age.is_none_or(|ms| ms < 3000) {
-                return Err(NotReceiving);
-            }
-            *stage = "local change before pull";
-            if !unchanged() {
-                return Err(NotReceiving);
-            }
-            *stage = "policy";
-            self.check(&g)?;
-            *stage = "pull slot";
-            let _slot = self.pull_slot(key)?;
-            *stage = "pull";
-            write(&mut tls, &wire::pull(id).ok_or(INVALID)?).await?;
-            *stage = "await reply";
-            let (_, Some(text)) = read(&mut tls, Expected::Reply(id, n)).await? else {
-                return Ok(false);
-            };
-            *stage = "local change or expiry";
-            if !unchanged() || Instant::now() >= expires {
-                return Err(NotReceiving);
-            }
-            *stage = "policy";
-            self.check(&g)?;
-            *stage = "local write";
-            Ok(g.listener.write(text, token, key))
+        let g = Grant {
+            key,
+            addr,
+            epoch,
+            cancelled,
+            listener,
+            deadline,
         };
+        let receive = self.exchange(tls, g, stage);
         tokio::select! {
             _ = stop.changed() => {
                 *stage = "cancelled";
@@ -544,12 +777,100 @@ impl DropService {
             result=timeout_at(deadline,receive)=>result.map_err(|_|DropError::Timeout)?,
         }
     }
+
+    async fn exchange(
+        self: &Arc<Self>,
+        mut tls: impl AsyncRead + AsyncWrite + Unpin,
+        g: Grant,
+        stage: &mut &'static str,
+    ) -> Result<bool, DropError> {
+        let key = g.key;
+        let epoch = g.epoch;
+        *stage = "policy";
+        self.check(&g)?;
+        let mobile = self.clips().mobile.clone();
+        let mode = u8::from(mobile.is_none());
+        let local = mobile.is_none().then(|| g.listener.local());
+        self.check(&g)?;
+        *stage = "ready";
+        write(&mut tls, &wire::ready(mode)).await?;
+        *stage = "await announcement or pull";
+        let (prefix, n, _) = read_prefix(&mut tls, Expected::AnnounceOrPull).await?;
+        self.check(&g)?;
+        rate(&mut self.clips().received, key)?;
+        if n == 16 {
+            let id = prefix[..n].try_into().map_err(|_| INVALID)?;
+            let _slot = self.pull_slot(key)?;
+            let item = {
+                let s = self.clips();
+                s.item
+                    .as_ref()
+                    .map(|(i, _)| *i)
+                    .filter(|i| i.id == id && i.epoch == epoch && s.granted.contains(&key))
+            };
+            let current = item.is_some_and(|i| self.current(&i, &g));
+            let reply = self.reply(id, current)?;
+            self.check(&g)?;
+            write(&mut tls, &reply).await?;
+            return Ok(current);
+        }
+        let (id, n, life) = wire::announcement(&prefix).ok_or(INVALID)?;
+        let expires = Instant::now() + Duration::from_secs(life.into());
+        if let Some(callback) = mobile {
+            self.remember(
+                Notice {
+                    key,
+                    id,
+                    len: n,
+                    expires,
+                    epoch,
+                },
+                &g,
+                callback.as_ref(),
+            )?;
+            return Ok(true);
+        }
+        *stage = "busy";
+        let _busy = self.clipboard.busy.try_lock().map_err(|_| NotReceiving)?;
+        let (token, age) = local.ok_or(NotReceiving)?;
+        let unchanged = || matches!(g.listener.local(),(now,Some(ms)) if now==token && ms>=3000);
+        *stage = if age.is_none() {
+            "unknown local state"
+        } else {
+            "recent local copy"
+        };
+        if age.is_none_or(|ms| ms < 3000) {
+            return Err(NotReceiving);
+        }
+        *stage = "local change before pull";
+        if !unchanged() {
+            return Err(NotReceiving);
+        }
+        *stage = "policy";
+        self.check(&g)?;
+        *stage = "pull slot";
+        let _slot = self.pull_slot(key)?;
+        *stage = "pull";
+        write(&mut tls, &wire::pull(id).ok_or(INVALID)?).await?;
+        *stage = "await reply";
+        let (_, Some(text)) = read(&mut tls, Expected::Reply(id, n)).await? else {
+            return Ok(false);
+        };
+        *stage = "local change or expiry";
+        if !unchanged() || Instant::now() >= expires {
+            return Err(NotReceiving);
+        }
+        *stage = "policy";
+        self.check(&g)?;
+        *stage = "local write";
+        Ok(g.listener.write(text, token, key))
+    }
 }
 
-async fn read(
+async fn read_prefix(
     reader: &mut (impl AsyncRead + Unpin),
     state: Expected,
-) -> Result<([u8; 22], Option<String>), DropError> {
+) -> Result<([u8; 22], usize, usize), DropError> {
     let mut header = [0; 16];
     reader.read_exact(&mut header).await?;
     let (n, t) = state.layout(&header).ok_or(INVALID)?;
@@ -558,6 +879,14 @@ async fn read(
     if !state.accepts(&prefix[..n]) {
         return Err(INVALID);
     }
+    Ok((prefix, n, t))
+}
+
+async fn read(
+    reader: &mut (impl AsyncRead + Unpin),
+    state: Expected,
+) -> Result<([u8; 22], Option<String>), DropError> {
+    let (prefix, _, t) = read_prefix(reader, state).await?;
     if t == 0 {
         return Ok((prefix, None));
     }
@@ -572,7 +901,281 @@ async fn read(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+    use tokio::io::duplex;
+
+    #[derive(Default)]
+    struct Board {
+        token: AtomicU64,
+        changes: AtomicU64,
+        writes: AtomicU64,
+    }
+    impl Listener for Board {
+        fn local(&self) -> (u64, Option<u64>) {
+            (self.token.load(SeqCst), Some(0))
+        }
+        fn write(&self, _: String, _: u64, _: Key) -> bool {
+            self.writes.fetch_add(1, SeqCst);
+            true
+        }
+    }
+    impl NoticeListener for Board {
+        fn notices_changed(&self) {
+            self.changes.fetch_add(1, SeqCst);
+        }
+    }
+    fn grant(service: &DropService, key: Key) -> Grant {
+        Grant {
+            key,
+            addr: "127.0.0.1:1234".parse().unwrap(),
+            epoch: service.device.lock_trust().unwrap().clipboard_epoch(),
+            cancelled: service.clipboard_session().unwrap(),
+            listener: service.clips().listener.clone().unwrap(),
+            deadline: Instant::now() + TIME,
+        }
+    }
+
+    #[test]
+    fn bounded_notices() {
+        let mut s = State::default();
+        let expires = Instant::now() + LIFE;
+        for i in 1..=21 {
+            let notice = Notice {
+                key: [i; 32],
+                id: [i; 16],
+                len: 1,
+                expires,
+                epoch: 0,
+            };
+            assert!(s.insert_notice(notice));
+            assert!(!s.insert_notice(Notice {
+                expires: expires + TIME,
+                ..notice
+            }));
+        }
+        assert_eq!(s.notices.len(), 20);
+        assert!(s.notices[0].key == [21; 32] && s.notices[19].key == [2; 32]);
+        assert_eq!(s.notices[0].expires, expires);
+        assert!(s.insert_notice(Notice {
+            id: [42; 16],
+            ..s.notices[19]
+        }));
+        assert_eq!(s.notices.iter().filter(|n| n.key == [2; 32]).count(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mobile_notice_and_fetch() {
+        let (s, _dir, key, _) = crate::tests::clipboard_fixture();
+        let board = Arc::new(Board::default());
+        s.start_mobile_clipboard(board.clone(), board.clone());
+        s.set_clipboard_active(true);
+        let g = grant(&s, key);
+        s.set_clipboard_peers([(key, g.addr)]);
+        let id = [1; 16];
+        let (mut client, server) = duplex(128);
+        write(&mut client, &wire::announce(id, 1, 2).unwrap())
+            .await
+            .unwrap();
+        let mut stage = "";
+        assert!(s.exchange(server, g, &mut stage).await.unwrap());
+        assert_eq!(read(&mut client, Expected::Ready).await.unwrap().0[0], 0);
+        assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
+        assert_eq!(board.writes.load(SeqCst), 0);
+        assert_eq!(s.clipboard_notices().len(), 1);
+        let (notice, g) = s.paste_request(key, Instant::now() + TIME).unwrap();
+        for changed in [true, false] {
+            let (client, mut server) = duplex(128);
+            let token = board.local().0;
+            let (result, ()) = tokio::join!(s.fetch(client, &g, notice, token), async {
+                read(&mut server, Expected::Pull(id)).await.unwrap();
+                if changed {
+                    board.token.fetch_add(1, SeqCst);
+                }
+                write(&mut server, &wire::reply(id, Some("a")).unwrap())
+                    .await
+                    .unwrap();
+            });
+            assert_eq!(result.is_ok_and(|v| v), !changed);
+        }
+        assert_eq!(board.writes.load(SeqCst), 1);
+        tokio::time::advance(TIME).await;
+        tokio::task::yield_now().await;
+        assert_eq!(board.changes.load(SeqCst), 2);
+        assert!(s.clipboard_notices().is_empty());
+        assert!(s.fetch(duplex(128).0, &g, notice, 1).await.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mobile_cancellation_and_policy() {
+        let (s, _dir, key, _) = crate::tests::clipboard_fixture();
+        let board = Arc::new(Board::default());
+        s.start_mobile_clipboard(board.clone(), board.clone());
+        for case in ["gone", "loss", "switch", "lock", "off"] {
+            s.set_clipboard_active(true);
+            let g = grant(&s, key);
+            let n = Notice {
+                key,
+                id: [1; 16],
+                len: 1,
+                expires: Instant::now() + LIFE,
+                epoch: g.epoch,
+            };
+            s.set_clipboard_peers([(key, g.addr)]);
+            s.remember(n, &g, board.as_ref()).unwrap();
+            assert_eq!(s.clipboard_notices().len(), 1);
+            let slot = s.pull_slot(key).unwrap();
+            assert!(!s.paste_clipboard(key).await);
+            drop(slot);
+            let (client, mut server) = duplex(128);
+            let (result, ()) = tokio::join!(s.fetch(client, &g, n, 0), async {
+                read(&mut server, Expected::Pull(n.id)).await.unwrap();
+                match case {
+                    "loss" => s.set_clipboard_peers([]),
+                    "switch" => {
+                        for on in [false, true] {
+                            s.device.set_universal_clipboard(&key, on).unwrap();
+                        }
+                        assert!(s.check(&g).is_err());
+                    }
+                    "lock" => s.set_clipboard_active(false),
+                    "off" => s.set_receiving(Receiving::Off),
+                    _ => (),
+                }
+                write(
+                    &mut server,
+                    &wire::reply(n.id, (case != "gone").then_some("a")).unwrap(),
+                )
+                .await
+                .unwrap();
+            });
+            assert!(!result.is_ok_and(|b| b));
+            assert!(s.clipboard_notices().is_empty(), "{case}");
+        }
+        assert_eq!(board.changes.load(SeqCst), 10);
+        assert_eq!(board.writes.load(SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn notice_rechecks_device_removal() {
+        let (s, _dir, key, _) = crate::tests::clipboard_fixture();
+        let board = Arc::new(Board::default());
+        s.start_mobile_clipboard(board.clone(), board.clone());
+        s.set_clipboard_active(true);
+        let g = grant(&s, key);
+        let n = Notice {
+            key,
+            id: [1; 16],
+            len: 1,
+            expires: Instant::now() + LIFE,
+            epoch: g.epoch,
+        };
+        s.remember(n, &g, board.as_ref()).unwrap();
+        s.device
+            .lock_trust()
+            .unwrap()
+            .revoke(&key, &s.device.identity, 3)
+            .unwrap();
+        assert!(s.clipboard_notices().is_empty());
+        assert_eq!(board.changes.load(SeqCst), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn late_discovery_is_only_queued_on_change() {
+        let (s, _dir, key, _) = crate::tests::clipboard_fixture();
+        s.start_clipboard(Arc::new(Board::default()));
+        s.set_clipboard_active(true);
+        s.clipboard_copied(Some("a".into()), 0);
+        let addr = grant(&s, key).addr;
+        let peers = [(key, addr)];
+        let service = s.clone();
+        std::thread::spawn(move || service.set_clipboard_peers(peers))
+            .join()
+            .unwrap();
+        s.set_clipboard_peers([]);
+        tokio::time::advance(TIME + TIME).await;
+        s.set_clipboard_peers(peers);
+        let (g, late) = s.clips().pending.remove(&key).unwrap();
+        assert!(late && g.deadline > Instant::now());
+        s.set_clipboard_peers(peers);
+        assert!(s.clips().pending.is_empty());
+        s.set_clipboard_peers([]);
+        s.set_clipboard_peers(peers);
+        assert!(s.clips().pending.remove(&key).is_some());
+        s.set_clipboard_peers([(key, "127.0.0.1:9999".parse().unwrap())]);
+        assert!(s.clips().pending.remove(&key).is_some());
+        s.set_clipboard_active(false);
+        assert!(s.clips().item.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mobile_grants() {
+        let (s, _dir, key, other) = crate::tests::clipboard_fixture();
+        let board = Arc::new(Board::default());
+        s.start_clipboard(board.clone());
+        s.set_clipboard_active(true);
+        s.clipboard_copied(Some("a".into()), 0);
+        let item = s.clips().item.as_ref().unwrap().0;
+        let id = item.id;
+        let pull = |key, id| {
+            let service = &s;
+            async move {
+                let (mut client, server) = duplex(128);
+                write(&mut client, &wire::pull(id).unwrap()).await.unwrap();
+                let mut stage = "";
+                service
+                    .exchange(server, grant(service, key), &mut stage)
+                    .await
+                    .unwrap();
+                assert_eq!(read(&mut client, Expected::Ready).await.unwrap().0[0], 1);
+                read(&mut client, Expected::Reply(id, 1))
+                    .await
+                    .unwrap()
+                    .1
+                    .is_some()
+            }
+        };
+        assert!(!pull(key, id).await);
+        tokio::time::advance(TIME + TIME).await;
+        for mode in [1, 0] {
+            let (mut client, server) = duplex(128);
+            let mut stage = "";
+            tokio::io::AsyncWriteExt::shutdown(&mut client)
+                .await
+                .unwrap();
+            let result = s
+                .announce(server, mode, &grant(&s, key), &item, true, &mut stage)
+                .await;
+            if mode == 1 {
+                assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
+            } else {
+                assert!(result.unwrap());
+                let (data, _) = read(&mut client, Expected::Announce).await.unwrap();
+                assert_eq!(wire::announcement(&data).unwrap().2, 114);
+                assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
+            }
+        }
+        assert!(pull(key, id).await);
+        assert!(!pull(other, id).await);
+        assert!(!pull(key, [9; 16]).await);
+        board.token.store(1, SeqCst);
+        assert!(!pull(key, id).await);
+        board.token.store(0, SeqCst);
+        for on in [false, true] {
+            s.device.set_universal_clipboard(&key, on).unwrap();
+        }
+        assert!(!pull(key, id).await);
+        s.clipboard_copied(Some("b".into()), 0);
+        assert!(s.clips().granted.is_empty());
+        assert!(!pull(key, id).await);
+        let next = s.clips().item.as_ref().unwrap().0;
+        s.clips().granted.insert(key);
+        tokio::time::advance(LIFE).await;
+        assert!(!pull(key, next.id).await);
+        tokio::task::yield_now().await;
+        assert!(s.clips().item.is_none());
+    }
 
     #[test]
     fn diagnostics_omit_error_payloads_and_distinguish_a_failed_write() {
@@ -615,6 +1218,7 @@ mod tests {
             Expected::Ready,
             Expected::Pull(id),
             Expected::Announce,
+            Expected::AnnounceOrPull,
             Expected::Reply(id, 2),
             Expected::Reply([2; 16], 3),
         ] {

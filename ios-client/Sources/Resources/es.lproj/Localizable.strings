@@ -601,3 +601,10 @@
 "Enter" = "Intro";
 "Resume video" = "Reanudar vídeo";
 "Pause video" = "Pausar vídeo";
+"Universal clipboard" = "Portapapeles universal";
+"Copy text there, then choose Paste from on its card here. This device can receive text only. Oyna can't tell which copies are private here. Receiving must be on." = "Con «Pegar desde» puedes pegar aquí el texto copiado en ese dispositivo. Este dispositivo solo puede recibir texto. Oyna no puede saber qué copias son privadas aquí. La recepción debe estar activada.";
+"Paste from %@" = "Pegar desde %@";
+"just now" = "ahora mismo";
+"1 min ago" = "hace 1 min";
+"Copied here. Paste in your app." = "Se ha copiado aquí. Pégalo en tu app.";
+"Can't get this copy. Open Oyna on %@ and copy again." = "No se pudo obtener esta copia. Abre Oyna en %@ y vuelve a copiar el texto.";

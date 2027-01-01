@@ -368,6 +368,32 @@ pub trait ClipboardListener: Send + Sync {
     fn write(&self, text: String, expected_token: u64, source_key: Vec<u8>) -> bool;
 }
 
+#[derive(uniffi::Record)]
+pub struct ClipboardNotice {
+    pub public_key: Vec<u8>,
+    pub size: u32,
+    pub age_ms: u64,
+    pub left_ms: u64,
+}
+
+impl std::fmt::Debug for ClipboardNotice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ClipboardNotice")
+    }
+}
+
+#[uniffi::export(with_foreign)]
+pub trait ClipboardNoticeListener: Send + Sync {
+    fn notices_changed(&self);
+}
+
+struct NoticeBridge(Arc<dyn ClipboardNoticeListener>);
+impl od::clipboard::NoticeListener for NoticeBridge {
+    fn notices_changed(&self) {
+        self.0.notices_changed();
+    }
+}
+
 struct ClipboardBridge(Arc<dyn ClipboardListener>);
 impl od::clipboard::Listener for ClipboardBridge {
     fn local(&self) -> (u64, Option<u64>) {
@@ -385,6 +411,38 @@ impl DropReceiver {
         self.service
             .start_clipboard(Arc::new(ClipboardBridge(listener)));
     }
+    pub fn start_mobile_clipboard(
+        &self,
+        listener: Arc<dyn ClipboardListener>,
+        notices: Arc<dyn ClipboardNoticeListener>,
+    ) {
+        self.service.start_mobile_clipboard(
+            Arc::new(ClipboardBridge(listener)),
+            Arc::new(NoticeBridge(notices)),
+        );
+    }
+
+    pub fn clipboard_notices(&self) -> Vec<ClipboardNotice> {
+        self.service
+            .clipboard_notices()
+            .into_iter()
+            .map(|n| ClipboardNotice {
+                public_key: n.key.to_vec(),
+                size: n.size,
+                age_ms: n.age_ms,
+                left_ms: n.left_ms,
+            })
+            .collect()
+    }
+
+    /// Call off the main thread. Includes the native write.
+    pub fn paste_clipboard(&self, public_key: Vec<u8>) -> bool {
+        let (Ok(key), Ok(rt)) = (key32(&public_key), runtime()) else {
+            return false;
+        };
+        rt.block_on(self.service.paste_clipboard(key))
+    }
+
     pub fn set_clipboard_active(&self, active: bool) {
         self.service.set_clipboard_active(active);
     }

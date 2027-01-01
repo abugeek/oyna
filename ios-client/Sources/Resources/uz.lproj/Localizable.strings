@@ -603,3 +603,10 @@
 "Enter" = "Enter";
 "Resume video" = "Videoni davom ettirish";
 "Pause video" = "Videoni to‘xtatib turish";
+"Universal clipboard" = "Universal almashuv buferi";
+"Copy text there, then choose Paste from on its card here. This device can receive text only. Oyna can't tell which copies are private here. Receiving must be on." = "O‘sha qurilmada nusxalangan matnni «…dan joylash» orqali bu yerga joylash mumkin. Bu qurilma matnni faqat qabul qiladi. Oyna bu yerda qaysi nusxalar maxfiyligini aniqlay olmaydi. «Qabul qilish» yoqilgan bo‘lishi kerak.";
+"Paste from %@" = "%@dan joylash";
+"just now" = "hozirgina";
+"1 min ago" = "1 daqiqa oldin";
+"Copied here. Paste in your app." = "Shu yerga nusxalandi. Ilovangizga joylang.";
+"Can't get this copy. Open Oyna on %@ and copy again." = "Nusxani olib bo‘lmadi. %@ qurilmasida Oyna’ni ochib, qayta nusxalang.";

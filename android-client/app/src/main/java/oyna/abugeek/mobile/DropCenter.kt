@@ -189,13 +189,17 @@ internal object PhoneDrop : Application.ActivityLifecycleCallbacks {
 
     override fun onActivityResumed(activity: Activity) {
         front = activity
+        UniversalClipboard.resume(activity)
         // The person may just have allowed Bluetooth.
         if (noticing == null) beNoticed()
     }
 
     override fun onActivityStopped(activity: Activity) {
         // The next screen starts a moment later, and a turned one starts again.
-        if (--open == 0) main.postDelayed(stopLater, if (picking) 120_000 else 700)
+        if (--open == 0) {
+            if (!activity.isChangingConfigurations) UniversalClipboard.background()
+            main.postDelayed(stopLater, if (picking) 120_000 else 700)
+        }
     }
 
     override fun onActivityDestroyed(activity: Activity) {
@@ -204,7 +208,7 @@ internal object PhoneDrop : Application.ActivityLifecycleCallbacks {
     }
 
     override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
-    override fun onActivityPaused(activity: Activity) = Unit
+    override fun onActivityPaused(activity: Activity) = UniversalClipboard.pause(activity)
     override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
 
     private val stopLater = Runnable { stop() }
@@ -245,6 +249,7 @@ internal object PhoneDrop : Application.ActivityLifecycleCallbacks {
         powerUpdates?.cancel()
         readings.clear()
         lowPower.clear()
+        app?.let(UniversalClipboard::stop)
         receiver?.stop()
         receiver = null
         leave()
@@ -261,12 +266,13 @@ internal object PhoneDrop : Application.ActivityLifecycleCallbacks {
                 override fun onReceiverStopped() {
                     main.postDelayed({
                         if (receiver != null) {
+                            UniversalClipboard.stop(app)
                             receiver = null
                             listen()
                         }
                     }, 500)
                 }
-            })
+            }).also { UniversalClipboard.start(app, it) }
             advertise()
         } catch (error: Exception) {
             Log.w(TAG, "cannot receive", error)
@@ -289,6 +295,7 @@ internal object PhoneDrop : Application.ActivityLifecycleCallbacks {
             }
         }
         receiver.setReceiving(if (receives) DropReceiving.KNOWN else DropReceiving.OFF)
+        UniversalClipboard.update()
         val tablet = (app?.resources?.configuration?.smallestScreenWidthDp ?: 0) >= 600
         val advertisement = receiver.advertisement(if (tablet) "Tablet" else "Phone")
         ownId = advertisement?.let { readDropAdvertisement(it.txt)?.rid?.toList() }
@@ -331,6 +338,7 @@ internal object PhoneDrop : Application.ActivityLifecycleCallbacks {
         readings.keys.retainAll(personal)
         lowPower.retainAll(devices.filterValues { it.mine }.keys)
         ready = devices.values.sortedBy { it.name.lowercase() }
+        UniversalClipboard.peers()
         onNearby()
         if (outgoing?.connected == false) connect()
         if (again) {

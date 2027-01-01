@@ -19,4 +19,11 @@ public enum ClipboardCopy {
     public static func isOwnWrite(_ token: UInt64, written: UInt64?) -> Bool {
         token == written
     }
+
+    // Notices expire at two minutes.
+    public static func isJustNow(ageMs: UInt64) -> Bool { ageMs < 60_000 }
+
+    public static func mayPaste(active: Bool, expected: UInt64, current: UInt64) -> Bool {
+        active && expected == current
+    }
 }

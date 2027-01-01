@@ -262,7 +262,8 @@ struct DevicesPage: View {
     @State private var bloomID: String?
     @State private var trust = DeviceTrust()
     @State private var wakingID: String?
-    @State private var wakeMessage: String?
+    @ObservedObject private var clipboard = PhoneDrop.clipboard
+    @State private var actionMessage: String?
     @State private var staleDevices: [TrustedDevice] = []
     @State private var actionError: String?
     /// Live pictures of the person's own nearby devices (wire command 30).
@@ -392,9 +393,9 @@ struct DevicesPage: View {
         } message: { card in
             Text(card.isMine ? "Removes it from all your devices" : "You'll need to add it again to open it.")
         }
-        .alert(wakeMessage ?? "", isPresented: Binding(
-            get: { wakeMessage != nil },
-            set: { if !$0 { wakeMessage = nil } }
+        .alert(actionMessage ?? "", isPresented: Binding(
+            get: { actionMessage != nil },
+            set: { if !$0 { actionMessage = nil } }
         )) {
             Button("OK", role: .cancel) {}
         }
@@ -576,6 +577,18 @@ struct DevicesPage: View {
         }
         if card.isKnown {
             sendActions(card)
+            if card.isMine, let key = card.device?.publicKey, let age = clipboard.ages[key] {
+                Button {
+                    clipboard.paste(key) { copied in
+                        actionMessage = copied
+                            ? String(localized: "Copied here. Paste in your app.")
+                            : String(localized: "Can't get this copy. Open Oyna on \(card.name) and copy again.")
+                    }
+                } label: {
+                    Label("Paste from \(card.name)", systemImage: "doc.on.clipboard")
+                    Text(ClipboardCopy.isJustNow(ageMs: age) ? LocalizedStringKey("just now") : "1 min ago")
+                }
+            }
             if card.device != nil {
                 renameAction(card)
                 Button("Access", systemImage: "slider.horizontal.3") { accessCard = card }
@@ -712,7 +725,7 @@ struct DevicesPage: View {
                 // iOS lets an app send the network-wide wake signal only once
                 // Apple grants it the multicast networking permission. Until
                 // the app is signed with it, sending fails here: say so plainly.
-                wakeMessage = String(localized: "This iPhone couldn't send the wake signal to \(card.name). iOS only lets Oyna do that once Apple grants it a network permission. For now, wake it from another of your devices or with its power button.")
+                actionMessage = String(localized: "This iPhone couldn't send the wake signal to \(card.name). iOS only lets Oyna do that once Apple grants it a network permission. For now, wake it from another of your devices or with its power button.")
                 return
             }
             for _ in 0..<30 {
@@ -725,7 +738,7 @@ struct DevicesPage: View {
                 }
             }
             wakingID = nil
-            wakeMessage = String(localized: "\(card.name) didn't wake. Check it's plugged in and on the same network.")
+            actionMessage = String(localized: "\(card.name) didn't wake. Check it's plugged in and on the same network.")
         }
     }
 

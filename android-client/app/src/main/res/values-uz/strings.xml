@@ -366,4 +366,15 @@
     <string name="empty_help">Boshqa qurilmada Oyna ochiq ekanini va ikkalasi bir xil Wi-Fi tarmog‘ida ekanini tekshiring.</string>
     <string name="add_type_hint">Olti xonali kod</string>
     <string name="quality_respect_battery_saver">Quvvat tejash rejimida kamroq quvvat sarflash</string>
+    <string name="copy_universal">Umumiy almashuv buferi</string>
+    <string name="copy_help">O‘sha qurilmada nusxalangan matnni «…dan joylash» orqali shu yerga joylash mumkin. Oyna fonda nusxalarni o‘qiy olmaydi. «Qabul qilish» yoqilgan bo‘lishi kerak.</string>
+    <string name="copy_from">%1$s qurilmasidan joylash</string>
+    <string name="copy_now">hozirgina</string>
+    <string name="copy_minute">1 daqiqa oldin</string>
+    <string name="copy_here">Shu yerga nusxalandi. Ilovangizga joylang.</string>
+    <string name="copy_failed">Nusxani olib bo‘lmadi. %1$s qurilmasida Oyna ilovasini oching va qayta nusxalang.</string>
+    <string name="copy_share">Nusxalangan matnni ulashish</string>
+    <string name="copy_shared">Qulfi ochiq kompyuterlaringiz matnni oldi. Boshqa telefonlarda uni 2 daqiqa davomida joylash mumkin.</string>
+    <string name="copy_private">Bu nusxa maxfiy deb belgilangan, shuning uchun Oyna uni ulashmadi.</string>
+    <string name="copy_unavailable">Nusxani ulashib bo‘lmadi. Oddiy matnni nusxalab, qayta urining.</string>
 </resources>
