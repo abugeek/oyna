@@ -162,16 +162,14 @@ pub unsafe extern "C" fn oyna_discovery_stop(discovery: *mut OynaDiscovery) {
 fn scan_once(shared: &DiscoveryShared) {
     let mut seen: HashSet<(String, u16)> = HashSet::new();
     let mut hosts = oyna_bonjour_discovery::scan_oyna_hosts(SCAN_WINDOW_MS);
-    if let Some(runtime) = crate::identity::latest_runtime()
-        && let Ok(trust) = runtime.trust().lock()
-    {
-        let trusted = trust.devices();
-        drop(trust);
-        oyna_bonjour_discovery::resolve_trusted_hosts(
-            &mut hosts,
-            &trusted,
-            std::time::SystemTime::now(),
-        );
+    if let Some(runtime) = crate::identity::latest_runtime() {
+        let now = std::time::SystemTime::now();
+        oyna_bonjour_discovery::remove_own_hosts(&mut hosts, runtime.advertising_key(), now);
+        if let Ok(trust) = runtime.trust().lock() {
+            let trusted = trust.devices();
+            drop(trust);
+            oyna_bonjour_discovery::resolve_trusted_hosts(&mut hosts, &trusted, now);
+        }
     }
     for host in hosts {
         if shared.stop.load(Ordering::Acquire) {

@@ -696,6 +696,100 @@ async fn a_shown_code_can_be_typed_on_the_other_device() {
     assert!(trusts(&host_dev, &viewer) && trusts(&viewer, &host_dev));
 }
 
+/// A PC whose person takes a moment to answer Windows Hello.
+#[derive(Debug)]
+struct SlowUnlock(MemoryKeyStore);
+
+impl oyna_core::KeyStore for SlowUnlock {
+    fn seal(&self, plaintext: &[u8]) -> Result<Vec<u8>, oyna_core::KeyStoreError> {
+        self.0.seal(plaintext)
+    }
+
+    fn unseal(&self, sealed: &[u8]) -> Result<Vec<u8>, oyna_core::KeyStoreError> {
+        self.0.unseal(sealed)
+    }
+
+    fn authenticate(&self, reason: &str) -> Result<(), oyna_core::KeyStoreError> {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        self.0.authenticate(reason)
+    }
+}
+
+#[tokio::test]
+async fn pairing_waits_for_the_host_to_store_the_viewer() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(SlowUnlock(MemoryKeyStore::new()));
+    let runtime = DeviceRuntime::open(dir.path(), keys, "PC", Platform::Windows).unwrap();
+    let pc = Dev {
+        runtime: Arc::new(runtime),
+        _dir: dir,
+    };
+    let viewer = dev("Viewer");
+    let host = host_of(&pc, &Person::new(true));
+    host.open_pairing_offer();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    // A thread of its own, like a second computer: the unlock blocks it.
+    let served = std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let listener = TcpListener::from_std(listener).unwrap();
+                accept_one(&host, listener).await.unwrap()
+            })
+    });
+    let stream = TcpStream::connect(address).await.unwrap();
+    pair_with(stream, &viewer.runtime, &*Person::new(true))
+        .await
+        .unwrap();
+    // The app opens a session at once, so the host must know this device now.
+    assert!(trusts(&pc, &viewer));
+    served.join().unwrap().unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn scan_pairing_succeeds_even_if_the_host_never_closes() {
+    let (pc, phone) = (dev("PC"), dev("Phone"));
+    let host = host_of(&pc, &Person::new(true));
+    let (listener, address) = listen().await;
+    let payload = host
+        .open_scan_offer(vec![address.to_string()], None)
+        .unwrap();
+    let client = TcpStream::connect(address).await.unwrap();
+    let server = listener.accept().await.unwrap().0.into_std().unwrap();
+    let held_open = server.try_clone().unwrap();
+    let server = TcpStream::from_std(server).unwrap();
+    let pairing = pair_with_scan(client, &phone.runtime, payload);
+    tokio::pin!(pairing);
+    // Spend most of the 150s pairing deadline before the host answers.
+    // The subsequent 60s wait must still succeed outside that deadline.
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(120), &mut pairing)
+            .await
+            .is_err()
+    );
+    // Keep virtual time still while real socket I/O completes.
+    let accepting = host.accept(server);
+    tokio::pin!(accepting);
+    loop {
+        tokio::select! {
+            result = &mut accepting => {
+                result.unwrap();
+                break;
+            }
+            _ = &mut pairing => panic!("returned before the host closed"),
+            () = tokio::task::yield_now() => {}
+        }
+    }
+    let start = tokio::time::Instant::now();
+    assert_eq!(pairing.await.unwrap().name, "PC");
+    assert_eq!(start.elapsed(), std::time::Duration::from_secs(60));
+    drop(held_open);
+}
+
 #[tokio::test]
 async fn scan_pairing_pairs_without_comparing_codes() {
     let (host_dev, phone) = (dev("Study PC"), dev("Aziza's iPhone"));

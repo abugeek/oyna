@@ -1066,8 +1066,12 @@ pub fn resolve_nearby_hosts(services: Vec<NearbyService>) -> Vec<DiscoveredHost>
     if hosts.iter().all(|host| host.rid.is_none()) {
         return hosts.into_iter().map(DiscoveredHost::from).collect();
     }
+    let now = std::time::SystemTime::now();
     let trusted: Vec<_> = {
         let runtimes = runtime_map();
+        for (runtime, _) in runtimes.values() {
+            oyna_bonjour_discovery::remove_own_hosts(&mut hosts, runtime.advertising_key(), now);
+        }
         runtimes
             .values()
             .flat_map(|(runtime, _)| match keystore::list_devices(runtime) {
@@ -1080,11 +1084,7 @@ pub fn resolve_nearby_hosts(services: Vec<NearbyService>) -> Vec<DiscoveredHost>
             .collect()
     };
     if !trusted.is_empty() {
-        let _resolved = oyna_bonjour_discovery::resolve_trusted_hosts(
-            &mut hosts,
-            &trusted,
-            std::time::SystemTime::now(),
-        );
+        let _resolved = oyna_bonjour_discovery::resolve_trusted_hosts(&mut hosts, &trusted, now);
     }
     hosts.into_iter().map(DiscoveredHost::from).collect()
 }
