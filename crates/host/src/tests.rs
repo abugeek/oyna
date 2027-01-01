@@ -1032,6 +1032,27 @@ fn capabilities_advertise_the_host_frame_rate_ceiling() {
     }
 }
 
+#[test]
+fn clipboard_capabilities_follow_viewer_access() {
+    let now = Instant::now();
+    let trusted = ViewerAccess::new(false, now);
+    let mut visitor = trusted;
+    visitor.mark_one_off();
+    let mut denied = trusted;
+    denied.deny_clipboard();
+    for (access, allowed) in [
+        (visitor, false),
+        (ViewerAccess::new(true, now), false),
+        (denied, false),
+        (trusted, true),
+    ] {
+        let caps = Capabilities::new(1920, 1080, true, true, "PC").with_clipboard(access, true);
+        let json: serde_json::Value = serde_json::from_slice(&caps.payload()).expect("JSON");
+        assert_eq!(json["clipboard"], allowed);
+        assert_eq!(json.get("clipboardPictures").is_some(), allowed);
+    }
+}
+
 /// `viewOnly` is additive and appears only for a watch-only viewer.
 #[test]
 fn capabilities_tell_a_watch_only_viewer_that_it_is_one() {

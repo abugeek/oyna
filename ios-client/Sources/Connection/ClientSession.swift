@@ -35,7 +35,14 @@ final class ClientSession {
     private(set) var stream: StreamDescription?
     private(set) var decodedFrames = 0
     private(set) var reconnectCount = 0
-    private(set) var features = HostFeatures()
+    private(set) var features = HostFeatures() {
+        didSet {
+            if !features.canUseClipboard {
+                clipboardFetch = nil
+                clipboardText = nil
+            }
+        }
+    }
     /// The host lets this device watch but ignores its input.
     var watchOnly: Bool { features.viewOnly == true }
     private(set) var metrics = StreamMetrics()
@@ -45,7 +52,9 @@ final class ClientSession {
     @ObservationIgnored private var gradedReconnects = 0
     private(set) var clipboardText: String?
     /// Set while a Fetch the person asked for is on its way.
-    @ObservationIgnored private var clipboardFetchPending = false
+    @ObservationIgnored private var clipboardFetch: Task<Void, Never>? {
+        didSet { oldValue?.cancel() }
+    }
     var errorMessage: String?
     /// Another device asks to use one of this person's devices; shown as an
     /// alert that names both, answered by `answerApproval`.
@@ -530,11 +539,12 @@ final class ClientSession {
             }
         }, onClipboard: { [weak self] text in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
+            guard self.features.canUseClipboard else { return }
             self.clipboardText = text
             // The person asked for it with Fetch, so it goes straight onto
             // this device's clipboard (writing needs no paste prompt).
-            if self.clipboardFetchPending {
-                self.clipboardFetchPending = false
+            if self.clipboardFetch != nil {
+                self.clipboardFetch = nil
                 UIPasteboard.general.string = text
                 self.tell(String(localized: "Copied the computer's clipboard to this device."))
             } else {
@@ -672,8 +682,8 @@ final class ClientSession {
         if synced {
             guard ClipboardSyncSetting.isOn, !keepsCopyMadeHere() else { return }
         } else {
-            guard clipboardFetchPending else { return }
-            clipboardFetchPending = false
+            guard clipboardFetch != nil else { return }
+            clipboardFetch = nil
         }
         let pasteboard = UIPasteboard.general
         pasteboard.setData(picture, forPasteboardType: ClipboardPicture.pasteboardType(for: picture))
@@ -1484,7 +1494,8 @@ final class ClientSession {
     }
 
     private func pastePictureToHost(_ picture: Data) {
-        guard features.clipboard, clipboardPicturesOffered else {
+        guard isConnected, features.canUseClipboard else { return }
+        guard clipboardPicturesOffered else {
             tell(String(localized: "This computer takes only text from the clipboard."))
             return
         }
@@ -1492,7 +1503,7 @@ final class ClientSession {
         Task { [weak self] in
             // Off the main actor: a photo is made again, which takes a moment.
             let file = await Task.detached { ClipboardPicture.fileToSend(picture) }.value
-            guard let self, self.isConnected else { return }
+            guard let self, self.isConnected, self.features.canUseClipboard, self.clipboardPicturesOffered else { return }
             guard let file else {
                 self.tell(String(localized: "Couldn't send this picture."))
                 return
@@ -1507,7 +1518,7 @@ final class ClientSession {
     }
 
     func pasteToHost(_ strings: [String]) {
-        guard features.clipboard, let text = strings.first, text.utf8.count <= 65_536 else { return }
+        guard isConnected, features.canUseClipboard, let text = strings.first, text.utf8.count <= 65_536 else { return }
         enqueue([.clipboard(text)])
         tell(String(localized: "Clipboard sent to host."))
         if clipboardSyncOffered {
@@ -1519,8 +1530,14 @@ final class ClientSession {
     /// Asks the computer for its clipboard; the answer is copied onto this
     /// device as soon as it arrives.
     func fetchClipboard() {
-        guard features.clipboard else { return }
-        clipboardFetchPending = true
+        guard isConnected, features.canUseClipboard else { return }
+        clipboardFetch = Task { [weak self] in
+            // A picture may be 4 MB, so leave time for a slow link.
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.clipboardFetch = nil
+            self.tell(String(localized: "No clipboard text received."))
+        }
         enqueue([.control(23, value: ClipboardPicture.taken)])
     }
     func copyClipboard() { if let clipboardText { UIPasteboard.general.string = clipboardText; tell(String(localized: "Copied host clipboard.")) } }

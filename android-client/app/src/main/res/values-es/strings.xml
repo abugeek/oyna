@@ -24,6 +24,7 @@
     <string name="clipboard_sent">Enviado al otro dispositivo</string>
     <string name="clipboard_only_text">El otro dispositivo solo acepta texto del portapapeles</string>
     <string name="clipboard_picture_failed">No se pudo enviar esta imagen</string>
+    <string name="clipboard_no_reply">El otro dispositivo no respondió a la solicitud del portapapeles.</string>
     <string name="clipboard_requested">Pidiendo el portapapeles al otro dispositivo…</string>
     <string name="clipboard_received">Copiado del otro dispositivo</string>
     <string name="display_title">Seleccionar pantalla</string>

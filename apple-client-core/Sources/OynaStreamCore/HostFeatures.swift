@@ -20,6 +20,8 @@ public struct HostFeatures: Codable, Equatable, Sendable {
     /// the host is too old to say.
     public var viewOnly: Bool?
 
+    public var canUseClipboard: Bool { clipboard && viewOnly != true }
+
     public init(version: Int = 1, audio: Bool = false, clipboard: Bool = false, displays: [RemoteDisplay] = [], frameRateControl: Bool? = nil, heartbeat: Bool? = nil, audioCodecs: [String]? = nil, game: GameCapability? = nil) {
         self.version = version
         self.audio = audio

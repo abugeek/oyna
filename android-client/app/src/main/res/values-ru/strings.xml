@@ -24,6 +24,7 @@
     <string name="clipboard_sent">Отправлено на другое устройство</string>
     <string name="clipboard_only_text">Другое устройство принимает из буфера обмена только текст</string>
     <string name="clipboard_picture_failed">Не удалось отправить эту картинку</string>
+    <string name="clipboard_no_reply">Другое устройство не ответило на запрос буфера обмена.</string>
     <string name="clipboard_requested">Запрашиваем буфер обмена другого устройства…</string>
     <string name="clipboard_received">Скопировано с другого устройства</string>
     <string name="display_title">Выбор экрана</string>
